@@ -1,0 +1,187 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Clock ticks always name the leader's presentation time. FM-Link's offset
+ * translates them at the follower. Keep the audio ISR free of radio calls. */
+enum { LIVE_COUNT = 16, LIVE_WAIT = 64 };
+typedef struct {
+    uint32_t at, owner;
+    uint16_t serial;
+    uint8_t action, track, vel;
+    int8_t nt;
+    uint8_t published;
+} session_note_t;
+static struct {
+    session_note_t note[LIVE_COUNT];
+    uint32_t epoch, heard, retry;
+    uint16_t serial, seen, newest;
+    uint8_t count, next, active, overflow;
+    /* Only the first window has wire serials and deadlines. Waiting input gets
+     * a full delivery window when it moves up, even after a busy radio frame. */
+    session_note_t waiting[LIVE_WAIT];
+    uint8_t head, pending;
+} live __attribute__((section(".pool")));
+
+static void live_reset(uint32_t epoch)
+{
+    fm1_irq_off();
+    memset(&live, 0, sizeof live);
+    live.epoch = epoch;
+    fm1_irq_on();
+}
+
+static int live_absolute(unsigned action, unsigned id, int record)
+{
+    return !record && (action == LIVE_GLOBAL || (action == LIVE_KNOB && id != P_MODEL));
+}
+
+static void live_schedule(session_note_t e)
+{
+    e.at = bt_fml_heard + FML_START_DELAY;
+    e.serial = ++live.serial;
+    live.note[live.count++] = e;
+}
+
+static void live_promote(void)
+{
+    while (live.count < LIVE_COUNT && live.pending) {
+        live_schedule(live.waiting[live.head]);
+        live.head = (live.head + 1u) % LIVE_WAIT;
+        --live.pending;
+    }
+}
+
+static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt, uint32_t owner)
+{
+    /* The guest's normal keyboard is a remote editor; other local live input
+     * must not add unshared voices to the replicated output. */
+    if (ws.mode == WS_EDIT) return 1;
+    if (!live.active || ws.mode != WS_SHARE || fm1_ms - live.heard > 1500u) return 0;
+    session_note_t e = {.action = (uint8_t)action, .track = (uint8_t)track, .vel = (uint8_t)vel,
+                        .nt = (int8_t)nt, .owner = owner};
+    /* An adjacent absolute turn may replace its unpublished predecessor.
+     * Keep note edges, model changes and recorded motion in order. Never edit
+     * the payload of a serial already visible to the other instrument. */
+    if (live_absolute(action, vel, nt)) {
+        session_note_t *tail = live.pending ? &live.waiting[(live.head + live.pending - 1u) % LIVE_WAIT] :
+                               live.count ? &live.note[live.count - 1u] : 0;
+        if (tail && !tail->published && !tail->nt && tail->action == action &&
+            tail->track == track && tail->vel == vel) {
+            tail->owner = owner;
+            return 1;
+        }
+    }
+    if (!live.pending && live.count < LIVE_COUNT) {
+        live_schedule(e);
+    } else if (live.pending < LIVE_WAIT) {
+        live.waiting[(live.head + live.pending++) % LIVE_WAIT] = e;
+    } else {
+        /* Sustained simultaneous knob turns may fill the waiting window too.
+         * Replace the last turn of this control with its final value. Stop at
+         * a note, model change or recording edge that needs the old value. */
+        if (live_absolute(action, vel, nt)) {
+            for (unsigned i = live.pending; i; --i) {
+                session_note_t *old = &live.waiting[(live.head + i - 1u) % LIVE_WAIT];
+                if (!live_absolute(old->action, old->vel, old->nt)) break;
+                if (old->action == action && old->track == track && old->vel == vel) {
+                    for (unsigned j = i; j < live.pending; ++j)
+                        live.waiting[(live.head+j-1u) % LIVE_WAIT] = live.waiting[(live.head+j) % LIVE_WAIT];
+                    live.waiting[(live.head+live.pending-1u) % LIVE_WAIT] = e;
+                    return 1;
+                }
+            }
+        }
+        live.overflow = 1;
+        ++ws.rejected;
+        return -1;
+    }
+    return 1;
+}
+
+static uint32_t session_pending(unsigned action, unsigned track, unsigned id, uint32_t current)
+{
+    for (unsigned i = live.pending; i; --i) {
+        session_note_t *e = &live.waiting[(live.head + i - 1u) % LIVE_WAIT];
+        if (e->action == action && e->track == track && e->vel == id) return e->owner;
+    }
+    for (unsigned i = live.count; i; --i) {
+        session_note_t *e = &live.note[i-1];
+        if (e->action == action && e->track == track && e->vel == id) return e->owner;
+    }
+    return current;
+}
+
+static void live_block(uint32_t time, unsigned n)
+{
+    if (ws.mode == WS_EDIT) time += (uint32_t)bt_fml.off;
+    while (live.count && (int32_t)(time - live.note[0].at) >= -(int32_t)(n * FML_TPS / 2)) {
+        session_note_t e = live.note[0];
+        --live.count;
+        for (unsigned i = 0; i < live.count; ++i) live.note[i] = live.note[i+1];
+        if (live.next) --live.next;
+        if (e.action >= LIVE_CUE) session_event(e.action, e.track, e.vel, e.owner, e.nt);
+        else live_voice(e.action, &trk[e.track], e.vel, e.nt, e.owner);
+    }
+}
+
+static void live_receive(const uint8_t *p, unsigned n)
+{
+    if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live.epoch ||
+        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_BAR_MUTE || p[12] >= NTRK || p[13] > 127)
+        return;
+    uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
+    int delta = (int16_t)(serial - live.newest);
+    if (delta <= -16 || (delta <= 0 && (live.seen & (1u << -delta)))) return;
+    session_note_t e = {fml_rd32(p+7), fml_rd32(p+15), serial, p[11], p[12], p[13], (int8_t)p[14]};
+    int32_t ahead = (int32_t)(e.at - (bt_fml_heard + (uint32_t)bt_fml.off));
+    if (ahead > (int32_t)(FML_START_DELAY * 2) || ahead < -(int32_t)(FML_MS * 10)) return;
+    fm1_irq_off();
+    if (live.count < LIVE_COUNT) {
+        if (delta > 0) {
+            live.seen = delta >= 16 ? 0 : (uint16_t)(live.seen << delta);
+            live.newest = serial;
+            delta = 0;
+        }
+        live.seen |= (uint16_t)(1u << -delta);
+        unsigned at = live.count++;
+        while (at && (int16_t)(serial - live.note[at-1].serial) < 0) {
+            live.note[at] = live.note[at-1];
+            --at;
+        }
+        live.note[at] = e;
+    }
+    fm1_irq_on();
+}
+static void live_transmit(void)
+{
+    fm1_irq_off();
+    live_promote();
+    fm1_irq_on();
+    if (!live.count) return;
+    /* Repeat unexpired hits. New arrivals go first, even mid retry interval. */
+    for (unsigned i = 0; i < LIVE_COUNT; ++i) {
+        fm1_irq_off();
+        if (live.next >= live.count) {
+            if (!live.count || fm1_ms - live.retry < 12u) {
+                fm1_irq_on();
+                break;
+            }
+            live.next = 0;
+            live.retry = fm1_ms;
+        }
+        live.note[live.next].published = 1;
+        session_note_t e = live.note[live.next++];
+        fm1_irq_on();
+        uint8_t p[19] = {RP_NOTE};
+        fml_wr32(p+1, live.epoch);
+        p[5] = (uint8_t)e.serial;
+        p[6] = (uint8_t)(e.serial >> 8);
+        fml_wr32(p+7, e.at);
+        p[11] = e.action; p[12] = e.track; p[13] = e.vel; p[14] = (uint8_t)e.nt;
+        fml_wr32(p+15, e.owner);
+        if (!ble_fml_send(p, sizeof p)) {
+            fm1_irq_off();
+            if (live.next) --live.next;
+            fm1_irq_on();
+            break;
+        }
+    }
+}

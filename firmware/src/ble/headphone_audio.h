@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#ifndef FM1_HEADPHONE_AUDIO_H
+#define FM1_HEADPHONE_AUDIO_H
+#include <stdint.h>
+
+/* Q15 stereo after this FM-1's master fader, before its DAC conversion. */
+void headphone_audio_tap(const int32_t *stereo, unsigned frames);
+void headphone_audio_service(void);
+void headphone_audio_retry_wake(uint32_t now);
+unsigned headphone_audio_active(void);
+/* Nonempty SBC payloads pulled by the SDK in this encoder session. */
+unsigned headphone_audio_packets(void);
+void ble_headphone_render_yield(void);
+
+#if defined(__PI32V2__) && FELUCCA_BLE
+/* Latest watchdog event. boot identifies the reboot that captured it.
+ * Compare saved_frame with dbg.prev_frames to date the interrupted PC. */
+struct wz_wdt_record {
+    uint32_t magic, op, pc, frame, boot, saved_op, saved_task, saved_pc, saved_frame;
+};
+extern volatile struct wz_wdt_record wz_wdt;
+enum { WZ_BT_CORE, WZ_BT_SBC, WZ_BT_TASKS, WZ_BT_HEADPHONES, WZ_BT_LINK };
+#define WZ_BT_MARK(value) (wz_wdt.op = (value))
+unsigned ble_watchdog_task(void);
+#else
+#define WZ_BT_MARK(value) ((void)0)
+#endif
+
+/* JieLi AC79 emitter callbacks (demo_edr/bt_decode.c). A null setup closes. */
+int a2dp_sbc_encoder_init(void *setup);
+int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_size);
+#endif

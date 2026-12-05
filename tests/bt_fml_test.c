@@ -172,10 +172,90 @@ static void fresh(uint32_t clock, uint32_t peer_role)  /* power-on, MIDI mode, l
     said_lead = said_follow = 0;
 }
 
+/* Exchange the actual packets emitted by the two panel roles. Only the
+ * leader's project is consulted, so the guest can hold a different kit. */
+static void shared_grid(void)
+{
+    uint8_t read[7], edit[13], reply[16];
+    ws_session_t guest, leader;
+    fresh(0, FML_FOLLOWER);
+    run_ms(3000);
+    btp.sel = BTR_SESSION;
+    ui.menu = 3;
+    btp.on = 1;
+    trk[2].p[P_SRC] = 0;
+    trk[2].p[P_SLEN] = 21;
+    memset(trk[2].step, 0, sizeof trk[2].step);
+    trk[2].step[16].on = 1;
+    bt_page_input(1u << panel.btn[B_OCTUP]);
+    leader = ws;
+    ok("leader opts in on the Bluetooth page", ws.mode == WS_SHARE);
+    song.g[G_CLOCK] = CLK_LINK;
+    ws_mode(WS_OFF);
+    bt_page_input(1u << panel.btn[B_OCTUP]);
+    turn(EN_K1, 2);
+    turn(EN_K2, 1);
+    ui_input();
+    qn = 0;
+    ws_frame();
+    memcpy(read, Q[0].b, sizeof read);
+    ok("guest requests track 3, bank 2", qn == 1 && read[0] == WS_READ && read[1] == 2 && read[2] == 1);
+    guest = ws;
+
+    ws = leader;
+    song.g[G_CLOCK] = 0;
+    bt_fml_rx(read, sizeof read, host_ticks);
+    memcpy(reply, Q[1].b, sizeof reply);
+    leader = ws;
+    ws = guest;
+    song.g[G_CLOCK] = CLK_LINK;
+    bt_fml_rx(reply, sizeof reply, host_ticks);
+    ok("guest reads leader mask and five editable steps", ws.valid && ws.view.count == 5 && bt_session_lights() == 1);
+    keys((1u << STEP_KEY[1]) | (1u << STEP_KEY[6]));
+    ui_input();
+    qn = 0;
+    ws_frame();
+    memcpy(edit, Q[0].b, sizeof edit);
+    ok("guest white keys send only the in-range step", qn == 1 && edit[0] == WS_EDIT_STEPS && edit[11] == 2);
+    guest = ws;
+
+    ws = leader;
+    song.g[G_CLOCK] = 0;
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    ok("retry after a lost reply edits the leader only once", trk[2].step[17].on && !trk[2].step[22].on);
+    memcpy(reply, Q[2].b, sizeof reply);
+    fml_wr32(edit + 7, fml_rd32(Q[qn - 1].b + 7));
+    trk[2].step[16].on = 0; /* edits on different steps commute */
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    ok("concurrent edits of different steps both apply", !trk[2].step[16].on && !trk[2].step[17].on);
+    fml_wr32(edit + 7, fml_rd32(Q[qn - 1].b + 7));
+    trk[2].step[17].on = 1;
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    ok("concurrent edits of the same step preserve the newer state", trk[2].step[17].on);
+    fml_wr32(edit + 7, fml_rd32(Q[qn - 1].b + 7));
+    ++var_cur;
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    ok("variation switch rejects an edit from the previous variation", trk[2].step[17].on);
+    edit[1] = NTRK;
+    unsigned before = qn;
+    bt_fml_rx(edit, sizeof edit, host_ticks);
+    bt_fml_rx(read, sizeof read - 1, host_ticks);
+    ok("invalid track and truncated query are ignored", qn == before);
+    ws = guest;
+    song.g[G_CLOCK] = CLK_LINK;
+    bt_fml_rx(reply, sizeof reply, host_ticks);
+    ok("guest receives the confirmed grid", !ws.pending && ws.valid && bt_session_lights() == 3);
+    conn_up = 0;
+    ws_frame();
+    ok("disconnect clears editing permission and pending work", ws.mode == WS_OFF && !ws.pending && !ws.valid);
+}
+
 int main(void)
 {
     double e;
     uint32_t i;
+    shared_grid();
     /* this FM-1 follows (CLK LINK), the other leads */
     fresh(CLK_LINK, FML_LEADER);
     run_ms(3000);

@@ -168,13 +168,35 @@ static void test_modal_tune(void)
     int32_t in[CTL] = {0}, ring[CTL];
     host_init();
     modal_kick(&trk[0]);
-    reson_modal(&trk[0], in, ring, CTL);              /* (called directly: the LFOs rewrite rfine every block) */
+    reson_modal(&trk[0], in, ring, CTL, reson_line(&trk[0]));              /* (called directly: the LFOs rewrite rfine every block) */
     K0 = trk_modal_blk;                               /* reson_modal's last block (a test hook, see Step 3) */
     trk[0].rfine = 12 * 256;                          /* R.TUN: an octave up */
-    reson_modal(&trk[0], in, ring, CTL);
+    reson_modal(&trk[0], in, ring, CTL, reson_line(&trk[0]));
     K1 = trk_modal_blk;
     check("MODAL: R.TUN moves the modes (an octave: twice the frequency, 1 %)",
           fabs(mode_hz(&K1.m[0]) / mode_hz(&K0.m[0]) - 2.0) < 0.02);
+}
+static void test_modal_cached_controls(void)
+{
+    static const unsigned changed[] = {P_RPOS, P_RSTRCT, P_RTONE, P_RDECAY, P_RTUNE, P_RTUNE};
+    rs_modal_t cached = {0}, fresh = {0};
+    int32_t in[CTL] = {0}, a[CTL], b[CTL];
+    int ok = 1;
+    host_init();
+    modal_kick(&trk[0]);
+    for (unsigned block = 0; block < 128; block++) {
+        unsigned phase = block / 16;
+        if (phase < sizeof changed / sizeof changed[0] && block % 16 == 0)
+            trk[0].p[changed[phase]] = phase == 5 ? 24 : 96;
+        if (block == 112)
+            trk[0].rfine = 127;
+        in[0] = block % 8 == 0 ? 9000 : 0;
+        fresh.note_tag = 0;                          /* recalculate from the same controls on every block */
+        uint32_t peak = reson_modal(&trk[0], in, a, CTL, (int16_t *)(void *)&cached);
+        ok &= peak == reson_modal(&trk[0], in, b, CTL, (int16_t *)(void *)&fresh);
+        ok &= !memcmp(a, b, sizeof a) && !memcmp(cached.state.s, fresh.state.s, sizeof cached.state.s);
+    }
+    check("MODAL: cached coefficients match per-block calculation through pitch and control changes", ok);
 }
 static void test_modal_sustained(void)
 {
@@ -220,7 +242,7 @@ static void test_modal_stable(void)
                         trk[0].p[P_RSTRCT] = ST[c];
                         trk[0].p[P_RDECAY] = DEC[d];
                         trk[0].p[P_RTONE] = TON[e];
-                        reson_modal(&trk[0], in, ring, CTL);
+                        reson_modal(&trk[0], in, ring, CTL, reson_line(&trk[0]));
                         for (k = 0; k < trk_modal_blk.n; k++)
                             bad += trk_modal_blk.m[k].rpg <= trk_modal_blk.m[k].g || trk_modal_blk.m[k].rpg <= 0;
                         runs++;
@@ -259,7 +281,7 @@ static void test_modal_upper_modes(void)
     trk[0].p[P_RDECAY] = 100;                        /* 2.30 s */
     trk[0].p[P_RTONE] = 127;
     trk[0].p[P_RSTRCT] = 34;
-    reson_modal(&trk[0], in, ring, CTL);
+    reson_modal(&trk[0], in, ring, CTL, reson_line(&trk[0]));
     t1 = mode_t60(&trk_modal_blk.m[0]);
     t2 = mode_t60(&trk_modal_blk.m[1]);
     printf("     MODAL DECAY 100 TONE 127: mode 1 %.2f s, mode 2 %.2f s\n", t1, t2);
@@ -315,14 +337,27 @@ static void test_memb_stable(void)
     check("MEMB DECAY 127: the voice ends by its 6 s lifetime", !trk[0].v[0].active);
 }
 
+static void test_sine_quarters(void)
+{
+    int ok = 1;
+    for (unsigned i = 0; i < 1024; i++) {
+        unsigned quarter = (i >> 8) & 1u, j = i & 255u;
+        int32_t sample = SINE[quarter ? 256u - j : j];
+        ok &= SINE[i] == ((i & 512u) ? -sample : sample);
+    }
+    check("The oscillator table has exact quarter-wave symmetry", ok);
+}
+
 int main(void)
 {
+    test_sine_quarters();
     test_memb_modes();
     test_memb_bend_pos();
     test_memb_voice();
     test_memb_accent();
     test_modal_ring();
     test_modal_tune();
+    test_modal_cached_controls();
     test_modal_sustained();
     test_modal_stable();
     test_modal_decay0_ends();

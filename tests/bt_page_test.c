@@ -236,7 +236,8 @@ static void test_menu_row(void)
     check("the rows: BLUETOOTH AUTOSTART ROLE MODE RECONNECT, then ADD (no device saved)",
           str_eq(BT_NAME[BTR_ON], "BLUETOOTH") && str_eq(BT_NAME[BTR_AUTO], "AUTOSTART") &&
           str_eq(BT_NAME[BTR_ROLE], "ROLE") && str_eq(BT_NAME[BTR_MODE], "MODE") &&
-          str_eq(BT_NAME[BTR_RATE], "RECONNECT") && bt_page_rows() == 6u);
+          str_eq(BT_NAME[BTR_RATE], "RECONNECT") && str_eq(BT_NAME[BTR_SESSION], "SESSION") &&
+          bt_page_rows() == BT_SET_ROWS + 1u);
     tap(B_OCTDN);
     bt_devs_frame();
     check("OCT-: back to the menu's list on BLUETOOTH; the page's scan ends", ui.menu == 1 && ui.menu_sel == MI_BT &&
@@ -344,12 +345,12 @@ static void test_role_mode_rate(void)
     add(A_SMC, BT_KIND_CTRL, "SMC-Mixer");
     bt_st_poll();
     open_page();
-    check("HOST with a saved device: 5 rows, the device, ADD", bt_page_rows() == 7u);
+    check("HOST with a saved device and ADD", bt_page_rows() == BT_SET_ROWS + 2u);
     row(BTR_ROLE);
     knob(1);
     bt_set_get(&s);
     check("ROLE: KNOB 1 right DEVICE, the BLE unit told, the store dirty", s.role == 1u && bs_role == 1 && bt_st.dirty);
-    check("ROLE DEVICE: no device lines (5 rows)", bt_page_rows() == 5u);
+    check("ROLE DEVICE: no device lines", bt_page_rows() == BT_SET_ROWS);
     bt_devs_frame();
     check("ROLE DEVICE: the page asks no scan", bh.scan_want == 0);
     snap("09_role_device");
@@ -428,8 +429,10 @@ static void test_devices(void)
     state(t);
     check("the ADD list: SCANNING 8 S", str_eq(t, "SCANNING 8 S"));
     snap("11_add_looking");
+    check("empty scan: the lower half of the two-tone seal is visible", ink_in(155, 194) > 200);
     four();
     ui_frame();
+    check("scan results: the empty-state seal clears", ink_in(155, 194) == 0);
     check("the ADD list: MIDI ones first (by signal), then the others", btp.an == 4u &&
           !memcmp(btp.adev[0].addr, A_SMC, 6) && !memcmp(btp.adev[1].addr, A_FM1, 6) &&
           !memcmp(btp.adev[2].addr, A_JBL, 6) && !memcmp(btp.adev[3].addr, A_ANON, 6));
@@ -714,6 +717,20 @@ static void test_signature(void)
     check("MODE changed: redrawn", lit(21, 230) > 600);
 }
 
+static void test_cursor_transfer(void)
+{
+    static uint16_t incremental[240 * 240];
+    fresh();
+    open_page();
+    host_blit_px = 0;
+    row(BTR_AUTO);
+    check("moving the Bluetooth cursor transfers only its two rows", host_blit_px == 2 * 240 * 14);
+    memcpy(incremental, fb, sizeof fb);
+    ui.force = 1;
+    ui_frame();
+    check("incremental Bluetooth cursor matches full repaint", memcmp(incremental, fb, sizeof fb) == 0);
+}
+
 static void test_scroll(void)
 {
     uint8_t a[6] = {0x10, 0x20, 0x30, 0x40, 0x50, 0xE0};
@@ -728,10 +745,10 @@ static void test_scroll(void)
     open_page();
     knob(1);
     bs.state = BLE_ST_IDLE;
-    check("eight saved: 14 rows", bt_page_rows() == 14u);
-    row(13);
+    check("eight saved devices and ADD", bt_page_rows() == BT_SET_ROWS + 9u);
+    row(BT_SET_ROWS + 8u);
     ui_frame();
-    check("the cursor on ADD: the rows scrolled", btp.top == 13u - BT_VIS + 1u);
+    check("the cursor on ADD: the rows scrolled", btp.top == BT_SET_ROWS + 9u - BT_VIS);
     snap("06_scrolled");
 }
 
@@ -747,6 +764,7 @@ int main(void)
     test_state_lines();
     test_head_icon();
     test_signature();
+    test_cursor_transfer();
     test_scroll();
     test_autostart();
     printf(fails ? "bt_page_test: %d FAILED\n" : "bt_page_test: all passed\n", fails);

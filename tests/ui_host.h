@@ -56,7 +56,11 @@ static void fm1__led_lines(uint32_t rowmask) { (void)rowmask; }   /* (hal/fm1_in
 static uint32_t host_btn_edges, host_note_edges, host_ticks;
 static int32_t host_enc[7];
 #define FM1_TICKS_PER_US 24u
-static uint32_t fm1_ticks(void) { return host_ticks += 24u * 1000u; }   /* 1 ms per call */
+#ifdef SESSION_WIRE_CLOCK
+static uint32_t fm1_ticks(void) { return host_ticks; }
+#else
+static uint32_t fm1_ticks(void) { return host_ticks += 24u * 1000u; }
+#endif   /* 1 ms per call */
 static int32_t host_enc_late[7];                      /* detents that come in after a pass's first read of the encoder
                                                        * (the scan ISR runs while ui_input does: the next read has them) */
 static void enc_frame(void) {}                         /* (enc.c: the scan's decoder) */
@@ -79,6 +83,7 @@ static void fm1_input_scan(void) { host_scans++; }
 static int16_t scope_buf[SCOPE_N];
 static uint32_t scope_w;
 static struct { uint32_t stage, page, home, ui_frames; } felucca_dbg;
+#include "lcd_stream_host.h"
 #include "../firmware/src/gfx.c"
 #include "../firmware/src/panel.c"
 #include "../firmware/src/pages.c"

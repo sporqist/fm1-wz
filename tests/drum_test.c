@@ -2742,7 +2742,7 @@ static void test_reson_decay(void)
     uint32_t j;
     for (j = 0; j < 2u; j++) {
         uint32_t w, pkw = 0, t40 = 0;
-        double pk = 0, want = RS_T60_MS10[DK[j]] / 10000.0, got;
+        double pk = 0, want = round(100.0 * pow(1000.0, DK[j] / 127.0)) / 10000.0, got;
         rs_setup(RS_STRNG, 48);
         trk[0].p[P_RDECAY] = DK[j];
         drum_hit(&trk[0], 127);

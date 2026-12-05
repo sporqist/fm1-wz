@@ -15,11 +15,18 @@
 #define BT_FML_C 1
 #include "fmlink.c"
 static fml_t bt_fml;
+#if FELUCCA_HEADPHONE_AUDIO
+/* A shared host appends its song flag to STATE. Consume an offer once so
+ * leaving the guest panel keeps the clock-only link until the next offer. */
+enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };
+static uint8_t bt_offer;
+#endif
 #ifndef BT_FML_HEARD_AUDIO
 static uint32_t bt_fml_heard;                        /* (the host tests: set by the test; the firmware: audio.c's, the
                                                       * tick the block being rendered is heard at) */
 #endif
 #define BT_FML_HEARD bt_fml_heard
+#include "bt_session.c"
 static struct {
     uint8_t b[20], len;                              /* a message ble_fml_send had no room for: first, next pass */
     uint32_t ms;                                     /* when it was made: dropped 50 ms on (a stale time or state) */
@@ -35,10 +42,72 @@ static uint32_t bt_fml_role(uint32_t clock)
 static void bt_fml_block(uint32_t n, uint32_t *seq_n)
 {
     uint32_t bpm = (uint32_t)song.g[G_BPM], clock = (uint32_t)song.g[G_CLOCK];
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_fml.shared = ws.mode != WS_OFF;
+    live_block(BT_FML_HEARD, n);
+    session_quiet = ws.mode == WS_EDIT;
+    if (ui.menu == 4u && ws.mode == WS_OFF && clock == CLK_LINK) {
+        session_quiet = 1;
+        transport_req = song.playing ? 2 : 0;
+        return;
+    }
+    if (ws.mode == WS_EDIT && (!replica.ready || !bt_fml.off_ok || !bt_fml.l_valid ||
+        !fml_linked(&bt_fml, BT_FML_HEARD))) {
+        transport_req = song.playing ? 2 : 0;
+        bt_fml.playing = bt_fml.pending = 0;
+        return;
+    }
+    if (ws.mode == WS_EDIT && bt_fml.l_playing && !song.playing && !bt_fml.l_fresh) {
+        transport_req = 0;
+        bt_fml.pending = 0;
+        return; /* A late join waits for beat one; probability starts from the same seed. */
+    }
+    if (ws.mode == WS_EDIT) session_quiet = 0;
+    if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER && live.epoch && fm1_ms - live.heard < 1500u) {
+        if (transport_req == 2) replica.want_start = replica.release_start = 0;
+        if (transport_req == 1 || transport_req == 3) {
+            replica.want_start = transport_req;
+            replica.release_start = 0;
+            transport_req = 0;
+        }
+        if (replica.want_start && replica.release_start) {
+            transport_req = replica.want_start;
+            replica.want_start = replica.release_start = 0;
+        }
+    }
+#endif
     if (bt_fml.role == FML_NONE || bt_fml.role != bt_fml_role(clock) || bt_fml.ext != (clock && clock != CLK_LINK))
         return;                                      /* (CLK changed: the main loop sets the engine up first) */
     transport_req = (uint8_t)fml_block(&bt_fml, BT_FML_HEARD, n, bpm, bt_fml.ext ? beat_samples() : (uint32_t)FS * 60u / bpm,
                                        song.playing, transport_req, seq_n);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode == WS_EDIT && transport_req == 1 && bt_fml.joined_beats) {
+        bt_fml.playing = bt_fml.pending = 0;
+        session_quiet = 1;
+        transport_req = 0;
+    }
+    if (ws.mode == WS_EDIT && transport_req == 1 && replica.song_start && !rp_song_arm()) {
+        transport_req = 0;
+        bt_fml.playing = 0;
+        session_quiet = 1;
+    }
+    if (transport_req == 1 && (ws.mode == WS_EDIT || (ws.mode == WS_SHARE && live.active))) {
+        for (unsigned k = 0; k < NTRK; ++k) {
+            track_t *t = &trk[k];
+            drum_cut(t);
+            t->dtail = 0;
+            /* seq_start restarts HIT/PLAY LFOs and seeds their RNG. Give FREE
+             * oscillators the same origin once per shared start, then let run. */
+            for (unsigned l = 0; l < 2; ++l)
+                if (t->p[(l ? P_LFO2 : P_LFO1) + LF_TRIG] == LT_FREE) {
+                    memset(&t->lfo[l], 0, sizeof t->lfo[l]);
+                    t->lfo[l].fresh = 1;
+                    t->lon |= (uint8_t)(1u << l);
+                }
+        }
+        dvage = 0;
+    }
+#endif
 }
 
 static uint32_t bt_fml_pulses;                       /* midi_clock.pulses at the last block */
@@ -51,11 +120,44 @@ static void bt_fml_adv(void)
         fml_adv(&bt_fml, k, song.playing && !midi_clock.have_pulse);
 }
 
+static void bt_fml_frame(void);
+
 /* core_fml_rx (the BLE unit's ble_service): a message from the other FM-1 and the tick it came at */
 static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (len && p[0] >= RP_QUERY && p[0] <= RP_LAST) {
+        /* A reply can fill the only available ATT slot. Send any due clock
+         * or shared start first, even when the guest polls before our frame. */
+        if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER && (bt_fml.announce || bt_fo.len) &&
+            (p[0] == RP_QUERY || p[0] == RP_GET))
+            bt_fml_frame();
+        replica_rx(p, len);
+        return;
+    }
+#endif
+    if (len && (p[0] == WS_QUERY || p[0] == WS_RESULT)) {
+        ws_menu_receive(p, len);
+        return;
+    }
+    if (len && (p[0] == WS_READ || p[0] == WS_STATE || p[0] == WS_EDIT_STEPS)) {
+        ws_receive(p, len);
+        return;
+    }
     fm1_irq_off();
     fml_rx(&bt_fml, p, len, t);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (bt_fml.role == FML_FOLLOWER && len >= 16 && p[0] == 'S') {
+        if (len != 17 || p[16] > 1) bt_offer = BT_NO_OFFER;
+        else {
+            if (!bt_offer) bt_offer = BT_OFFER;
+            if (ws.mode == WS_EDIT) {
+                bt_offer = BT_OFFER_USED;
+                replica.song_start = p[16];
+            }
+        }
+    }
+#endif
     if (bt_fml.role == FML_FOLLOWER && bt_fml.l_valid && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
         song.g[G_BPM] = bt_fml.l_bpm;               /* (CLK LINK: the leader's tempo) */
     fm1_irq_on();
@@ -67,6 +169,9 @@ static void bt_fml_frame(void)
     uint32_t clock = (uint32_t)song.g[G_CLOCK], role = bt_fml_role(clock), ext = clock && clock != CLK_LINK, len;
     int linked;
     if (role != bt_fml.role || ext != bt_fml.ext) {
+#if FELUCCA_HEADPHONE_AUDIO
+        bt_offer = BT_NO_OFFER;
+#endif
         fm1_irq_off();
         fml_init(&bt_fml, role);
         bt_fml.ext = (uint8_t)ext;
@@ -79,6 +184,9 @@ static void bt_fml_frame(void)
         ui_message("FOLLOWING LINK");                /* (a linked follower's own PLAY / STOP: the leader's count) */
     }
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
+#if FELUCCA_HEADPHONE_AUDIO
+        bt_offer = BT_NO_OFFER;
+#endif
         bt_fo.len = 0;
         return;
     }
@@ -88,6 +196,16 @@ static void bt_fml_frame(void)
         if (!bt_fo.len) {
             fm1_irq_off();
             len = fml_poll(&bt_fml, fm1_ticks(), bt_fo.b);
+#if FELUCCA_HEADPHONE_AUDIO
+            if (len == 16 && bt_fo.b[0] == 'S' && ws.mode == WS_SHARE) {
+                /* Repeat the same start tick while it is still ahead. A lost
+                 * notification must not defer it to the one-second beacon. */
+                if (bt_fml.pending)
+                    bt_fml.next_state -= FML_STATE_TICKS - 20u * FML_MS;
+                bt_fo.b[2] |= (uint8_t)(bt_fml.run << 2);
+                bt_fo.b[len++] = chain.armed || chain.running;
+            }
+#endif
             fm1_irq_on();
             if (!len)
                 break;

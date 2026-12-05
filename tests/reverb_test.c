@@ -402,8 +402,25 @@ static void test_room_silence(void)
     check(what, !held);
 }
 
+static void test_room_first_send(void)
+{
+    enum { SAMPLES = 4096 };
+    static int32_t in[SAMPLES], expected[SAMPLES];
+    in[3 * CTL + 7] = 90000;                        /* first send partway through a formerly silent block */
+    host_init();
+    model_reset(M_ROOM, 90, 60);
+    fx.room_started = 1;                           /* exercise the full loop through the leading silence */
+    model_run(M_ROOM, in, SAMPLES, SAMPLES);
+    memcpy(expected, ir, sizeof expected);
+    host_init();
+    model_reset(M_ROOM, 90, 60);
+    model_run(M_ROOM, in, SAMPLES, SAMPLES);
+    check("ROOM: skipping empty lines preserves the first send and its tail", !memcmp(expected, ir, sizeof expected));
+}
+
 int main(void)
 {
+    test_room_first_send();
     test_room_silence();
     test_types();
     test_hall_decay();

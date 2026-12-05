@@ -451,7 +451,7 @@ static void write_song(const char *dir)
     sp_kit();
     memset(song_st, 0, sizeof song_st);
     for (s = 0; s < 2u; s++) {
-        chain.src[s].m = &LK_NONE;
+        chain.src[s].m = CHAIN_EMPTY_BANK;
         for (k = 0; k < NTRK; k++) {
             chain.src[s].step[k] = song_st[s][k];
             chain.src[s].timing[k][0] = 16;

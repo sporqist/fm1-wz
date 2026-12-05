@@ -6,19 +6,54 @@
 #define VOICE_FS 24000           /* per-voice level: one voice peaks near -6 dBFS before the master */
 
 static inline int32_t mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
-/* a * k / 65536 without 64-bit: a up to 2^31, k Q16 */
+/* k is a Q16 fraction in 0..65536. The pi32v2 does the full product in one register pair. */
+#if defined(__PI32V2__)
+static inline __attribute__((always_inline)) int32_t mulq16(int32_t a, uint32_t k)
+{
+    return (int32_t)(((int64_t)a * (int32_t)k) >> 16);
+}
+#else
 static inline int32_t mulq16(int32_t a, uint32_t k)
 {
     return (int32_t)(((a >> 16) * (int32_t)k) + (int32_t)(((uint32_t)(a & 0xFFFF) * k) >> 16));
 }
+#endif
 static inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* Keep one quarter in RAM. The generated table's other quadrants are exact mirrors and negations. */
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__)
+static int16_t sine_ram[257] __attribute__((section(".pool")));
+static void dsp_lut_init(void)
+{
+    memcpy(sine_ram, SINE, sizeof sine_ram);
+}
+
+/* Retain all 15 fractional bits until the caller selects Q15 or Q19. */
+static inline int32_t sine_interpolated(uint32_t ph)
+{
+    uint32_t i = (ph >> 22) & 255u, next = i + 1u;
+    if (ph & (1u << 30)) {
+        i = 256u - i;
+        next = i - 1u;
+    }
+    int32_t a = sine_ram[i], b = sine_ram[next];
+    int32_t sample = a * 32768 + (b - a) * (int32_t)((ph >> 7) & 0x7FFFu);
+    return ph & (1u << 31) ? -sample : sample;
+}
+#else
+#define dsp_lut_init() ((void)0)
+#endif
 
 /* sine, linearly interpolated between the 1024 table points (plain lookup: THD -55 dB) */
 static inline int32_t sine_i(uint32_t ph)
 {
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__)
+    return sine_interpolated(ph) >> 15;
+#else
     uint32_t i = ph >> 22;
     int32_t a = SINE[i], b = SINE[(i + 1u) & 1023u];
     return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
+#endif
 }
 static inline int32_t osc_sine(uint32_t ph) { return sine_i(ph); }
 

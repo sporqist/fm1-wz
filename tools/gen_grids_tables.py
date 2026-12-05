@@ -27,17 +27,43 @@ def main():
     nodes = [a[f"node_{i}"] for i in range(25)]
     eu = a["lut_res_euclidean"]
     assert all(len(n) == 96 for n in nodes) and len(eu) == 1024, "unexpected table sizes"
-    out = [HEADER, "static const uint8_t GRIDS_NODE[25][96] = {"]
+    pairs = sorted({tuple(n[i:i + 2]) for n in nodes for i in range(0, 96, 2)})
+    assert len(pairs) <= 256
+    out = [HEADER, "#if FELUCCA_HEADPHONE_AUDIO", "static const uint8_t GRIDS_PAIR[][2] = {"]
+    for i in range(0, len(pairs), 8):
+        out.append("    " + ", ".join(f"{{{x}, {y}}}" for x, y in pairs[i:i + 8]) + ",")
+    out += ["};", "static const uint8_t GRIDS_NODE[25][48] = {"]
+    for node in nodes:
+        indices = [pairs.index(tuple(node[i:i + 2])) for i in range(0, 96, 2)]
+        assert [v for i in indices for v in pairs[i]] == node
+        out.append("    {" + ", ".join(map(str, indices)) + "},")
+    out += ["};", "#else", "static const uint8_t GRIDS_NODE[25][96] = {"]
     for i, n in enumerate(nodes):
         out.append(f"    {{   /* node_{i} */")
         for r in range(0, 96, 16):
             out.append("        " + ", ".join(f"{v:3d}" for v in n[r:r + 16]) + ",")
         out.append("    },")
-    out += ["};", "static const uint32_t GRIDS_EUCLID[1024] = {"]
+    # Every reference rhythm is a rotation of an evenly spaced pulse train.
+    # Keep one phase per (length, pulse count) for the smaller radio build.
+    out += ["};", "#endif", "#if FELUCCA_HEADPHONE_AUDIO", "static const uint8_t GRIDS_PHASE[] = {"]
+    phases_all = []
+    for length in range(1, 33):
+        phases = [0] * (length + 1)
+        for density in range(32):
+            mask = eu[(length - 1) * 32 + density]
+            pulses = (density * length + 15) // 31
+            phases[pulses] = next(q for q in range(length) if mask == sum(
+                (int((j * pulses + q) % length < pulses) << j) for j in range(length)))
+        phases_all.extend(phases)
+    assert max(phases_all) < 16
+    packed = [lo | (hi << 4) for lo, hi in zip(phases_all[::2], phases_all[1::2], strict=True)]
+    for i in range(0, len(packed), 16):
+        out.append("    " + ", ".join(map(str, packed[i:i + 16])) + ",")
+    out += ["};", "#else", "static const uint32_t GRIDS_EUCLID[1024] = {"]
     for r in range(0, 1024, 8):
         out.append("    " + ", ".join(f"{v:10d}u" for v in eu[r:r + 8]) + ",")   # decimal: build.py's MMIO lint reads hex
-    out.append("};")
-    open(dst, "w").write("\n".join(out) + "\n")
+    out += ["};", "#endif"]
+    open(dst, "w", newline="\n").write("\n".join(out) + "\n")
 
 
 if __name__ == "__main__":

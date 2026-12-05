@@ -14,7 +14,7 @@ static int check(const char *what, int ok)
 
 #define BG 0x0000u
 #define INK 0xFFFFu
-static uint16_t px(int32_t x, int32_t y) { return swap16(cv_px[(uint32_t)y * cv_w + (uint32_t)x]); }
+static uint16_t px(int32_t x, int32_t y) { return swap16(cv_pixel((uint32_t)y * cv_w + (uint32_t)x)); }
 
 /* the w x 5 pattern (rows '#'/'.') at x, y drawn at scale sc: every font pixel an sc x sc block */
 static int pattern_at(int32_t x, int32_t y, uint32_t sc, const char *const rows[5])
@@ -45,10 +45,14 @@ static void test_md_text(void)
     check("md_text: ':' at 2x advances 4", md_text(0, 0, &MD_F3, 2, ":", INK) == 4);
     cv_begin(16, 16, BG);
     md_text(0, 0, &MD_F3, 2, "A", INK);
-    memcpy(keep, cv_px, sizeof keep);
+    for (unsigned i = 0; i < 16 * 16; i++)
+        keep[i] = cv_pixel(i);
     cv_begin(16, 16, BG);
     md_text(0, 0, &MD_F3, 2, "a", INK);
-    check("md_text: lower case draws as caps", !memcmp(keep, cv_px, sizeof keep));
+    int same = 1;
+    for (unsigned i = 0; i < 16 * 16; i++)
+        same &= keep[i] == cv_pixel(i);
+    check("md_text: lower case draws as caps", same);
     cv_begin(16, 16, BG);
     md_text(0, 0, &MD_F3, 2, "\x01", INK);
     check("md_text: a glyph the font lacks draws as '?'", pattern_at(0, 0, 2, Q));
@@ -125,7 +129,7 @@ static void test_primitives(void)
     ok = 1;
     for (k = 0; k < 16; k++) {
         cv_begin(240, 20, BG);
-        cv_trigs(0, 2, 16, 0xFFFFu, 0xFFFFu, (uint32_t)k, INK);
+        cv_trigs(0, 2, 16, 0xFFFFu, 0xFFFFu, (uint32_t)k, INK, INK);
         for (i = 0; i < 15; i++) {
             int32_t bx = i * 14 + (i / 4) * 2, nx = (i + 1) * 14 + ((i + 1) / 4) * 2, x, clear = 0;
             for (x = bx + 10; x < nx; x++)
@@ -135,7 +139,7 @@ static void test_primitives(void)
     }
     check("trigs: every gap between neighbours keeps >= 2 clear columns, playhead included", ok);
     cv_begin(240, 20, BG);
-    cv_trigs(0, 2, 16, 1u | 1u << 4, 1u | 1u << 4, 99, INK);
+    cv_trigs(0, 2, 16, 1u | 1u << 4, 1u | 1u << 4, 99, INK, INK);
     check("trigs: box 4 starts at x 58 (+2 per beat); trig = solid 10x10, empty = outline",
           ink_in(58, 2, 10, 10) == 100 && ink_in(0, 2, 10, 10) == 100 && ink_in(14, 2, 10, 10) == 36);
     check("trigs: beat dots under steps 1 and 5", ink_in(4, 16, 2, 2) == 4 && ink_in(62, 16, 2, 2) == 4 &&

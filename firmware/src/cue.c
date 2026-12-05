@@ -32,6 +32,11 @@ static struct {
     uint16_t fg;                           /* the fade's gain at the next block's start (Q15) */
 } cue;
 
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static uint32_t session_cue_stamp;
+static int session_cue_wait(void);
+static int session_cue_apply(void);
+#endif
 static int proj_cue_apply(void);           /* project.c: the staged state in, the outgoing one out (0, or nothing
                                             * staged: CUE_E_SAME) */
 
@@ -53,7 +58,12 @@ static __attribute__((noinline)) int cue_switch(uint32_t x, uint32_t k)
 {
     uint32_t den, b24 = song.playing ? (cue.b24 + (trk[k].seq_cnt + 1u) * step24((uint32_t)trk[k].p[P_SDIV], &den)) %
                                            B24_WRAP : cue.b24;   /* the grid's time: + the steps track k played */
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    int remote = session_cue_apply();
+    int r = remote ? 0 : proj_cue_apply();
+#else
     int r = proj_cue_apply();
+#endif
     if (r) {
         cue.q_slot = cue.q_var = cue.now = 0;
         if (r != CUE_E_SAME)
@@ -78,6 +88,9 @@ static __attribute__((noinline)) int cue_switch(uint32_t x, uint32_t k)
         cue.fade = 0;
         cue.fg = 32767;
     }
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (remote) cue.done = 0; /* The guest's local project cache must never file a peer's cue. */
+#endif
     cue.q_slot = cue.q_var = cue.now = 0;
     return 0;
 }
@@ -124,6 +137,9 @@ static __attribute__((noinline)) void cue_tick(uint32_t n, uint32_t adv, uint32_
     uint32_t k, best = NTRK, dist = 0xFFFFFFFFu;
     if (!cue.q_slot && !cue.q_var)
         return;
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (session_cue_wait()) return;
+#endif
     if (!song.playing || chain.running)
         return;
     if (cue.now) {                                 /* the soonest next step of any track */

@@ -47,8 +47,17 @@ void __local_irq_disable(void) __attribute__((alias("local_irq_disable")));   /*
 void __local_irq_enable(void) __attribute__((alias("local_irq_enable")));     /* the off stretches, fm1_ble_hal.h) */
 void sys_local_irq_disable(void) __attribute__((alias("local_irq_disable")));
 void sys_local_irq_enable(void) __attribute__((alias("local_irq_enable")));
-int cpu_irq_disabled(void) { return fm1_ble_irq_depth != 0; }
-int cpu_in_irq(void) { return 0; }                       /* (only CRC16's hardware path and asserts ask) */
+int cpu_in_irq(void) { return fm1_ble_in_irq(); }
+/* The four linked AC79 callers use this to decide whether they may block
+ * for a controller queue or ACL buffer. Only a cooperative task can yield. */
+int cpu_irq_disabled(void)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    return fm1_ble_irq_depth || cur < 0 || cpu_in_irq();
+#else
+    return fm1_ble_irq_depth != 0;
+#endif
+}
 void request_irq(unsigned char index, unsigned char priority, void (*handler)(void), unsigned char cpu_id)
 {
     (void)cpu_id;                                        /* one core runs everything here */
@@ -145,16 +154,23 @@ int power_is_poweroff_post(void) { return 0; }
 /* ---- faults: a library assert or reset request is kept (.noinit ble_diag.fatal: 1 assert, 2 reset request; the
  * console's `ble` after the restart), then a clean reboot. Nothing else: this often runs with interrupts off, where
  * the console would never drain (and its full-ring wait would hang; tests/ble/check_ble_fatal.py). ---- */
-static void ble_fatal(uint32_t why)
+static void ble_fatal(uint32_t why, uintptr_t return_pc)
 {
+    (void)return_pc;
+#if BLE_RETAIN_FATAL
+    ble_diag.fatal_start = ble_diag.starts;
+    ble_diag.fatal_task = ble_diag.task;
+    ble_diag.fatal_return_pc = return_pc;
+#endif
     ble_diag.fatal = why;
     ble_diag.heap_high = heap_high;               /* (ble_os.c's, as they were then: ble_service copies them only */
     ble_diag.alloc_fails = alloc_fails;           /* between runs; read, not called: interrupts may be off) */
     core_audio_stop();
     core_reboot();                                        /* (uptime > 30 s: not counted by the boot guard) */
 }
-void cpu_assert_debug(void) { ble_fatal(1); }
-void P33_SYSTEM_RESET(void) { ble_fatal(2); }
+/* The SDK return PC identifies the call site in the exact firmware image. */
+__attribute__((noinline)) void cpu_assert_debug(void) { ble_fatal(1, (uintptr_t)__builtin_return_address(0)); }
+__attribute__((noinline)) void P33_SYSTEM_RESET(void) { ble_fatal(2, (uintptr_t)__builtin_return_address(0)); }
 const int config_asser = 1;                              /* the libraries' asserts on: a fault shows, not corrupts */
 
 /* ---- CRC and chip id (software; the same results as the SDK's cpu.a crc16.c: CRC-16/XMODEM, init 0) ---- */
@@ -174,6 +190,11 @@ uint16_t chip_crc16(const void *ptr, uint32_t len) { return crc16_sw(ptr, len); 
 uint16_t crc_get_16bit(const void *src, uint32_t len) { return crc16_sw(src, len); }
 uint32_t crc_get_32bit(const char *src) { return src ? crc16_sw(src, strlen(src)) : 0u; }
 static uint8_t ble_mac[6];                               /* random static address, made at ble_start */
+#if FELUCCA_HEADPHONE_AUDIO
+/* hci_vendor.c programs the Classic controller from this weak SDK hook.
+ * ble_start has already loaded this unit's saved identity before btstack_init. */
+const uint8_t *bt_get_mac_addr(void) { return ble_mac; }
+#endif
 uint16_t get_chip_id(void) { return (uint16_t)(ble_mac[0] | ble_mac[1] << 8); }
 
 /* ---- config store: READ ONLY. The BT MAC (id 102) is ours; everything else "not stored" -> library defaults ---- */
@@ -188,7 +209,30 @@ int syscfg_read(uint16_t item_id, void *buf, uint16_t len)
 }
 int syscfg_write(uint16_t item_id, void *buf, uint16_t len) { (void)item_id; (void)buf; (void)len; return 0; }
 int norflash_ioctl(void *device, uint32_t cmd, uint32_t arg) { (void)device; (void)cmd; (void)arg; return -1; }
-void *bt_vm_interface(void) { return 0; }                /* no VM: bonding off (TCFG_BLE_SECURITY_EN 0) */
+#if FELUCCA_HEADPHONE_AUDIO
+/* AC79 database_file.c opens one 32-byte item, seeks to zero, reads or
+ * writes, then closes. The port stages writes in the existing A/B settings
+ * store so the radio never writes flash from a callback. */
+static unsigned phone_db_slot = 21;
+static int phone_file_open(int id, int size)
+{
+    phone_db_slot = (unsigned)id - 62u; /* SDK CFG_REMOTE_DN_00 */
+    return size == 32 && phone_db_slot < 21;
+}
+static int phone_file_read(void *data, int n) { return core_headphone_db(phone_db_slot, data, (unsigned)n, 0); }
+static int phone_file_write(void *data, int n) { return core_headphone_db(phone_db_slot, data, (unsigned)n, 1); }
+static int phone_file_seek(int mode, int pos) { return mode == 0 && pos == 0 ? 0 : -1; }
+static int phone_file_close(void) { phone_db_slot = 21; return 0; }
+void *bt_vm_interface(void)
+{
+    static const struct {
+        int (*open)(int, int), (*read)(void *, int), (*write)(void *, int), (*seek)(int, int), (*close)(void);
+    } ops = {phone_file_open, phone_file_read, phone_file_write, phone_file_seek, phone_file_close};
+    return (void *)&ops;
+}
+#else
+void *bt_vm_interface(void) { return 0; } /* BLE MIDI uses no bonding. */
+#endif
 uint32_t sdfile_get_disk_capacity(void) { return 0x100000u; }
 
 /* ---- the radio's Wi-Fi-side calibration (SDK apps/common/net/wifi_conf.c, user_cfg.c; board demo_ble defaults).
@@ -278,7 +322,9 @@ void aes_hw_unlock(void) {}
 void bredr_esco_standard_tws_link_open(void *a, void *b, int c, uint8_t d) { (void)a; (void)b; (void)c; (void)d; }
 void bredr_esco_standard_tws_link_close(void *a) { (void)a; }
 void channel_packet_clear(void) {}
+#if !FELUCCA_HEADPHONE_AUDIO
 int sbc_cal_energy(void *p, int n) { (void)p; (void)n; return 0; }
+#endif
 void *lmp_ch_update_resume_hdl;
 uint8_t tws_auto_pair_enable;
 const int sniff_long_interval = 0, CONFIG_BTSTACK_SUPPORT_AAC = 0, CONFIG_TWS_POWER_BALANCE_ENABLE = 0,
@@ -291,7 +337,7 @@ int task_kill(const char *name) { (void)name; return 0; }
 static void ble_irq_check(int task)
 {
     if (!ble_os_stack_intact((uint32_t)task))     /* its 2 KB stack overflowed: stop before the neighbour breaks */
-        ble_fatal(3);
+        ble_fatal(3, 0);
     if (fm1_ble_irq_depth) {
 #if BLE_CONSOLE
         ble_diag.irq_leaks++;
@@ -308,6 +354,9 @@ static void ble_app_core(void *arg)
     int msg[8];
     (void)arg;
     ble_stage(4);
+#if FELUCCA_HEADPHONE_AUDIO
+    headphone_radio_init();
+#endif
     btstack_init();
     ble_stage(5);
     for (;;)
@@ -326,5 +375,8 @@ int bt_event_notify(int from, struct bt_event *event)
     ble_events++;
     ble_last_event = (uint32_t)from << 8 | event->event;
     ble_on_event(from, event);
+#if FELUCCA_HEADPHONE_AUDIO
+    headphone_radio_event(from, event->event, event->args, event->value);
+#endif
     return 0;
 }

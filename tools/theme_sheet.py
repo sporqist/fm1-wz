@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 THEMES = [("md-red", "RED"), ("red-on-black", "RED INV"), ("white-on-blue", "BLUE"), ("blue-on-white", "BLUE INV"),
-          ("black-on-green", "GREEN"), ("green-on-black", "GREEN INV")]   # MENU > COLOR's order and names
+          ("black-on-green", "GREEN"), ("green-on-black", "GREEN INV"), ("wanderzirkus", "WANDERZIRKUS"), ("neon", "NEON")]
 
 
 def main(root):

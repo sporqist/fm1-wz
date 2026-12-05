@@ -7,7 +7,22 @@
 static volatile uint32_t *in_audio_p;           /* &felucca_dbg.in_audio (declared in audio.c) */
 static uint32_t in_audio_at_pending = 99, in_audio_at_t0 = 99, host_t, ticks_calls, nested_add, render_us = 1000;
 static volatile uint32_t *nested_p;
-static uint8_t fm1_audio_pending(void) { in_audio_at_pending = *in_audio_p; return FM1_AUDIO_HALF; }
+static uint8_t dma_test, dma_pending, dma_half;
+static uint32_t dma_acks;
+#if FELUCCA_HEADPHONE_AUDIO
+static uint8_t dma_next, dma_bad;
+static uint32_t dma_blocks;
+static int32_t *dma_expected;
+static int route_tone, jack_in, play_speaker, headset_open;
+static int fm1_audio_jack_in(void) { return jack_in; }
+static int speaker_with_bt_headphones(void) { return play_speaker; }
+unsigned headphone_radio_has_media(void) { return headset_open; }
+#endif
+static uint8_t fm1_audio_pending(void)
+{
+    in_audio_at_pending = *in_audio_p;
+    return dma_test ? dma_pending : FM1_AUDIO_HALF;
+}
 static uint32_t fm1_ticks(void)
 {
     if (ticks_calls++ == 0)
@@ -16,12 +31,38 @@ static uint32_t fm1_ticks(void)
         *nested_p += nested_add;                  /* the nested TIMER5 ran during the render */
     return host_t += 24u * render_us;             /* 1 ms between the two reads (render_us) */
 }
-static void fm1_audio_ack_aux(uint8_t p) { (void)p; }
-static uint32_t fm1_audio_free_half(void) { return 0; }
-static void fm1_audio_ack_half(void) {}
+static void fm1_audio_ack_aux(uint8_t p) { dma_pending &= ~(p & 0x70u); }
+static uint32_t fm1_audio_free_half(void) { return dma_half; }
+static void fm1_audio_ack_half(void)
+{
+    dma_pending &= ~FM1_AUDIO_HALF;
+    ++dma_acks;
+}
 static void fm1_audio_init(int32_t *b, uint32_t n, void (*f)(void), int pri) { (void)b; (void)n; (void)f; (void)pri; }
 void isr_alnk0(void) {}
+#if FELUCCA_HEADPHONE_AUDIO
+static void mix_with_dma_edge(int32_t *out, uint32_t n)
+{
+    if (route_tone) {
+        for (unsigned i = 0; i < n; ++i) {
+            out[2*i] = 4000;
+            out[2*i+1] = -8000;
+        }
+        return;
+    }
+    if (dma_test && dma_blocks++ == 0) {
+        dma_bad |= dma_pending != 0 || out != dma_expected;
+        for (unsigned edge = 0; edge < dma_next; ++edge) {
+            dma_half ^= 1u;
+            dma_pending = FM1_AUDIO_HALF | 0x20u;
+        }
+    }
+    mix_block(out, n);
+}
+#define mix_block mix_with_dma_edge
+#endif
 #include "../firmware/src/audio.c"
+#undef mix_block
 
 static int nonzero_half(void)
 {
@@ -130,6 +171,95 @@ static int shed_threshold(void)
     return fail;
 }
 
+#if FELUCCA_HEADPHONE_AUDIO
+#include "headphone_audio_cases.h"
+
+static void check_dac_half(int from, int to)
+{
+#if FELUCCA_UAC
+    usb.config = uac.alt = uac.flowing = uac.go = 1;
+    ua_w = ua_r = 0;
+#endif
+    ticks_calls = 0;
+    fm1_alnk0_irq();
+    int gain = from;
+    for (unsigned i = 0; i < HALF_FRAMES; ++i) {
+        gain += (gain < to) - (gain > to);
+        assert(abuf[2*i] == 1000 * gain && abuf[2*i+1] == -2000 * gain);
+#if FELUCCA_UAC
+        assert(ua_ring[i] == ((uint32_t)(uint16_t)-8000 << 16 | 4000u));
+#endif
+    }
+}
+
+static void test_speaker_routing(void)
+{
+    route_tone = fx_usb_fixed = 1;
+    song.master_q12 = MASTER_FULL / 4;
+    dma_half = 0;
+    check_dac_half(128, 128);
+    headset_open = 1;
+    check_dac_half(128, 0);
+    check_dac_half(0, 0);
+    play_speaker = 1;
+    check_dac_half(0, 128);
+    play_speaker = 0;
+    check_dac_half(128, 0);
+    jack_in = 1;
+    check_dac_half(0, 0);
+    jack_in = 0;
+    check_dac_half(0, 0);
+    jack_in = 1;
+    for (unsigned i = 1; i < JACK_HALVES; ++i)
+        check_dac_half(0, 0);
+    check_dac_half(0, 128);
+    jack_in = 0;
+    check_dac_half(128, 0);
+    headset_open = 0;
+    check_dac_half(0, 128);
+    route_tone = fx_usb_fixed = 0;
+#if FELUCCA_UAC
+    usb.config = uac.alt = uac.flowing = uac.go = 0;
+#endif
+}
+
+static int pending_during_render(void)
+{
+    unsigned halves = audio_halves, acks = dma_acks, late = felucca_dbg.late;
+    dma_test = 1;
+    dma_pending = FM1_AUDIO_HALF | 0x40u;
+    for (unsigned i = 0; i < 33; ++i) {
+        if (!(dma_pending & FM1_AUDIO_HALF)) break;
+        dma_expected = &abuf[(i & 1u) * HALF_WORDS];
+        dma_next = i < 32;               /* another half becomes free before this ISR returns */
+        dma_blocks = ticks_calls = 0;
+        fm1_alnk0_irq();
+        dma_bad |= dma_blocks != HALF_FRAMES / CTL;
+    }
+    if (dma_bad || dma_pending || audio_halves - halves != 33 || dma_acks - acks != 33 ||
+        felucca_dbg.late - late != 32) {
+        puts("FAIL: audio ISR lost or duplicated a pending half, or rendered the wrong buffer");
+        return 1;
+    }
+    dma_pending = FM1_AUDIO_HALF;
+    dma_next = 2;                         /* two missed edges coalesce to one pending bit */
+    dma_blocks = ticks_calls = 0;
+    fm1_alnk0_irq();
+    dma_next = 0;
+    dma_blocks = ticks_calls = 0;
+    fm1_alnk0_irq();
+    dma_pending |= 0x10u;                 /* aux-only entry after all audio edges were drained */
+    fm1_alnk0_irq();
+    dma_test = 0;
+    if (dma_bad || dma_pending || audio_halves - halves != 35 || dma_acks - acks != 35) {
+        puts("FAIL: coalesced DMA edges did not settle to idle");
+        return 1;
+    }
+    puts("audio ISR: 33 alternating halves rendered once; coalesced DMA edges drained to idle");
+    return 0;
+}
+#endif
+
 int main(void)
 {
     int fail = 0;
@@ -160,7 +290,23 @@ int main(void)
     }
     if (!fail)
         printf("audio ISR: in_audio first, nested TIMER5 time excluded ok\n");
+#if FELUCCA_COMPACT_DIAGNOSTICS
+    bench.mode = BENCH_HOLD;
+    bench_isr_case();
+    fm1_alnk0_irq();
+    if (!nonzero_half()) {
+        fprintf(stderr, "Performance build did not render the local kit\n");
+        fail = 1;
+    }
+    bench.mode = BENCH_OFF;
+#else
     fail |= bench_isr();
+#endif
     fail |= shed_threshold();
+#if FELUCCA_HEADPHONE_AUDIO
+    fail |= pending_during_render();
+    test_speaker_routing();
+    test_headphone_audio();
+#endif
     return fail;
 }

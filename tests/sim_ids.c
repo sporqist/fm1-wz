@@ -32,8 +32,8 @@ static void desc(const param_desc_t *d)
         }
         printf("]");
     }
-    if (d->unit)
-        printf(", \"unit\": "), str(d->unit);
+    if (param_unit(d))
+        printf(", \"unit\": "), str(param_unit(d));
     printf("}");
 }
 static void names(const char *k, const char *const *n, int count)

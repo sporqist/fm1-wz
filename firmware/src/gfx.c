@@ -11,7 +11,17 @@ typedef struct {               /* 1-bit Machinedrum-style font (assets/fonts/md_
 #include "felucca_font.h"
 
 #define CV_MAX (240u * 124u)      /* the graph strip is 240 x 124 */
+#if FELUCCA_HEADPHONE_AUDIO
+#include "ble/headphone_audio.h"
+/* The radio needs the space normally occupied by a 16-bit strip. Every
+ * instrument screen draws from at most sixteen inks. Expand only rows about
+ * to be sent over SPI, preserving the original RGB565 values. */
+static uint8_t cv_px[(CV_MAX + 1) / 2] __attribute__((section(".pool")));
+static uint16_t cv_palette[16];
+static unsigned cv_colours, cv_last;
+#else
 static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
+#endif
 static uint32_t cv_w, cv_h;
 static int32_t cv_oy;            /* y offset for graph drawing */
 static int32_t cv_sy;            /* the screen row of canvas row 0 (cv_begin_at): dither lines up across strips */
@@ -35,12 +45,38 @@ static const theme_t THEMES[] = {
     {"GREEN", RGB(0xa3, 0xbf, 0x3c), RGB(0x1c, 0x2a, 0x08)},        /* 3 BLACK ON GREEN */
     {"BLUE INV", RGB(0xf4, 0xf8, 0xff), RGB(0x24, 0x45, 0xc8)},     /* 4 BLUE ON WHITE */
     {"GREEN INV", RGB(0x0c, 0x12, 0x04), RGB(0xb4, 0xd0, 0x44)},    /* 5 GREEN ON BLACK */
+    {"WANDERZIRKUS", RGB(16, 24, 32), RGB(240, 244, 240)},
+    {"NEON", RGB(12, 8, 28), RGB(236, 236, 255)},
 };
 #define NTHEMES (sizeof(THEMES) / sizeof(THEMES[0]))
 #define THEME_TAG 0x10u
+#define THEME_WANDERZIRKUS 6u
+#define THEME_NEON 7u
 _Static_assert(NTHEMES <= 16u, "the theme index is 4 bits (THEME_TAG | index)");
-static const uint8_t THEME_ORDER[NTHEMES] = {0, 1, 2, 4, 3, 5};   /* RED RED INV BLUE BLUE INV GREEN GREEN INV */
+static const uint8_t THEME_ORDER[NTHEMES] = {0, 1, 2, 4, 3, 5, THEME_WANDERZIRKUS, THEME_NEON};
 static uint16_t C_BG, C_INK;
+typedef struct {
+    uint16_t track[8], surface, secondary, edge, caution, error, ok;
+} accent_palette_t;
+static const accent_palette_t WZ_ACCENTS = {
+    {RGB(255, 142, 112), RGB(255, 199, 98), RGB(191, 224, 105), RGB(105, 224, 192),
+     RGB(102, 202, 249), RGB(159, 173, 255), RGB(210, 158, 250), RGB(255, 156, 196)},
+    RGB(32, 48, 64), RGB(176, 196, 209), RGB(110, 135, 150),
+    RGB(255, 205, 100), RGB(255, 148, 144), RGB(126, 234, 173)
+};
+static const accent_palette_t NEON_ACCENTS = {
+    {RGB(255, 56, 156), RGB(255, 144, 40), RGB(248, 236, 64), RGB(106, 255, 110),
+     RGB(48, 244, 240), RGB(72, 160, 255), RGB(170, 126, 255), RGB(252, 130, 244)},
+    RGB(48, 24, 72), RGB(48, 244, 240), RGB(136, 100, 191),
+    RGB(255, 209, 40), RGB(255, 94, 92), RGB(106, 255, 110)
+};
+static const accent_palette_t *accents;
+#define multicolour (accents != 0)
+static int neon_theme(void) { return accents == &NEON_ACCENTS; }
+static uint16_t panel_cyan(void) { return neon_theme() ? NEON_ACCENTS.secondary : C_INK; }
+static uint16_t panel_pink(void) { return neon_theme() ? NEON_ACCENTS.track[0] : C_INK; }
+
+static uint16_t track_ink(uint32_t track) { return multicolour ? accents->track[track] : C_INK; }
 
 static uint32_t theme_index(uint32_t stored)
 {
@@ -65,12 +101,43 @@ static uint32_t theme_step(uint32_t stored, int32_t dir)
 /* the theme of a stored COLOR id */
 static void theme_set(uint32_t stored)
 {
-    const theme_t *t = &THEMES[theme_index(stored)];
+    uint32_t index = theme_index(stored);
+    const theme_t *t = &THEMES[index];
+    accents = index == THEME_NEON ? &NEON_ACCENTS : index == THEME_WANDERZIRKUS ? &WZ_ACCENTS : 0;
     C_BG = t->bg;
     C_INK = t->ink;
 }
 
 static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu) | ((c & 0xFFu) << 8)); }
+
+#if FELUCCA_HEADPHONE_AUDIO
+static uint16_t cv_pen(uint16_t c)
+{
+    uint16_t pixel = swap16(c);
+    if (cv_palette[cv_last] == pixel)
+        return (uint16_t)cv_last;
+    for (unsigned i = 0; i < cv_colours; i++)
+        if (cv_palette[i] == pixel)
+            return (uint16_t)(cv_last = i);
+    if (cv_colours == 16)
+        return 0;
+    cv_last = cv_colours++;
+    cv_palette[cv_last] = pixel;
+    return (uint16_t)cv_last;
+}
+
+static void cv_store(unsigned i, uint16_t pen)
+{
+    unsigned shift = (i & 1u) * 4u;
+    cv_px[i >> 1] = (uint8_t)((cv_px[i >> 1] & ~(15u << shift)) | (pen << shift));
+}
+
+static uint16_t cv_pixel(unsigned i) { return cv_palette[(cv_px[i >> 1] >> (4 * (i & 1u))) & 15u]; }
+#else
+#define cv_pen(c) swap16(c)
+#define cv_store(i, pen) (cv_px[(i)] = (pen))
+#define cv_pixel(i) (cv_px[(i)])
+#endif
 
 static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
 {
@@ -84,8 +151,16 @@ static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
     cv_sy = 0;
     cv_wx = cv_wy = 0;
     n = w * h;
+#if FELUCCA_HEADPHONE_AUDIO
+    cv_last = 0;
+    cv_colours = 1;
+    cv_palette[0] = sb;
+    for (i = 0; i < (n + 1) / 2; i++)
+        cv_px[i] = 0;
+#else
     for (i = 0; i < n; i++)
         cv_px[i] = sb;
+#endif
 }
 
 /* a window of a canvas: only its part x, y, w x h is kept (the drawing is the whole canvas's, clipped), the canvas's
@@ -99,13 +174,45 @@ static void cv_begin_win(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_
     cv_wy = (int32_t)y;
 }
 
-static void cv_blit(uint32_t x, uint32_t y) { lcd_blit(x + (uint32_t)cv_wx, y + (uint32_t)cv_wy, cv_w, cv_h, cv_px); }
-
 /* canvas rows r0 .. cv_h-1 only, to screen row y + r0 (a whole canvas) */
 static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!cv_w || r0 >= cv_h)
+        return;
+    lcd_window(x, y + r0, x + cv_w - 1u, y + cv_h - 1u);
+    for (unsigned i = r0 * cv_w, end = cv_h * cv_w; i < end;) {
+        unsigned n = end - i < 240u ? end - i : 240u;
+        lcd_sync();
+        unsigned j = 0;
+        if (i & 1u) {
+            lcd_fillbuf[0] = cv_pixel(i);
+            j = 1;
+        }
+        for (; j + 1 < n; j += 2) {
+            unsigned pair = cv_px[(i + j) >> 1];
+            lcd_fillbuf[j] = cv_palette[pair & 15u];
+            lcd_fillbuf[j + 1] = cv_palette[pair >> 4];
+        }
+        if (j < n)
+            lcd_fillbuf[j] = cv_pixel(i + j);
+        lcd_data(lcd_fillbuf, n * 2u);
+        ble_headphone_render_yield();
+        i += n;
+    }
+#else
     if (r0 < cv_h)
         lcd_blit(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w);
+#endif
+}
+
+static void cv_blit(uint32_t x, uint32_t y)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    cv_blit_from(x + (uint32_t)cv_wx, y + (uint32_t)cv_wy, 0);
+#else
+    lcd_blit(x + (uint32_t)cv_wx, y + (uint32_t)cv_wy, cv_w, cv_h, cv_px);
+#endif
 }
 
 static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
@@ -113,13 +220,53 @@ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
     x -= cv_wx;
     y += cv_oy - cv_wy;
     if ((uint32_t)x < cv_w && (uint32_t)y < cv_h)
-        cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
+        cv_store((uint32_t)y * cv_w + (uint32_t)x, cv_pen(c));
+}
+
+/* Clip once, including dirty windows. Anchor the two-ink stipple to the
+ * artwork so the same dots survive a partial repaint or an LCD band split. */
+static void cv_mark(int x, int y, const uint8_t *bits, int stride, int height, uint16_t ink, int stipple)
+{
+    x -= cv_wx;
+    y += cv_oy - cv_wy;
+    int right = (int)cv_w - x, bottom = (int)cv_h - y;
+    if (right > stride * 8) right = stride * 8;
+    if (bottom > height) bottom = height;
+    uint16_t pen = cv_pen(ink);
+    for (int row = y < 0 ? -y : 0; row < bottom; row++) {
+        int col = x < 0 ? -x : 0;
+        if (stipple) {
+            if (row & 1) continue;
+            col += (col ^ (row >> 1)) & 1;
+        }
+        const uint8_t *line = bits + row * stride;
+        unsigned start = (unsigned)(y + row) * cv_w;
+        for (; col < right; col += stipple ? 2 : 1)
+            if (line[col / 8] & (0x80u >> (col % 8)))
+                cv_store(start + (unsigned)(x + col), pen);
+    }
+}
+
+static void cv_wz_logo(int x, int y, uint16_t ink)
+{
+    cv_mark(x, y, (const uint8_t *)WANDERZIRKUS_LOGO, 12, 96, ink, 0);
+}
+
+static void cv_wz_initials(int x, int y, uint16_t ink)
+{
+    cv_mark(x, y, (const uint8_t *)PALAPA_WZ, 4, 18, ink, 0);
+}
+
+static void cv_wz_background(int x, int y)
+{
+    uint16_t ink = neon_theme() ? RGB(76, 36, 100) : multicolour ? RGB(44, 71, 79) : C_INK;
+    cv_mark(x, y, (const uint8_t *)WANDERZIRKUS_LOGO, 12, 96, ink, !multicolour);
 }
 
 static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
     int32_t x1, y1, i;
-    uint16_t sc = swap16(c);
+    uint16_t sc = cv_pen(c);
     x -= cv_wx;
     x1 = x + w;
     y += cv_oy - cv_wy;                     /* clipped once, then filled row by row */
@@ -132,9 +279,27 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
         x1 = (int32_t)cv_w;
     if (y1 > (int32_t)cv_h)
         y1 = (int32_t)cv_h;
+    if (x >= x1)
+        return;
+#if FELUCCA_HEADPHONE_AUDIO
+    /* Two horizontal pixels share a byte. Only the first and last pixel
+     * can share storage with a neighbour outside the clipped rectangle. */
+    if (x1 - x >= 8) {
+        for (; y < y1; y++) {
+            unsigned first = (uint32_t)y * cv_w + (uint32_t)x;
+            unsigned end = first + (unsigned)(x1 - x);
+            if (first & 1u)
+                cv_store(first++, sc);
+            memset(cv_px + first / 2, (uint8_t)(sc * 17u), (end - first) / 2);
+            if (end & 1u)
+                cv_store(end - 1, sc);
+        }
+        return;
+    }
+#endif
     for (; y < y1; y++)
         for (i = x; i < x1; i++)
-            cv_px[(uint32_t)y * cv_w + (uint32_t)i] = sc;
+            cv_store((uint32_t)y * cv_w + (uint32_t)i, sc);
 }
 
 static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
@@ -393,20 +558,21 @@ static void cv_button(int32_t x, int32_t y, int32_t w, const char *s, int on, ui
 /* the first n of 16 trigs: 10x10 boxes on a 14 px pitch, +2 px per beat; a trig (bit i of on16) solid when accented
  * (acc16), else outline + dither; no trig an outline; the playhead (step 0..15) an outline 2 px out; a 2x2 beat dot
  * under steps 1, 5, 9, 13 */
-static void cv_trigs(int32_t x0, int32_t y, uint32_t n, uint32_t on16, uint32_t acc16, uint32_t step, uint16_t ink)
+static void cv_trigs(int32_t x0, int32_t y, uint32_t n, uint32_t on16, uint32_t acc16, uint32_t step,
+                     uint16_t ink, uint16_t active)
 {
     int32_t i;
     for (i = 0; i < (int32_t)n && i < 16; i++) {
         int32_t bx = x0 + i * 14 + (i / 4) * 2;
         if (on16 >> i & acc16 >> i & 1u)
-            cv_rect(bx, y, 10, 10, ink);
+            cv_rect(bx, y, 10, 10, active);
         else {
-            cv_frame(bx, y, 10, 10, ink);
+            cv_frame(bx, y, 10, 10, (on16 >> i) & 1u ? active : neon_theme() ? NEON_ACCENTS.edge : ink);
             if (on16 >> i & 1u)
-                cv_dither(bx + 1, y + 1, 8, 8, ink);
+                cv_dither(bx + 1, y + 1, 8, 8, active);
         }
         if ((uint32_t)i == step)
-            cv_frame(bx - 2, y - 2, 14, 14, ink);
+            cv_frame(bx - 2, y - 2, 14, 14, neon_theme() ? NEON_ACCENTS.ok : ink);
         if (i % 4 == 0)
             cv_rect(bx + 4, y + 14, 2, 2, ink);
     }
@@ -439,12 +605,13 @@ static void cv_vu(int32_t ox, int32_t oy, uint32_t f, uint32_t half, int16_t *pe
         lvl /= s;
         top = oy + 58 / s - lvl;
         bot = oy + 63 / s;
+        uint16_t bar = neon_theme() ? NEON_ACCENTS.track[i] : C_INK;
         if (i % 4 == 0) {
-            cv_rect(x, top, w, lvl, C_INK);
-            cv_rect(x, bot, w, lvl, C_INK);
+            cv_rect(x, top, w, lvl, bar);
+            cv_rect(x, bot, w, lvl, bar);
         } else {
-            cv_dither(x, top, w, lvl, C_INK);
-            cv_dither(x, bot, w, lvl, C_INK);
+            cv_dither(x, top, w, lvl, bar);
+            cv_dither(x, bot, w, lvl, bar);
         }
         ph = lvl;
         if (peaks) {                                  /* the peak: held at the level, falling 1.5 px a frame */

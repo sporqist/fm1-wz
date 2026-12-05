@@ -58,15 +58,32 @@ def main():
         atk = [round(vactrol_time(k16(v) * (128 + 128 + 99) >> 16) * 10000) for v in range(128)]
         rel = [round(vactrol_time(128 + 99 + (k16(v) >> 8)) * 10000) for v in range(128)]
         lines = [NOTICE]
-        lines += c_array("uint32_t", "COMP_LOG2", table(text, "lut_log2"))
-        lines += c_array("uint32_t", "COMP_EXP2", table(text, "lut_exp2"))
+        log2 = table(text, "lut_log2")
+        exp2 = table(text, "lut_exp2")
+        lines += ["#if FELUCCA_HEADPHONE_AUDIO", "/* Q16 entries stored without their fixed whole-octave offsets. */"]
+        lines += c_array("uint16_t", "COMP_LOG2", [v - 524288 for v in log2[:256]])
+        lines += c_array("uint16_t", "COMP_EXP2", [v - 65536 for v in exp2[:256]])
+        lines += ["#else"]
+        lines += c_array("uint32_t", "COMP_LOG2", log2)
+        lines += c_array("uint32_t", "COMP_EXP2", exp2)
+        lines += ["#endif"]
         lines += c_array("uint16_t", "COMP_KNEE", table(text, "lut_soft_knee"))
-        lines += c_array("uint16_t", "COMP_RATIO", table(text, "lut_compressor_ratio"))
+        ratios = table(text, "lut_compressor_ratio")
+        assert all(1 <= r <= 256 for r in ratios)
+        lines += ["#if FELUCCA_HEADPHONE_AUDIO", "#define COMP_RATIO_BIAS 1"]
+        lines += c_array("uint8_t", "COMP_RATIO", [r - 1 for r in ratios])
+        lines += ["#else", "#define COMP_RATIO_BIAS 0"] + c_array("uint16_t", "COMP_RATIO", ratios) + ["#endif"]
         lines += ["/* attack / release coefficients (Q31) at 44.1 kHz: Streams' formula, its times kept in ms */"]
-        lines += c_array("uint32_t", "COMP_LP_COEF", lp(44100))
+        coefficients = lp(44100)
+        lines += ["#if FELUCCA_HEADPHONE_AUDIO && !defined(COMP_LP_TABLE)"]
+        lines += c_array("uint32_t", "COMP_KNOB_ATTACK", [coefficients[k16(v) * 355 >> 16] for v in range(128)])
+        lines += c_array("uint32_t", "COMP_KNOB_RELEASE", [coefficients[227 + (k16(v) >> 8)] for v in range(128)])
+        lines += ["#else"]
+        lines += c_array("uint32_t", "COMP_LP_COEF", coefficients)
+        lines += ["#endif"]
         lines += ["/* the knob's attack / release time in 0.1 ms (display) */"]
-        lines += c_array("uint32_t", "COMP_ATK_MS_X10", atk)
-        lines += c_array("uint32_t", "COMP_REL_MS_X10", rel)
+        lines += c_array("uint16_t", "COMP_ATK_MS_X10", atk)
+        lines += c_array("uint16_t", "COMP_REL_MS_X10", rel)
     open(dst, "w").write("\n".join(lines) + "\n")
 
 

@@ -1,10 +1,14 @@
-# Hortator
+# FM-1 WZ · Wanderzirkus edition of Hortator
+
+Install the same **WZ13** firmware on two M-VAVE FM-1s to share an eight-track project. Choose **Host** on one and **Join** on the other. Each player can browse a different track or menu. FM-Link carries project data, missing samples and timed edits. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker. The NEON and Wanderzirkus themes colour-code all eight tracks. [WZ13 setup, build and test results](WANDERZIRKUS.md)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 **Drum-machine firmware for the M-VAVE FM-1.** Eight tracks of drums, a step sequencer, Grids, a pumping
 compressor, LFOs, resonators and live effects, all on the FM-1's own keys, knobs and screen. By DEADACTIVE, built
 on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita.
+
+The links below point to the upstream Hortator simulator, manual and tools. The WZ13 build and install instructions are in the [Wanderzirkus guide](WANDERZIRKUS.md#install-on-each-unit).
 
 On a Roman galley, the *hortator* beat the drum that kept the rowers in time. Felucca is a Nile sailing boat; this
 is its drummer.
@@ -448,11 +452,12 @@ MASTER volume, on the speaker, the headphones and USB audio. A device setting: s
 
 ### Screen colours
 
-MENU (hold HOME) **COLOR**: the screen's two colours. The row shows the theme's name: **RED** (the default, red
-ground and dark ink, the Machinedrum's look), **RED INV** (red on black), **BLUE** (white on blue), **BLUE INV** (blue
-on white), **GREEN** (dark on green), **GREEN INV** (green on black): each colour, then its inverse. KNOB 1 on the
-row steps back and on, OCT+ steps on; both wrap. A device setting: saved when the menu closes, not part of projects;
-a colour chosen on an older Hortator stays the same.
+Hold **HOME** and select **COLOR**. From the default **RED**, turn **KNOB 1** one click left for **NEON** or two clicks left for **WANDERZIRKUS**.
+Choose the same theme on both units to match track colours across the mixer, step strip and session grid. Filled and outlined
+pads show gates, and an amber underline marks an edit awaiting the leader.
+
+The other choices are **RED**, **RED INV**, **BLUE**, **BLUE INV**, **GREEN** and **GREEN INV**. Use **KNOB 1** to
+cycle in either direction or **OCT+** to advance. Each device saves its theme when the menu closes.
 
 ### Knob acceleration
 

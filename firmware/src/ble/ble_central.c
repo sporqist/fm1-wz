@@ -332,7 +332,7 @@ uint32_t ble_host_step(const ble_host_t *h, uint32_t now_ms, uint32_t *slot)
 static ble_scan_t scan;
 static ble_midi_t bm;
 static uint16_t con_handle;                         /* the device role: the host's link */
-static uint8_t role_want, role_now;                 /* the device role (1) or the central's (0): wanted, in effect */
+static uint8_t role_want, role_now;
 static uint8_t want;                                /* BLUETOOTH ON: links wanted (ble_ui_want) */
 static ble_host_t hs;                               /* the host role: its two slots and its scanner (ble_host_step) */
 static struct {
@@ -354,8 +354,17 @@ static uint8_t peer[6];                             /* the device role: the host
 static uint32_t deadline_ms;
 static const char *err_text = "";                   /* the last error (ble_err) */
 static uint32_t err_code;
-static uint8_t att_ram[BLE_SDK_ATT_CTRL_BLOCK_SIZE + ATT_MTU + 1024u] __attribute__((aligned(4)));   /* (all links' sends) */
-static uint8_t search_ram[512] __attribute__((aligned(4)));
+#if FELUCCA_HEADPHONE_AUDIO
+#define ATT_BUF_ATTR __attribute__((section(".pool"), aligned(4)))
+#define CLIENT_INDEX(slot) 0 /* FM-Link is UI slot 1 and the sole SDK client */
+enum { HAS_MIDI_SLOT = 0 };
+#else
+#define ATT_BUF_ATTR __attribute__((aligned(4)))
+#define CLIENT_INDEX(slot) (slot)
+enum { HAS_MIDI_SLOT = 1 };
+#endif
+static uint8_t att_ram[BLE_SDK_ATT_CTRL_BLOCK_SIZE + ATT_MTU + 1024u] ATT_BUF_ATTR;
+static uint8_t search_ram[512] ATT_BUF_ATTR;
 static uint32_t ring[64], ring_h, ring_t, ring_lost;   /* BLE-MIDI as USB-MIDI packets, to the main loop */
 /* FM-Link (the core's bt_fml.c, fmlink.c): its messages in, each with the TIMER4 tick it came at (the offset between
  * two FM-1s is measured from these), to the main loop (ble_service: core_fml_rx); out by ble_fml_send */
@@ -363,6 +372,7 @@ static struct { uint32_t t; uint8_t len, b[20]; } fq[16];   /* (8 overflowed wit
 static uint32_t fq_h, fq_t, fq_lost, fml_in, fml_out;
 static uint8_t fml_heard;                           /* the device role: the host wrote to FM-Link (it is an FM-1: it
                                                      * takes FM-Link notifications) */
+
 
 const char *ble_err(uint32_t *code) { *code = err_code; return err_text; }
 static void set_err(const char *text, uint32_t code) { err_text = text; err_code = code; }
@@ -476,7 +486,7 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
         hs.s[i].dropping = 0;
         if (i == 0)
             ble_midi_reset(&bm);
-        ble_op_multi_att_send_conn_handle(h, i, 1);   /* (client index: the slot) */
+        ble_op_multi_att_send_conn_handle(h, CLIENT_INDEX(i), 1);
         user_client_init(h, search_ram, sizeof search_ram);
         disc_slot = (uint8_t)i;
         hs.s[i].st = HS_DISCOVERING;
@@ -494,7 +504,7 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
             sl[i].drops += hs.s[i].st == HS_UP;
             sl[i].last_reason = packet[5];
             sl[i].con = sl[i].midi = sl[i].fml = 0;
-            ble_op_multi_att_send_conn_handle(0, i, 1);
+            ble_op_multi_att_send_conn_handle(0, CLIENT_INDEX(i), 1);
             hs.s[i].st = HS_IDLE;
             hs.s[i].dropping = 0;
             if (i == 0) {
@@ -585,9 +595,11 @@ static int att_write_cb(uint16_t con, uint16_t handle, uint16_t mode, uint16_t o
     } else if (handle == BLE_GATT_FML && (st == BLE_SUBSCRIBED || st == BLE_RECEIVING)) {
         fml_heard = 1;                             /* FM-Link from the host (another FM-1) */
         fml_put(buffer, size);
+#if !FELUCCA_HEADPHONE_AUDIO
     } else if (handle == BLE_GATT_MIDI && (st == BLE_SUBSCRIBED || st == BLE_RECEIVING)) {
         ble_midi_parse(&bm, buffer, size, ring_put, 0);   /* BLE-MIDI from the host: as a central's notification */
         ble_ev(EV_NOTIFY);
+#endif
     }
     return 0;
 }
@@ -606,7 +618,7 @@ void user_client_report_search_result(search_result_t *r)
     if (role_now || hs.s[i].st != HS_DISCOVERING)
         return;
     if (r == 0 || r == (search_result_t *)-1) {  /* (void *)-1: the search is over */
-        if (i == 0 && sl[0].midi) {
+        if (HAS_MIDI_SLOT && i == 0 && sl[0].midi) {
             static const uint8_t on[2] = {1, 0};   /* notifications on: the CCCD after the value */
             ble_op_multi_att_send_data(sl[0].con, sl[0].midi + 1u, (void *)on, 2, BLE_SDK_ATT_OP_WRITE);
             hs.s[0].st = HS_UP;
@@ -623,7 +635,7 @@ void user_client_report_search_result(search_result_t *r)
         }
         return;
     }
-    if (!r->characteristic.uuid16 && ble_is_midi_char(r->characteristic.uuid128))
+    if (HAS_MIDI_SLOT && !r->characteristic.uuid16 && ble_is_midi_char(r->characteristic.uuid128))
         sl[i].midi = r->characteristic.value_handle;
     else if (!r->characteristic.uuid16 && ble_is_fml_char(r->characteristic.uuid128))
         sl[i].fml = r->characteristic.value_handle;
@@ -634,7 +646,7 @@ void user_client_report_data_callback(att_data_report_t *d)
     int i = ble_slot_of(d->conn_handle);
     if (d->packet_type != BLE_SDK_GATT_EVENT_NOTIFICATION || i < 0 || hs.s[i].st != HS_UP)
         return;
-    if (i == 0 && d->value_handle == sl[0].midi)
+    if (HAS_MIDI_SLOT && i == 0 && d->value_handle == sl[0].midi)
         ble_midi_parse(&bm, d->blob, d->blob_length, ring_put, 0);
     else if (i == 1 && d->value_handle == sl[1].fml)
         fml_put(d->blob, d->blob_length);
@@ -742,18 +754,10 @@ static int ble_host_idle(void)                     /* the host side has nothing 
  * (ble_profile_init) */
 static void ble_role_apply(void)
 {
-    if (role_want == role_now || st == BLE_OFF || st == BLE_STARTING || st == BLE_FAILED || !ble_host_idle())
-        return;
-    if (st == BLE_ADVERTISING) {
-        ble_op_adv_enable(0);
-        st = BLE_IDLE;
-    }
-    if (st != BLE_IDLE) {
-        if (con_handle)
-            ble_op_disconnect(con_handle);         /* (its disconnection-complete makes it IDLE) */
-        return;
-    }
-    role_now = role_want;
+    /* ble_dev / ble_host finish outstanding operations once. In particular,
+     * wait for DISCONNECTION_COMPLETE before reusing the FM-Link slot. */
+    if (role_want != role_now && st == BLE_IDLE && ble_host_idle())
+        role_now = role_want;
 }
 static void ble_adv_on(void)                       /* le_trans_data.c 800-865: connectable, 100 ms, every channel */
 {
@@ -874,7 +878,9 @@ static void ble_auto(void)                         /* ble_service: the role, the
         ble_dev();
     else
         ble_host();
+#if !FELUCCA_HEADPHONE_AUDIO
     ble_link_note();
+#endif
 }
 _Static_assert(BLE_LS_IDLE == HS_IDLE && BLE_LS_CONNECTING == HS_CONNECTING && BLE_LS_DISCOVERING == HS_DISCOVERING &&
                BLE_LS_UP == HS_UP, "ble_core.h's link states");
@@ -898,6 +904,10 @@ int ble_ui_dev(uint32_t i, ble_ui_dev_t *out)
 }
 void ble_ui_slot_target(uint32_t slot, const uint8_t addr[6], uint32_t type)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (slot != 1)
+        return;
+#endif
     if (slot < 2u) {
         memcpy(sl[slot].tgt, addr, 6);
         sl[slot].tgt_type = (uint8_t)type;
@@ -939,7 +949,9 @@ int ble_ui_conn_name(char out[24])
     memcpy(out, sl[0].name, 24);
     return 1;
 }
-void ble_ui_role(int device) { role_want = device != 0; }   /* (applied by ble_service once nothing is going on) */
+void ble_ui_role(int device) {
+    role_want = device != 0;
+}
 uint32_t ble_ui_role_now(void) { return role_now; }
 
 #if !defined(BLE_CONSOLE) || BLE_CONSOLE

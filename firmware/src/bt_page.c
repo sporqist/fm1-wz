@@ -3,7 +3,7 @@
  * Drum machine fork: 2026 DEADACTIVE */
 /* FELUCCA_BLE (felucca.c includes it after ble/ble_core.h, bt_set.c, bt_midi.c, bt_fml.c and bt_devs.c; ui_menu.c
  * declares its entry points): the Bluetooth page, MENU > BLUETOOTH, ui.menu 3, in Hortator's own look (spec 2026-10-10
- * §2) with felucca-ble's rows and behaviour (its docs/superpowers/specs/2026-10-22-bt-devices-design.md 5.1). A state
+ * Ã‚Â§2) with felucca-ble's rows and behaviour (its docs/superpowers/specs/2026-10-22-bt-devices-design.md 5.1). A state
  * line (and the last error), the rows BLUETOOTH, AUTOSTART, ROLE (HOST, DEVICE), MODE (AUTO, SMC DAW, MIDI, FM-LINK)
  * and RECONNECT (AUTO, FAST, SLOW: bt_set.c bt_set_slow), then (HOST) the saved devices, a line each (a dot when
  * connected, a ring when not, its name, CTRL or FM-1, ON / NEAR / AWAY), and + ADD A DEVICE. SELECT moves, KNOB 1
@@ -17,16 +17,25 @@
  * power-on, from ui_input (gate 3 CALLERS), after a clean boot only. AUTOSTART and MODE (but FM-LINK) are saved with
  * the settings when the menu closes (btset); ROLE, RECONNECT, FM-LINK and the saved devices at once (bt_set.c's
  * store). Main loop only. */
-enum { BTR_ON, BTR_AUTO, BTR_ROLE, BTR_MODE, BTR_RATE };
-#define BT_SET_ROWS 5u                              /* BLUETOOTH AUTOSTART ROLE MODE RECONNECT, then (HOST) the
-                                                     * devices, ADD */
-static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE", "MODE", "RECONNECT"};
+#if FELUCCA_HEADPHONE_AUDIO
+#include "ble/headphone_radio.h"
+#endif
+enum { BTR_ON, BTR_AUTO, BTR_ROLE, BTR_MODE, BTR_RATE, BTR_SESSION,
+#if FELUCCA_HEADPHONE_AUDIO
+       BTR_PHONES, BTR_SPEAKER,
+#endif
+       BT_SET_ROWS };
+static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE", "MODE", "RECONNECT", "SESSION",
+#if FELUCCA_HEADPHONE_AUDIO
+       "HEADPHONES", "SPEAKER",
+#endif
+};
 #define BT_SHOW 8u                                  /* the ADD list's lines (the scan keeps 12) */
 #define BT_ADD_MS 8000u                             /* the ADD list's scan, then the list stays */
 #define BT_VIS 9u                                   /* rows in view (the cursor scrolls them) */
 #define BT_Y0 40                                    /* band y of the first row; the state line at 2, the error at 18 */
 #define BT_DY 16
-#define BT_VX 94                                    /* the value column */
+#define BT_VX 106                                   /* leave a gap after HEADPHONES */
 #define BT_LABEL 15u                                /* a device line's name: 15 characters (x 26..146) */
 static const char *const BT_MODE_N[4] = {"AUTO", "SMC DAW", "MIDI", "FM-LINK"};
 static const char *const BT_RATE_N[3] = {"AUTO", "FAST", "SLOW"};
@@ -40,6 +49,7 @@ static struct {
     uint32_t add_t0;                                /* the ADD list's scan start (BT_ADD_MS: then it stays) */
     ble_ui_dev_t adev[BT_SHOW];                     /* the ADD list as drawn: a pick takes these */
     uint32_t sig;
+    uint8_t drawn_cursor, drawn_keys;
 } btp;
 
 static void bt_say(const char *s)
@@ -114,7 +124,11 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
     } else if (!btp.on || st == BLE_ST_OFF) {
         str_cpy(o, "OFF", 40);
     } else if (st == BLE_ST_ADVERTISING) {
+#if FELUCCA_HEADPHONE_AUDIO
+        str_cpy(o, "WAITING FOR FM-1", 40);
+#else
         str_cpy(o, "WAITING FOR A HOST", 40);
+#endif
     } else if (st == BLE_ST_SUBSCRIBED || st == BLE_ST_RECEIVING) {   /* the device role: its host */
         str_cpy(o, "CONNECTED ", 40);
         if (ble_ui_conn_name(t))
@@ -173,6 +187,10 @@ static void bt_add_list(void)
             if (!ble_ui_dev(i, &d) || (d.midi != 0) != (pass == 0u) || bt_saved(d.addr) || btp.an >= BT_SHOW)
                 continue;
             d.name[sizeof d.name - 1u] = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+            if (bt_dev_kind(d.name) != BT_KIND_FM1)
+                continue;
+#endif
             btp.adev[btp.an++] = d;
         }
     for (k = 0; had && k < btp.an; k++)
@@ -198,6 +216,14 @@ __attribute__((noinline)) static void bt_page_on(void)
     }
     if (btp.on)
         return;
+#if FELUCCA_HEADPHONE_AUDIO
+    headphone_radio_enable();
+    bt_st_load();
+    if (!transport_busy() && (bt_st.r.rsv[0] == 1 || bt_st.r.rsv[0] == 2)) {
+        song.g[G_CLOCK] = bt_st.r.rsv[0] == 2 ? CLK_LINK : 0;
+        session_clock_pinned = 1;
+    }
+#endif
     btp.on = 1;
     ble_ui_role((int)bt_role());                    /* (applied once the stack is up and idle) */
     ble_ui_want(1);
@@ -218,17 +244,115 @@ __attribute__((noinline)) static void bt_page_on(void)
 static uint8_t bt_auto_done;                        /* the 5 s point passed (.bss: 0 at power-on) */
 static uint8_t bt_boot_clean;                       /* bt_service's first pass: BT_BOOT_CLEAN (bootguard is cleared at
                                                      * 30 s) */
+#if FELUCCA_HEADPHONE_AUDIO
+/* USB provisioning uses the menu's role and radio paths. A pending Host
+ * survives the one-cable swap. Only a fresh explicit request arms it. */
+static uint8_t bt_usb_wake, bt_join_wait, bt_browsing, bt_join_addr[6];
+static void bt_session_cancel_wait(void)
+{
+    bt_browsing = bt_join_wait = bt_usb_wake = 0;
+    bt_st_load();
+    if (bt_st.r.rsv[1]) {
+        bt_st.r.rsv[1] = 0;
+        bt_st_save();
+    }
+}
+
+static void bt_session_role(int join)
+{
+    song.g[G_CLOCK] = join ? CLK_LINK : 0;
+    session_clock_pinned = 1;
+    ble_ui_role(!join);
+    bt_devs_page(join);
+    btp.top = 0;
+    bt_st_load();
+    if (bt_st.r.rsv[0] != 1 + join) {
+        bt_st.r.rsv[0] = (uint8_t)(1 + join);
+        bt_st_save();
+    }
+    ui.force = 1;
+}
+
+static int bt_session_busy(int join)
+{
+    if (safe_start || UI_RESTORING() || ui.confirm) return 1;
+    if (!join) return transport_busy();
+    if (name_on() || pl_on() || chain_busy() || cue.q_slot || cue.q_var) return 1;
+    return transport_busy() && !(song.g[G_CLOCK] == CLK_LINK && bt_fml.role == FML_FOLLOWER &&
+                                 bt_fml.l_valid && bt_fml.l_playing && ws_live());
+}
+
+static int ws_guest_active(void) { return ws.mode == WS_EDIT; }
+
+static int ws_panel_open(void)
+{
+    if (!ws.mode) return 0;
+    if (ws.pending || ws.menu.op >= WS_TURN || ws.menu.queued) {
+        ui_message("WAIT FOR EDIT");
+        return 0;
+    }
+    if (ui.menu == 3u) settings_save();
+    bt_devs_page(0);
+    btp.sel = BTR_SESSION;
+    ws.track = ws.menu.cursor.track;
+    ws.bank = ws.panel_bank;
+    ws_menu_reset();
+    song.seq_mode = 4;
+    ui.menu = 4;
+    ui.force = 1;
+    return 1;
+}
+
+static void bt_session_open(int editor)
+{
+    int join = song.g[G_CLOCK] == CLK_LINK;
+    if (join && bt_session_busy(1)) {
+        bt_say("STOP AND FINISH EDIT");
+        return;
+    }
+    if (join && ui.menu && ui.menu != 4u) settings_save();
+    ws_mode(join ? WS_EDIT : WS_SHARE);
+    if (join) {
+        bt_offer = BT_OFFER_USED;
+        bt_join_wait = 0;
+        bt_devs_page(0);
+        ws_native_enter();
+    }
+    if (editor) ws_panel_open();
+}
+
+static void bt_session_pending(void)
+{
+    if (!btp.on || ws.mode || !ws_live())
+        return;
+    if (bt_offer == BT_OFFER && song.g[G_CLOCK] == CLK_LINK && !ble_ui_role_now() && !bt_session_busy(1) &&
+        (bt_join_wait ? bt_slot_on(BT_KIND_FM1, bt_join_addr) : !bt_browsing && bt_st.r.rsv[0] == 2)) {
+        bt_session_open(ui.menu == 4u);
+    } else if (bt_st.r.rsv[1] == 1 && song.g[G_CLOCK] != CLK_LINK && ble_ui_role_now() && !bt_session_busy(0)) {
+        bt_session_open(0);
+        bt_session_cancel_wait();
+    }
+}
+#endif
 __attribute__((noinline)) static void bt_autostart(void)
 {
     bt_set_t s;
+    int user_request = 0;
     uint32_t both = (1u << panel.btn[B_OCTDN]) | (1u << panel.btn[B_OCTUP]);
     if (bt_auto_done || fm1_ms < 5000u)
         return;
     bt_auto_done = 1;
     bt_set_get(&s);
+#if FELUCCA_HEADPHONE_AUDIO
+    user_request = bt_usb_wake;
+    bt_usb_wake = 0;
+    s.autostart |= user_request || bt_st.r.rsv[1] == 1;
+#endif
     if (!s.autostart || safe_start || btp.on || ble_ui_state() != BLE_ST_OFF || (fm1_in.buttons & both) == both)
         return;
-    if (!bt_boot_clean) {
+    /* A fresh console request has the same authority as pressing BLUETOOTH
+     * ON. The saved host request after a reboot is still unattended. */
+    if (!bt_boot_clean && !user_request) {
         ui_message("BT AUTOSTART SKIPPED");
         return;
     }
@@ -246,6 +370,10 @@ static void bt_page_open(void)                      /* MENU > BLUETOOTH, OCT+ */
 
 static void bt_page_close(void)                     /* OCT- or HOME held: the page's scan and list end */
 {
+#if !FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode == WS_EDIT)
+        ws_mode(WS_OFF);
+#endif
     btp.confirm = 0;
     btp.msg_t = 0;
     bt_add_close();
@@ -268,7 +396,7 @@ static void bt_page_input(uint32_t pressed)
     s = panel_enc(EN_K1);
     if (btp.add) {                                  /* the ADD list: SELECT moves, OCT+ adds, OCT- back */
         if (sel && btp.an)
-            btp.asel = (uint8_t)((btp.asel + (sel > 0 ? 1u : btp.an - 1u)) % btp.an);
+            btp.asel = (uint8_t)row_turn(btp.asel, sel, btp.an);
         if (back) {
             bt_add_close();
         } else if (ok && !btp.an) {
@@ -305,12 +433,62 @@ static void bt_page_input(uint32_t pressed)
         return;
     }
     if (sel)                                        /* one row per detent, wrapping */
-        btp.sel = (uint8_t)((btp.sel + (sel > 0 ? 1u : rows - 1u)) % rows);
+        btp.sel = (uint8_t)row_turn(btp.sel, sel, (int)rows);
     switch (btp.sel) {
+#if FELUCCA_HEADPHONE_AUDIO
+    case BTR_PHONES:
+        if (btp.on)
+            headphone_radio_select(s, ok);
+        else if (ok)
+            bt_say("TURN BLUETOOTH ON");
+        break;
+    case BTR_SPEAKER:
+        k = bt_step((uint32_t)speaker_with_bt_headphones(), s, ok, 1);
+        if (k != (unsigned)speaker_with_bt_headphones()) {
+            bt_st.r.rsv[2] = (uint8_t)k;
+            bt_st_save();
+        }
+        break;
+#endif
+    case BTR_SESSION:
+#if FELUCCA_HEADPHONE_AUDIO
+        if (s < 0 && ws.mode) {
+            bt_session_cancel_wait();
+            ws_mode(WS_OFF);
+            song.seq_mode = 0;
+            ui.force = 1;
+        } else if (ok) {
+            if (ws.mode) ws_panel_open();
+            else if (btp.on && ws_live()) {
+                bt_session_cancel_wait();
+                bt_session_open(1);
+            } else bt_say("CONNECT FM-LINK FIRST");
+        }
+#else
+        if (ok) {
+            if (ws.mode)
+                ws_mode(WS_OFF);
+            else if (btp.on && ws_live()) {
+                ws_mode(song.g[G_CLOCK] == CLK_LINK ? WS_EDIT : WS_SHARE);
+                if (ws.mode == WS_EDIT) {
+                    bt_devs_page(0);
+                    song.seq_mode = 4;
+                    ui.menu = 4;
+                    ui.force = 1;
+                }
+            } else bt_say("CONNECT FM-LINK FIRST");
+        }
+#endif
+        break;
     case BTR_ON:                                    /* BLUETOOTH: KNOB 1 right ON, left OFF; OCT+ toggles */
         if (s > 0 || (ok && !btp.on)) {
             bt_page_on();
         } else if ((s < 0 || ok) && btp.on) {
+            ws_mode(WS_OFF);
+#if FELUCCA_HEADPHONE_AUDIO
+            bt_session_cancel_wait();
+            headphone_radio_stop();
+#endif
             btp.on = 0;
             ble_ui_want(0);
         }
@@ -322,9 +500,23 @@ static void bt_page_input(uint32_t pressed)
         bt_set_put(&set);
         break;
     case BTR_ROLE:                                  /* ROLE: KNOB 1 right DEVICE, left HOST; OCT+ toggles; saved */
+#if FELUCCA_HEADPHONE_AUDIO
+        if (ok || s) {
+            if (ws.mode) bt_say("CLOSE SESSION FIRST");
+            else if (bt_session_busy(s > 0 && song.g[G_CLOCK] == CLK_LINK)) bt_say("STOP TO CHANGE ROLE");
+            else {
+                int join = s ? s > 0 : song.g[G_CLOCK] != CLK_LINK;
+                bt_session_cancel_wait();
+                bt_session_role(join);
+                if (join && bt_offer == BT_OFFER_USED) bt_offer = BT_OFFER;
+            }
+        }
+        break;
+#else
         bt_set_get(&set);
         k = s > 0 ? 1u : s < 0 ? 0u : ok ? !set.role : set.role;
         if (k != set.role) {
+            ws_mode(WS_OFF);
             set.role = (uint8_t)k;
             bt_set_put(&set);
             ble_ui_role((int)k);                    /* (the BLE unit ends its links, a scan or advertising, then
@@ -333,8 +525,16 @@ static void bt_page_input(uint32_t pressed)
             btp.top = 0;
         }
         break;
+#endif
     case BTR_MODE:                                  /* MODE, RECONNECT: KNOB 1 steps, stops at the ends; OCT+ wraps */
     case BTR_RATE:
+#if FELUCCA_HEADPHONE_AUDIO
+        if (btp.sel == BTR_MODE) {
+            if (ok || s)
+                bt_say("FM-LINK + HEADPHONES");
+            break;
+        }
+#endif
         bt_set_get(&set);
         if (btp.sel == BTR_MODE)
             set.mode = (uint8_t)bt_step(set.mode, s, ok, BT_MODE_LINK);
@@ -367,6 +567,34 @@ static void bt_page_input(uint32_t pressed)
     }
 }
 
+static int32_t bt_session_lights(void)
+{
+    if (btp.sel != BTR_SESSION || !ws.mode)
+        return -1;
+    if (ws.menu.cursor.section)
+        return 0;
+    return ws.valid || ws.pending ? ws.view.mask : 0;
+}
+
+static void bt_session_keys(uint32_t notes)
+{
+    uint16_t bits = 0;
+    if (!notes || !ws.mode || !ws_live())
+        return;
+    if ((!ws.valid && !ws.pending) || fm1_ms - ws.heard >= 1000u) {
+        bt_say("WAIT FOR GRID");
+        return;
+    }
+    for (unsigned i = 0; i < ws.view.count; i++)
+        if (notes & (1u << STEP_KEY[i]))
+            bits |= (uint16_t)(1u << i);
+    if (ws.pending) ws.queued_steps ^= bits;
+    else if (bits) {
+        ws_refresh();
+        ws.pending = bits;
+    }
+}
+
 static uint32_t bt_hash(uint32_t h, const void *p, uint32_t n)
 {
     const uint8_t *b = p;
@@ -374,6 +602,8 @@ static uint32_t bt_hash(uint32_t h, const void *p, uint32_t n)
         h = (h ^ *b++) * 16777619u;
     return h;
 }
+
+#include "bt_session_panel.c"
 
 /* one line at band y: its label at x (a dot or a ring before it: dot 2 connected, 1 saved, 0 none), a tag, its value
  * at the right; the cursor's line inverted */
@@ -416,6 +646,10 @@ static void bt_page_draw(void)
     static const char *const DKEYS[] = {"K1", "FORGET", "OCT+", "USE", "OCT-", "BACK"};
     static const char *const AKEYS[] = {"SEL", "", "OCT+", "ADD", "OCT-", "BACK"};
     static const char *const CKEYS[] = {"OCT+", "YES", "OCT-", "NO"};
+#if FELUCCA_HEADPHONE_AUDIO
+    static const char *const SKEYS[] = {"K1<", "LEAVE", "OCT+", "OPEN", "OCT-", "BACK"};
+    static const char *const PKEYS[] = {"K1", "PICK", "OCT+", "OK", "OCT-", "BACK"};
+#endif
     char st[40], err[24], lb[24], t[8];
     const char *title = "BLUETOOTH", *e, *const *keys = KEYS;
     uint32_t code, sbt = ble_ui_state(), i, pass, h, n, rows, nk = 3;
@@ -460,6 +694,12 @@ static void bt_page_draw(void)
         keys = CKEYS, nk = 2;
     else if (btp.add)
         keys = AKEYS;
+#if FELUCCA_HEADPHONE_AUDIO
+    else if (btp.sel == BTR_SESSION && ws.mode)
+        keys = SKEYS;
+    else if (btp.sel == BTR_PHONES)
+        keys = PKEYS;
+#endif
     else if (btp.sel >= BT_SET_ROWS && btp.sel - BT_SET_ROWS < n)
         keys = DKEYS;
     h = bt_hash(2166136261u, st, str_len(st));
@@ -467,22 +707,51 @@ static void bt_page_draw(void)
     h = bt_hash(h, title, str_len(title));
     h = bt_hash(h, &set, sizeof set);
     h = bt_hash(h, ds, n);
+#if FELUCCA_HEADPHONE_AUDIO
+    const char *phones = btp.on ? headphone_radio_label() : "OFF";
+    h = bt_hash(h ^ (uint32_t)song.g[G_CLOCK], phones, str_len(phones));
+    h ^= (uint32_t)speaker_with_bt_headphones() << 9;
+#endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
-    h = bt_hash(h, btp.adev, btp.an * (uint32_t)sizeof btp.adev[0]);
+    for (i = 0; btp.add && i < btp.an; i++) {
+        const ble_ui_dev_t *a = &btp.adev[i];
+        h = bt_hash(h, a->addr, sizeof a->addr);
+        h = bt_hash(h, a->name, str_len(a->name) + 1);
+        h = (h ^ a->midi ^ ((uint32_t)(uint8_t)a->rssi << 8)) * 16777619u;
+    }
+    if (btp.add && !btp.an)
+        h ^= (fm1_ms - btp.add_t0 >= BT_ADD_MS);
     {
-        uint32_t v[3] = {btp.on | (uint32_t)btp.sel << 8 | (uint32_t)btp.top << 16 | (uint32_t)btp.confirm << 24,
-                         btp.add | (uint32_t)btp.asel << 8 | (uint32_t)btp.atop << 16 | (uint32_t)btp.an << 24,
-                         settings.palette | (uint32_t)scan_ok << 16};
+        uint32_t v[3] = {btp.on | (uint32_t)btp.top << 16 | (uint32_t)btp.confirm << 24,
+                         btp.add | (uint32_t)btp.atop << 16 | (uint32_t)btp.an << 24,
+                         settings.palette | (uint32_t)scan_ok << 16 | (uint32_t)ws.mode << 24};
         h = bt_hash(h, v, sizeof v);
     }
-    if (!ui.force && h == btp.sig)
+    unsigned cursor = btp.add ? btp.asel - btp.atop : btp.sel - btp.top;
+    unsigned key_group = keys == DKEYS ? 1 : 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (keys == SKEYS) key_group = 2;
+    if (keys == PKEYS) key_group = 3;
+#endif
+    unsigned old_cursor = btp.drawn_cursor;
+    int rows_only = !ui.force && h == btp.sig;
+    int new_keys = key_group != btp.drawn_keys;
+    if (rows_only && old_cursor == cursor && !new_keys)
         return;
     btp.sig = h;
-    cv_begin(240, H_HEAD, C_INK);                    /* the title bar: an ink bar, the title (or a message) in BG */
-    md_text(6, 3, &MD_F3, 2, title, C_BG);
-    cv_blit(0, Y_HEAD);
-    for (pass = 0; pass < 2u; pass++) {             /* the canvas holds 124 rows: two bands, screen rows 16..239 */
+    btp.drawn_cursor = (uint8_t)cursor;
+    btp.drawn_keys = (uint8_t)key_group;
+    if (!rows_only) {
+        cv_begin(240, H_HEAD, panel_cyan());
+        md_text(6, 3, &MD_F3, 2, title, C_BG);
+        cv_blit(0, Y_HEAD);
+    }
+    for (pass = 0; pass < (rows_only && new_keys ? 3u : 2u); pass++) {
         uint32_t y0 = H_HEAD + pass * 124u, hh = pass ? 240u - H_HEAD - 124u : 124u;
+        if (rows_only) {
+            y0 = H_HEAD + 1 + (pass == 2 ? 190u : BT_Y0 + (pass ? cursor : old_cursor) * BT_DY - 2);
+            hh = pass == 2 ? 24u : 14u;
+        }
         cv_begin_at(240, hh, y0, C_BG);
         cv_oy = -(int32_t)(y0 - H_HEAD - 1u);       /* (rows from the old origin, H_HEAD + 1) */
         cv_rect(0, -1, 1, 240, C_INK);
@@ -491,9 +760,13 @@ static void bt_page_draw(void)
         md_text(4, 2, &MD_F3, 2, st, C_INK);
         if (sbt != BLE_ST_FAILED && !btp.confirm)   /* (the state not FAILED, no question: dithered) */
             cv_dither(4, 2, md_text_w(&MD_F3, 2, st), 10, C_BG);
-        md_text(4, 18, &MD_F3, 2, err, C_INK);
+        md_text(4, 18, &MD_F3, 2, err, neon_theme() ? NEON_ACCENTS.error : C_INK);
+        if (pass == 0 && md_text_w(&MD_F3, 2, st) <= 194 && md_text_w(&MD_F3, 2, err) <= 194)
+            cv_wz_initials(202, 8, multicolour ? accents->secondary : C_INK);
         cv_hdot(1, 238, 36, C_INK);
         if (btp.add) {                              /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
+            if (!btp.an)
+                cv_wz_background(130, 89);
             for (i = btp.atop; i < btp.an && i < btp.atop + BT_VIS; i++) {
                 const ble_ui_dev_t *a = &btp.adev[i];
                 int32_t y = BT_Y0 + (int32_t)(i - btp.atop) * BT_DY;
@@ -513,13 +786,24 @@ static void bt_page_draw(void)
                 int sel = i == btp.sel;
                 if (i < BT_SET_ROWS) {
                     const char *v = i == BTR_ON ? (btp.on ? "ON" : "OFF") : i == BTR_AUTO ? (set.autostart ? "ON" : "OFF")
-                                  : i == BTR_ROLE ? (set.role ? "DEVICE" : "HOST") : i == BTR_MODE ? BT_MODE_N[set.mode & 3u]
-                                  : BT_RATE_N[set.rate % 3u];
+#if FELUCCA_HEADPHONE_AUDIO
+                                  : i == BTR_ROLE ? (song.g[G_CLOCK] == CLK_LINK ? "JOIN" : "HOST")
+#else
+                                  : i == BTR_ROLE ? (set.role ? "DEVICE" : "HOST")
+#endif
+                                  : i == BTR_MODE ? BT_MODE_N[set.mode & 3u]
+                                  : i == BTR_RATE ? BT_RATE_N[set.rate % 3u]
+#if FELUCCA_HEADPHONE_AUDIO
+                                  : i == BTR_PHONES ? phones
+                                  : i == BTR_SPEAKER ? (speaker_with_bt_headphones() ? "PLAY WITH BT" : "MUTE WITH BT")
+#endif
+                                  : ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "OFF";
                     uint16_t pen = sel ? C_BG : C_INK;
                     if (sel)
-                        cv_rect(2, y - 2, 236, 14, C_INK);
+                        cv_rect(2, y - 2, 236, 14, panel_pink());
                     md_text(14, y, &MD_F3, 2, BT_NAME[i], pen);
-                    md_text(BT_VX, y, &MD_F3, 2, v, pen);
+                    md_fit(lb, v, sizeof lb, 235 - BT_VX);
+                    md_text(BT_VX, y, &MD_F3, 2, lb, pen);
                 } else if (i - BT_SET_ROWS < n && bt_devs_get(i - BT_SET_ROWS, &d)) {
                     uint32_t k = i - BT_SET_ROWS;
                     bt_dev_label(&d, lb);
@@ -544,10 +828,26 @@ static void bt_service(void)
         first = 0;
         bt_boot_clean = (uint8_t)BT_BOOT_CLEAN();
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (btp.on)
+        ble_ui_role(song.g[G_CLOCK] != CLK_LINK);
+#endif
     ble_service();
     bt_devs_frame();                                /* the saved devices: each link's target, the scan wanted */
+#if !FELUCCA_HEADPHONE_AUDIO
     bt_midi_frame();                                /* MIDI mode: what the keys and the sequencer sent, to the device */
+#endif
     bt_fml_frame();                                 /* FM-Link: the role from CLK, its messages to the other FM-1 */
+    ws_frame();
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_session_pending();
+#endif
+#if !FELUCCA_HEADPHONE_AUDIO
     smc_frame();                                    /* the SMC-Mixer's LEDs and fader positions */
+#endif
     bt_st_poll();                                   /* the Bluetooth store written, once stopped */
 }
+
+#if FELUCCA_HEADPHONE_AUDIO
+#include "bt_session_native.c"
+#endif

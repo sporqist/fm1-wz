@@ -64,6 +64,10 @@ typedef struct {
     uint32_t beats, rem;                            /* its position since PLAY: beats Q16, the remainder of samples */
     volatile uint32_t last_t, last_beats;           /* the last block: heard at last_t, at last_beats */
     uint32_t joined_beats;                          /* the follower: where it last started */
+#if FELUCCA_HEADPHONE_AUDIO
+    uint32_t render_end;                            /* presentation tick corresponding to the leader's beats */
+    uint8_t shared, run, l_run;                     /* six-bit shared PLAY generation in STATE flags 2..7 */
+#endif
     volatile uint8_t msg_follow;                    /* the follower: a PLAY / STOP of its own came while linked */
 } fml_t;
 
@@ -130,6 +134,9 @@ static void fml_rx(fml_t *f, const uint8_t *p, uint32_t len, uint32_t t)
         f->l_seq = p[1];
         f->l_playing = p[2] & 1u;
         f->l_fresh = (p[2] >> 1) & 1u;
+#if FELUCCA_HEADPHONE_AUDIO
+        f->l_run = p[2] >> 2;
+#endif
         f->l_bpm = p[3];
         f->l_tref = fml_rd32(p + 4);
         f->l_bref = fml_rd32(p + 8);
@@ -235,6 +242,9 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
             f->announce = 1;
         }
         if (ui_req == 1u || ui_req == 3u) {
+#if FELUCCA_HEADPHONE_AUDIO
+            if (f->shared) f->run = f->run % 63u + 1u;
+#endif
             if (linked) {                           /* both start at start_at */
                 f->pending = 1;
                 f->start_at = t + FML_START_DELAY;
@@ -296,7 +306,15 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
             req = f->playing ? 2u : 0u;
             f->playing = f->pending = f->catchup = 0;
         } else if (f->playing) {
-            int32_t err = fml_samples(exp - (int64_t)f->beats, lspb);
+            int32_t err = fml_samples((int32_t)((uint32_t)exp - f->beats), lspb);
+#if FELUCCA_HEADPHONE_AUDIO
+            if (f->shared && f->l_run != f->run) {
+                req = 2;                            /* a new host run even if its STOP packet was lost */
+                f->playing = f->pending = f->catchup = 0;
+            } else if (f->shared && (err >= (int32_t)n || err <= -(int32_t)n)) {
+                c = err;                            /* same PLAY: take each missing musical step in order */
+            } else
+#endif
             if (f->catchup && err >= 4 && err <= FML_LATE) {
                 c = err;                            /* (at most a block more a block: up to twice the speed) */
             } else if (err > FML_RESYNC || err < -FML_RESYNC) {
@@ -317,8 +335,23 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
         }
         req = ui_req;
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (f->shared && f->role == FML_LEADER && !f->ext && f->playing && playing && !req) {
+        /* DMA can pass a half without an ISR. Its presentation time still
+         * elapsed. Advance the sequencer by at most two blocks per render,
+         * keeping the unserved time for the next block and STATE reference. */
+        c = (int32_t)(t - f->render_end) / (int32_t)FML_TPS;
+        t = f->render_end;
+    } else if (req == 1 && f->shared) {
+        if (f->role == FML_FOLLOWER) f->run = f->l_run;
+        else if (linked && !f->ext) t = f->start_at;
+    }
+#endif
     c = c < -(int32_t)n ? -(int32_t)n : c > (int32_t)n ? (int32_t)n : c;
     *seq_n = n + (uint32_t)c;
+#if FELUCCA_HEADPHONE_AUDIO
+    f->render_end = t + *seq_n * FML_TPS;
+#endif
     f->last_t = t;
     f->last_beats = f->beats;
     if (f->playing && !f->ext) {

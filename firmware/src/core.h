@@ -21,13 +21,23 @@ enum {
 
 typedef struct {
     const char *label;
-    uint8_t fmt;
+#if FELUCCA_HEADPHONE_AUDIO
+    /* Read-only descriptors in flash. The largest maximum is 240 BPM and sample slots use negative bounds. */
+    unsigned fmt : 6, unit_code : 1;
+    signed min : 8, max : 9, def : 8;
+#else
+    uint8_t fmt, unit_code;
     int16_t min, max, def;
+#endif
     const char *const *names;   /* F_ENUM */
-    const char *unit;           /* F_INT / F_ENUM optional unit */
 } param_desc_t;
-#define PD(l, f, mn, mx, df) {l, f, mn, mx, df, 0, 0}
-#define PE(l, n, df) {l, F_ENUM, 0, (int16_t)(sizeof(n) / sizeof(n[0]) - 1), df, n, 0}
+enum { UNIT_NONE, UNIT_HZ };
+static inline const char *param_unit(const param_desc_t *d)
+{
+    return d->unit_code == UNIT_HZ ? "Hz" : 0;
+}
+#define PD(l, f, mn, mx, df) {l, f, UNIT_NONE, mn, mx, df, 0}
+#define PE(l, n, df) {l, F_ENUM, UNIT_NONE, 0, (int16_t)(sizeof(n) / sizeof(n[0]) - 1), df, n}
 
 enum { LF_WAVE, LF_MODE, LF_RATE, LF_MORPH, LF_DEPTH, LF_DEST, LF_TRIG, LF_PHASE, LF_N };   /* an LFO's knobs */
 enum { LW_SQUARE, LW_SAW, LW_RSAW, LW_SINE, LW_TRI, LW_SH, LW_WANDER, LW_EXPUP, LW_EXPDN, LW_RWALK, LW_COUNT };   /* LFO waves (lfo.c) */

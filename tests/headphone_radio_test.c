@@ -1,0 +1,520 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Use the actual SDK commands and event enums. Its 32-bit CPU header spells
+ * uint64_t differently from LP64 libc; all radio fields here are <=32 bits. */
+#include <stdint.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define uint64_t jl_uint64_t
+#include "../firmware/src/ble/headphone_radio.c"
+#include "btstack/btstack_error.h"
+#undef uint64_t
+
+enum { PEER_A_HANDLE = 0x40, PEER_B_HANDLE = 0x41, TEST_A2DP_CONNECT_CMD = 50 };
+static u8 a[6] = {1,2,3,4,5,6}, b[6] = {2,3,4,5,6,7};
+static u32 now, channel_a, channel, media, ncmd, closes, packets, encoder, retries;
+static u16 acl_a, acl_b, disconnected_handle;
+static unsigned sdk_conn_b, pages, discoveries, media_connects, disconnects;
+static USER_CMD_TYPE last;
+static u8 arg[6];
+static u8 last_addr[6], have_last;
+static unsigned cleared;
+u8 get_remote_dev_info_index(void) { return 1; }
+void delete_link_key(u8 (*addr)[6], u8 database)
+{
+    assert(addr && !memcmp(*addr, last_addr, 6) && database == 1);
+    cleared++;
+}
+int core_headphone_last(u8 addr[6], int save)
+{
+    if (save) { memcpy(last_addr, addr, 6); have_last = 1; }
+    else if (have_last) memcpy(addr, last_addr, 6);
+    return have_last;
+}
+typedef u8 (*inquiry_cb)(char *, u8, u8 *, u32, char);
+static inquiry_cb report;
+uint32_t core_ms(void) { return now; }
+void __set_simple_pair_flag(bool en) { assert(en); }
+void __set_simple_pair_param(u8 io, u8 oob, u8 auth) { assert(io == 3 && !oob && auth == 2); }
+void inquiry_result_handle_register(void (*cb)(char *, u8, u8 *, u32, char)) { report = (inquiry_cb)cb; }
+void bredr_bulk_change(u8 receiver) { assert(!receiver); }
+void __set_emitter_enable_flag(u8 en) { assert(en); }
+int a2dp_source_init(void *buf, u16 len, int flag) { assert(!buf && !len && flag); return 0; }
+int a2dp_sbc_encoder_init(void *cfg) { assert(!cfg); encoder = packets = 0; closes++; return 0; }
+unsigned headphone_audio_packets(void) { return packets; }
+unsigned headphone_audio_active(void) { return encoder; }
+u16 get_device_curr_channel_state(u8 *addr)
+{
+    if (!memcmp(addr, a, 6))
+        return (u16)channel_a;
+    assert(!memcmp(addr, b, 6));
+    return sdk_conn_b ? (u16)channel : 0;
+}
+int connection_handler_for_address(const u8 *addr, u8 type)
+{
+    assert(type == 1); /* SDK link type for BR/EDR ACL. */
+    if (!memcmp(addr, a, 6))
+        return acl_a;
+    assert(!memcmp(addr, b, 6));
+    return acl_b;
+}
+u8 b_create_bt_new_conn(u8 *addr, u16 handle)
+{
+    assert(!memcmp(addr, b, 6) && handle && handle == acl_b);
+    sdk_conn_b = 1;
+    return 1;
+}
+struct conn_info { u8 addr[6]; };
+static struct conn_info sdk_slot_b;
+struct conn_info *get_bt_current_conn(u8 kind)
+{
+    assert(kind <= 1);
+    if (!sdk_conn_b || kind)
+        return NULL;
+    memcpy(sdk_slot_b.addr, b, sizeof sdk_slot_b.addr);
+    return &sdk_slot_b;
+}
+int start_connection(struct conn_info *conn, u16 uuid)
+{
+    assert(conn == &sdk_slot_b && sdk_conn_b && acl_b && !uuid);
+    discoveries++;
+    return 0;
+}
+int a2dp_send_cmd(u8 *addr, int cmd)
+{
+    /* The SDK USER_CTRL_CONN_A2DP dispatches command 50 to its resolved peer. */
+    assert(cmd == TEST_A2DP_CONNECT_CMD && !memcmp(addr, b, 6) && acl_b && sdk_conn_b);
+    assert(channel == A2DP_SRC_CH);
+    media_connects++;
+    return 0;
+}
+void hci_disconnect_cmd(u16 handle, u8 reason)
+{
+    assert(handle && (handle == acl_a || handle == acl_b));
+    assert(reason == ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    disconnected_handle = handle;
+    disconnects++;
+}
+u32 user_emitter_cmd_prepare(USER_CMD_TYPE cmd, u16 len, u8 *p)
+{
+    assert(cmd == USER_CTRL_A2DP_CMD_START && len == 6 && !memcmp(p, phones.target, 6));
+    retries++;
+    return 0;
+}
+void __emitter_send_media_toggle(u8 *addr, u8 play) { assert(!memcmp(addr, phones.target, 6)); media = play; }
+u32 user_send_cmd_prepare(USER_CMD_TYPE cmd, u16 len, u8 *p)
+{
+    assert(len <= sizeof arg);
+    if (len) memcpy(arg, p, len);
+    if (cmd == USER_CTRL_START_CONNEC_VIA_ADDR)
+        pages++;
+    last = cmd;
+    ncmd++;
+    return 0;
+}
+
+static void test_existing_acl(unsigned channels)
+{
+    unsigned sent = ncmd, sdp = discoveries, media_requests = media_connects;
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    channel = channels;
+    assert(headphone_radio_reconnect());
+    headphone_radio_service();
+    if (!(channels & A2DP_CH)) {
+        assert(!media && media_connects == media_requests + 1);
+        assert(!strcmp(headphone_radio_label(), "PAIRING"));
+        channel |= A2DP_CH;
+        headphone_radio_service();
+    } else {
+        assert(media_connects == media_requests);
+    }
+    assert(!strcmp(headphone_radio_label(), "START AUDIO") && media);
+    assert(ncmd == sent && discoveries == sdp);
+
+    acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION);
+    media = 0;
+}
+
+static void test_duplicate_without_acl(void)
+{
+    assert(headphone_radio_reconnect());
+    unsigned initial_pages = pages;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    now += 1999;
+    headphone_radio_service();
+    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "PAIRING"));
+    now++;
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && !memcmp(arg, b, 6));
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    now += 1999;
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && !strcmp(headphone_radio_label(), "PAIRING"));
+    now++;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "RETRY LAST"));
+    headphone_radio_stop();
+    now += 21000;
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && !media);
+}
+
+static void test_repair_with_existing_acl(int cancel)
+{
+    unsigned keys = cleared, initial_pages = pages, stops = disconnects;
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    assert(headphone_radio_pair_last());
+    assert(!report("Buds", 4, b, 0x0400, -30) && last == USER_CTRL_INQUIRY_CANCEL);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "SCANNING"));
+    assert(disconnects == stops + 1 && disconnected_handle == PEER_B_HANDLE);
+    assert(cleared == keys && pages == initial_pages);
+    if (cancel) {
+        headphone_radio_stop();
+        assert(!strcmp(headphone_radio_label(), "STOPPING"));
+    }
+
+    acl_b = 0;
+    sdk_conn_b = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    headphone_radio_event(BT_EVENT_FROM_HCI, BTSTACK_EVENT_HCI_CONNECTIONS_DELETE, b,
+                          ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    headphone_radio_service();
+    assert(disconnects == stops + 1);
+    if (cancel) {
+        assert(!strcmp(headphone_radio_label(), "RE-PAIR LAST"));
+        assert(cleared == keys && pages == initial_pages);
+    } else {
+        assert(cleared == keys + 1 && pages == initial_pages + 1 && !memcmp(arg, b, 6));
+        assert(!strcmp(headphone_radio_label(), "PAIRING"));
+        headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_PAGE_TIMEOUT);
+    }
+}
+
+static void boot_radio(const u8 *saved, int enable)
+{
+    memset(&phones, 0, sizeof phones);
+    have_last = saved != NULL;
+    if (saved)
+        memcpy(last_addr, saved, 6);
+    headphone_radio_init();
+    headphone_radio_enable();
+    if (!enable)
+        headphone_radio_stop();
+    headphone_radio_event(BT_EVENT_FROM_CON, BT_STATUS_INIT_OK, NULL, 0);
+}
+
+static void expect_scheduled_page(const u8 *addr, u32 delay)
+{
+    unsigned initial_pages = pages;
+    now += delay - 1;
+    headphone_radio_service();
+    assert(pages == initial_pages);
+    now++;
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, addr, 6));
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && !headphone_radio_reconnect());
+}
+
+static void finish_media(void)
+{
+    headphone_radio_service();
+    assert(media && !strcmp(headphone_radio_label(), "START AUDIO"));
+    encoder = 1;
+    packets = 2;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "STREAMING"));
+}
+
+static void connect_b_media(void)
+{
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    channel = A2DP_SRC_CH | A2DP_CH;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 0);
+    finish_media();
+}
+
+static void test_autoreconnect(void)
+{
+    unsigned initial_pages = pages, keys = cleared;
+    boot_radio(NULL, 1);
+    now += 40000;
+    headphone_radio_service();
+    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "SCAN"));
+    boot_radio(b, 0);
+    now += 40000;
+    headphone_radio_service();
+    assert(pages == initial_pages && !memcmp(last_addr, b, 6));
+
+    boot_radio(b, 1);
+    expect_scheduled_page(b, 2000);
+    connect_b_media();
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+    expect_scheduled_page(b, 2000);
+    unsigned pending_page = pages;
+    now += 20001;
+    headphone_radio_service();
+    assert(pages == pending_page && last == USER_CTRL_PAGE_CANCEL);
+    assert(!strcmp(headphone_radio_label(), "STOPPING"));
+    now += 7999;
+    headphone_radio_service();
+    assert(pages == pending_page && !headphone_radio_reconnect());
+    unsigned delays[] = {4000, 8000, 16000, 32000, 32000};
+    for (unsigned i = 0; i < sizeof delays / sizeof delays[0]; i++) {
+        headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_PAGE_TIMEOUT);
+        expect_scheduled_page(b, delays[i]);
+    }
+
+    connect_b_media();
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+    expect_scheduled_page(b, 2000);
+
+    connect_b_media();
+    headphone_radio_stop();
+    acl_b = sdk_conn_b = channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    initial_pages = pages;
+    now += 60000;
+    headphone_radio_service();
+    assert(pages == initial_pages && cleared == keys && !media && !memcmp(last_addr, b, 6));
+}
+
+static void test_explicit_headset_selection(void)
+{
+    unsigned initial_pages = pages, keys = cleared;
+    boot_radio(b, 1);
+    now += 1999;
+    headphone_radio_select(1, 0);
+    now++;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "SCAN") && pages == initial_pages);
+    for (unsigned attempt = 0; attempt < 2; attempt++) {
+        headphone_radio_select(0, 1);
+        assert(last == USER_CTRL_SEARCH_DEVICE);
+        report("Phones A", 8, a, 0x0400, -30);
+        report("Old Phones", 10, b, 0x0400, -30);
+        headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+        assert(!strcmp(headphone_radio_label(), "Phones A"));
+        headphone_radio_select(0, 1);
+        assert(pages == initial_pages + attempt + 1 && !memcmp(arg, a, 6));
+        assert(!memcmp(last_addr, b, 6));
+        if (!attempt) {
+            headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, a, ERROR_CODE_PAGE_TIMEOUT);
+            now += 40000;
+            headphone_radio_service();
+            assert(pages == initial_pages + 1 && !memcmp(last_addr, b, 6));
+        }
+    }
+    acl_a = PEER_A_HANDLE;
+    channel_a = A2DP_SRC_CH | A2DP_CH;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, a, 0);
+    finish_media();
+    assert(!memcmp(last_addr, a, 6) && cleared == keys);
+    acl_a = channel_a = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, a, ERROR_CODE_CONNECTION_TIMEOUT);
+    expect_scheduled_page(a, 2000);
+}
+
+int main(void)
+{
+    headphone_radio_init();
+    assert(report && !ncmd);
+    headphone_radio_event(BT_EVENT_FROM_CON, BT_STATUS_INIT_OK, NULL, 0);
+    assert(!strcmp(headphone_radio_label(), "SCAN"));
+    assert(!headphone_radio_reconnect() && last == USER_CTRL_WRITE_CONN_DISABLE);
+    assert(!headphone_radio_pair_last() && !headphone_radio_hci());
+    headphone_radio_select(0, 1);
+    assert(last == USER_CTRL_SEARCH_DEVICE);
+    report("Computer", 8, a, 0x0100, -30);
+    assert(!phones.n);
+    report(NULL, 0, a, 0x0400, -65);
+    report("Phones A", 8, a, 0x0400, -60);
+    assert(report("Phones B", 8, b, 0, -40) == 0);
+    assert(phones.n == 2 && last == USER_CTRL_SEARCH_DEVICE);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    assert(!strcmp(headphone_radio_label(), "Phones A"));
+    headphone_radio_select(1, 0);
+    assert(!strcmp(headphone_radio_label(), "Phones B"));
+    headphone_radio_select(0, 1);
+    assert(last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, b, 6));
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_USER_CONFIRMATION_REQUEST, a, 0);
+    assert(last == USER_CTRL_PAIR && !arg[0]);
+    /* A page can lose the race to an incoming ACL from the selected peer.
+     * The SDK reports 0x0b for the redundant page while the ACL stays live. */
+    acl_b = PEER_B_HANDLE;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_USER_CONFIRMATION_REQUEST, b, 0);
+    assert(arg[0]);
+    unsigned commands = ncmd;
+    unsigned closed = closes;
+    /* The SDK clears its address record before forwarding a failed page. */
+    sdk_conn_b = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    headphone_radio_service();
+    assert(headphone_radio_hci() == (HCI_EVENT_CONNECTION_COMPLETE << 8 |
+                                     ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS));
+    assert(!strcmp(headphone_radio_label(), "PAIRING") && !media);
+    assert(sdk_conn_b && discoveries == 1 && !media_connects && closes == closed && ncmd == commands);
+    assert(!disconnects);
+    channel = A2DP_SRC_CH;
+    headphone_radio_service();
+    assert(!media && discoveries == 1 && !strcmp(headphone_radio_label(), "PAIRING"));
+    channel |= A2DP_CH;
+    headphone_radio_service();
+    assert(media && !strcmp(headphone_radio_label(), "START AUDIO"));
+    assert(!headphone_radio_reconnect());
+    now += 2000;
+    headphone_radio_service();
+    assert(retries == 1);
+    encoder = 1;
+    now += 2100;
+    packets = 1;
+    headphone_radio_service();
+    assert(retries == 1 && !strcmp(headphone_radio_label(), "START AUDIO"));
+    packets++;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "STREAMING"));
+    /* A late duplicate clears the address record's channel mask even though
+     * the live ACL and SDK media queue can still deliver packets. */
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    packets++;
+    headphone_radio_service();
+    assert(sdk_conn_b && !strcmp(headphone_radio_label(), "STREAMING") && closes == closed && media);
+    assert(discoveries == 1 && !media_connects);
+    acl_a = PEER_A_HANDLE;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, a, 0);
+    assert(disconnects == 1 && disconnected_handle == PEER_A_HANDLE && ncmd == commands);
+    acl_a = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, a,
+                          ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    assert(!strcmp(headphone_radio_label(), "STREAMING") && media && closes == closed);
+    headphone_radio_select(0, 1);
+    assert(!media && closes == closed + 1 && disconnects == 2 && disconnected_handle == PEER_B_HANDLE);
+    acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, 0);
+    assert(!strcmp(headphone_radio_label(), "RECONNECT"));
+    assert(headphone_radio_reconnect());
+    assert(last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, b, 6));
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    channel = A2DP_SRC_CH | A2DP_CH;
+    headphone_radio_service();
+    for (unsigned i = 0; i < 4; i++) {
+        now += 2000;
+        headphone_radio_service();
+    }
+    assert(retries == 3 && !media && disconnects == 3 && disconnected_handle == PEER_B_HANDLE);
+    assert(!strcmp(headphone_radio_label(), "STOPPING") && !headphone_radio_reconnect());
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    assert(!strcmp(headphone_radio_label(), "STOPPING"));
+    acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, 0);
+    assert(headphone_radio_reconnect());
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    channel = A2DP_SRC_CH | A2DP_CH;
+    headphone_radio_service();
+    encoder = 1;
+    packets = 2;
+    headphone_radio_service();
+    now += 2500;
+    packets++;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "STREAMING"));
+    now += 3001;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "AUDIO PAUSED") && media && encoder && disconnects == 3);
+    now += 10000;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "AUDIO PAUSED") && media && encoder && disconnects == 3);
+    assert(headphone_radio_has_media());
+    packets++;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "STREAMING") && media && disconnects == 3);
+    assert(retries == 3);
+    acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION);
+    assert(headphone_radio_hci() == (HCI_EVENT_DISCONNECTION_COMPLETE << 8 |
+                                     ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION));
+    assert(!headphone_radio_has_media());
+    media = 0; /* The SDK ends transport when the remote closes the ACL. */
+    assert(headphone_radio_reconnect());
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 4);
+    assert(headphone_radio_hci() == (HCI_EVENT_CONNECTION_COMPLETE << 8 | 4));
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, a, 19);
+    assert(headphone_radio_hci() == (HCI_EVENT_CONNECTION_COMPLETE << 8 | 4));
+    headphone_radio_select(1, 0);
+    assert(!strcmp(headphone_radio_label(), "RETRY SCAN"));
+    headphone_radio_select(0, 1);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    assert(!strcmp(headphone_radio_label(), "SCAN AGAIN"));
+    headphone_radio_select(0, 1);
+    now += 21000;
+    headphone_radio_service();
+    assert(last == USER_CTRL_INQUIRY_CANCEL);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    assert(!strcmp(headphone_radio_label(), "SCAN"));
+    headphone_radio_select(1, 1); /* SCAN -> RE-PAIR LAST */
+    assert(last == USER_CTRL_SEARCH_DEVICE && !headphone_radio_hci());
+    commands = ncmd;
+    assert(!report("Other", 5, a, 0x0400, -30) && commands == ncmd);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "RE-PAIR LAST") && !cleared);
+    assert(headphone_radio_pair_last());
+    report("Buds", 4, b, 0x0400, -30);
+    headphone_radio_stop(); /* cancelling an inquiry also preserves the key */
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    assert(!cleared && headphone_radio_pair_last());
+    commands = ncmd;
+    assert(!report("Other", 5, a, 0x0400, -30) && commands == ncmd);
+    assert(!report(NULL, 0, b, 0, -60) && ncmd == commands + 1 && last == USER_CTRL_INQUIRY_CANCEL);
+    assert(!report("Buds", 4, b, 0x0400, -30) && ncmd == commands + 1);
+    headphone_radio_service();
+    assert(!cleared && ncmd == commands + 1);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    headphone_radio_service();
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_INQUIRY_COMPLETE, NULL, 0);
+    headphone_radio_service();
+    assert(ncmd == commands + 2);
+    assert(cleared == 1 && last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(b, arg, 6));
+    assert(!headphone_radio_pair_last());
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 0);
+    assert(headphone_radio_hci() == HCI_EVENT_CONNECTION_COMPLETE << 8);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, 19);
+    assert(headphone_radio_hci() == (HCI_EVENT_DISCONNECTION_COMPLETE << 8 | 19));
+    test_repair_with_existing_acl(1);
+    test_repair_with_existing_acl(0);
+    test_existing_acl(A2DP_SRC_CH);
+    test_existing_acl(A2DP_SRC_CH | A2DP_CH);
+    test_duplicate_without_acl();
+    test_autoreconnect();
+    test_explicit_headset_selection();
+    puts("Headphone pairing, ACL recovery, media pause and automatic reconnect passed");
+    return 0;
+}

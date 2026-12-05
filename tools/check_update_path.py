@@ -49,6 +49,9 @@ def normalise(text, fn):
 
 def functions(text):
     out, name = {}, None
+    # In a PI32 instruction bundle objdump may print the direct call's target
+    # on the closing brace. Compare its resolved symbol just like an ordinary call.
+    text = re.sub(r"(\bcall -?\d+)\r?\n[ \t]*\}[ \t]+(<[^:\n>]+:\s*[0-9a-f]+\s*>)", r"\1 \2", text, flags=re.I)
     for line in text.splitlines():
         m = LABEL.match(line)
         if m and m.group(1).startswith("."):  # a local label (a jump table's .GJTIS…): inside the function
@@ -93,6 +96,10 @@ def selftest():
     assert compare(dis.replace("usb_poll:", "usb_poll2:"), ref), "missing function not caught"
     moved = dis.replace("2000000:", "2000100:")
     assert compare(moved, ref) == [], "moved code flagged"
+    bundle = "usb_poll:\n  2027690:    be ea 30 cb    \tcall -158112\n      } <memcpy : 2000cf4 >\n"
+    reference = render(selected(functions(bundle)))
+    assert not compare(bundle.replace("-158112", "-164358").replace("2000cf4", "2007f3a"), reference)
+    assert compare(bundle.replace("memcpy", "memset"), reference)
     # objdump's real forms: upper-case offsets, relative call / branch numbers that change with layout, constants
     # annotated with a nonsense nearest symbol (keep the constant), address constants (normalise to the symbol)
     a = ("usb_x:\n  2000000:    00 49    \tif (r1 == 0) goto 38 <usb_x+0x2A : 2002d6c >\n"

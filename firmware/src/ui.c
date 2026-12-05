@@ -204,6 +204,9 @@ static int song_lock(void)                          /* a song plays (or is armed
 static int grid_mode(void) { return !ui.home && !ui.menu && cur_page()->scope == SC_GRID; }
 static int mix_mode(void) { return !ui.home && !ui.menu && cur_page()->scope == SC_MIX; }   /* HOME's TRACKS mode */
 static int comp_mode(void) { return !ui.home && !ui.menu && cur_page()->graph == GR_COMP; }   /* COMP: keys DUCK */
+#if FELUCCA_HEADPHONE_AUDIO
+static int ws_guest_active(void);
+#endif
 /* KEYS (spec §5): the keys a chromatic keyboard of the selected track on every page but TRACKS and COMP (their step /
  * duck keys); NAME and the menu keep theirs, and FX held takes its keys first (seq.c keyboard_block) */
 static int keys_mode(void)
@@ -226,6 +229,10 @@ static int step_keys(void) { return seq_keys() || env_steps(); }
  * TRACKS, NAME), 2 TRACKS armed (hits and recording, as 0), 3 KEYS */
 static uint8_t seq_mode_now(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active())
+        return 4u;
+#endif
     if (pl_on())                                       /* the PRESETS list: the keys play (and pick the track) */
         return 0u;
     if (keys_mode())
@@ -368,6 +375,11 @@ static void home_tap(void)                            /* on HOME: TRACKS <-> HOM
 
 /* SELECT: the current section's next / previous page (its empty pages skipped), stopping at the ends; HOME 1/3 (the
  * HOME screen) is the HOME section's first page (then COMP 2/3, 3/3). (HOME's TRACKS mode: BPM, ui_input.c) */
+static int row_turn(int row, int detents, int count)
+{
+    return (row + detents % count + count) % count;
+}
+
 static void page_turn(int32_t dir)
 {
     uint32_t fam, i;
@@ -477,21 +489,24 @@ static void step_hold_on(uint32_t k)
 
 /* key k let go after a short press (down less than STEP_HOLD_MS, no held-step edit, its page and track unchanged):
  * its step turns on, or off (then plain again: no accent, PROB 100 %, 1 hit) */
-static void step_tap(uint32_t k)
+static void toggle_track_step(track_t *track, uint32_t si)
 {
-    uint32_t si = ui.step_si[k];
-    step_t *s;
-    if (si >= (uint32_t)TSEL->p[P_SLEN] || view_src(TSEL) || chain_busy())
-        return;
-    s = &TSEL->step[si];
+    step_t *s = &track->step[si];
     if (s->on) {
         memset(s, 0, sizeof *s);
     } else {
         s->on = 1;
         s->acc = 0;
         s->tie = 0;                                   /* a TIE step turned on plays (acid_step reads TIE first) */
-        s->nt = new_step_nt(TSEL);                    /* spec §2: ACID's last played / recorded note, a drum's C4 */
+        s->nt = new_step_nt(track);
     }
+}
+
+static void step_tap(uint32_t k)
+{
+    uint32_t si = ui.step_si[k];
+    if (si < (uint32_t)TSEL->p[P_SLEN] && !view_src(TSEL) && !chain_busy())
+        toggle_track_step(TSEL, si);
 }
 
 /* key k pressed with OCT+ held (fixes 2026-10-21 item 1: the accent's gesture; a held key is PROB / RATCH's): step
@@ -572,12 +587,14 @@ static void track_mute_toggle(uint32_t k)
 {
     if (k >= NTRK)
         return;
-    if (settings.mutebar) {                            /* on the next bar (seq.c; at once when stopped) */
+    if (settings.mutebar) {
+        if (session_control(LIVE_BAR_MUTE, k, 0, 0, 0)) return;                            /* on the next bar (seq.c; at once when stopped) */
         fm1_irq_off();
         song.mute_q ^= (uint8_t)(1u << k);
         fm1_irq_on();
         return;
     }
+    if (session_control(LIVE_KNOB, k, P_MUTE, !session_value(LIVE_KNOB, k, P_MUTE, trk[k].p[P_MUTE]), 0)) return;
     trk[k].p[P_MUTE] = (int16_t)!trk[k].p[P_MUTE];
     if (trk[k].p[P_MUTE])
         panic_req |= (uint8_t)(1u << k);
@@ -594,6 +611,7 @@ static void track_solo_set(uint32_t k, uint32_t on)
         return;
     for (i = 0; i < NTRK; i++)
         was |= (uint32_t)trk_silent(&trk[i]) << i;
+    if (session_control(LIVE_SOLO, k, 0, on, 0)) return;
     if (on == 2u)
         song.solo ^= (uint8_t)(1u << k);
     else if (on)
@@ -622,7 +640,9 @@ static void track_select(uint32_t i)
     song.sel = (uint8_t)i;
     grid_drop_holds();
     ui.bank = 0;
-    ui.force = 1;
+    /* TRACKS tracks the selected row, header and strip in its own redraw signatures. */
+    if (!mix_mode() || ui.mute || ui.tools || ui.pg_open || ui.confirm || ui.layer)
+        ui.force = 1;
 }
 
 /* power-on, before audio_init (IRQs still off): SEQ held -> safe start. The HAL's polled scan
@@ -679,10 +699,11 @@ static uint32_t model_list_next(uint32_t m, int32_t dir)   /* the model after / 
  * so the ISR never renders a model with another model's parameters */
 static void model_step(int32_t dir)
 {
-    uint32_t m = model_list_next((uint32_t)TSEL->p[P_MODEL] % NMODELS, dir);
+    uint32_t m = model_list_next((uint32_t)session_value(LIVE_KNOB, song.sel, P_MODEL, TSEL->p[P_MODEL]) % NMODELS, dir);
     int capped = m == DM_ACID && acid_tracks(TSEL) >= ACID_MAXTRK;   /* ACID on 2 tracks at most: the list skips it */
     if (capped)
         m = model_list_next(m, dir);
+    if (session_control(LIVE_KNOB, song.sel, P_MODEL, m, 0)) return;
     fm1_irq_off();
     drum_set_model(TSEL, m);
     motion_rebase(song.sel);                        /* motion.c: the new sound is the base */

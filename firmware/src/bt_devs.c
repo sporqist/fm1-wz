@@ -187,6 +187,10 @@ static void bt_devs_frame(void)
     for (i = 0; i < n; i++)
         around[i] = (uint8_t)bt_dev_around(&l[i]);
     for (kind = 0; kind < 2u; kind++) {
+#if FELUCCA_HEADPHONE_AUDIO
+        if (kind == BT_KIND_CTRL)
+            continue;
+#endif
         ble_ui_slot_t x;
         int linked = -1, c, first = -1;
         int up = ble_ui_slot(kind, &x) && x.st == BLE_LS_UP;

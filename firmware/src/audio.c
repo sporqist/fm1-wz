@@ -1,11 +1,39 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
+#ifndef FELUCCA_COMPACT_DIAGNOSTICS
+#define FELUCCA_COMPACT_DIAGNOSTICS 0
+#endif
+#define BENCH_RUNNING (!FELUCCA_COMPACT_DIAGNOSTICS && bench.mode)
 /* I2S output (ALNK0 -> external codec) and the audio ISR: each half buffer is
  * rendered in blocks of CTL samples by mix_block (fx.c: events -> each drum track
  * -> dist -> level / pan -> sends -> buses -> master), then scaled to 24-bit stereo. */
 /* registers: hal/fm1_audio.h */
 #define HALF_WORDS (HALF_FRAMES * 2u)
 #define OUT_SHIFT 7               /* Q15 -> 24-bit, -6 dBFS ceiling */
+#if FELUCCA_HEADPHONE_AUDIO
+#if FELUCCA_BLE && defined(__PI32V2__)
+#include "fm1_ble_hal.h"
+#endif
+#include "ble/headphone_audio.h"
+#include "ble/headphone_radio.h"
+static int speaker_with_bt_headphones(void);
+static volatile int dac_gain = 1 << OUT_SHIFT; /* Current render gain, also reported by the console. */
+static int dac_target = 1 << OUT_SHIFT;
+enum { JACK_HALVES = (FS * 150u / 1000u + HALF_FRAMES - 1u) / HALF_FRAMES };
+static volatile unsigned jack_halves;
+
+static void update_dac_route(void)
+{
+    /* A wired plug mechanically silences the speaker. Wait out contact
+     * bounce before feeding the wired output, and mute on the first unplug. */
+    if (!fm1_audio_jack_in())
+        jack_halves = 0;
+    else if (jack_halves < JACK_HALVES)
+        jack_halves++;
+    dac_target = jack_halves == JACK_HALVES || !headphone_radio_has_media() || speaker_with_bt_headphones()
+                 ? 1 << OUT_SHIFT : 0;
+}
+#endif
 
 static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
 
@@ -17,16 +45,41 @@ struct felucca_dbg {
     uint32_t stage, page, home;           /* where the main loop is (breadcrumbs) */
     uint32_t prev_stage, prev_page, prev_home, prev_rst, prev_frames;   /* as found at boot */
 } felucca_dbg __attribute__((section(".noinit")));
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE && defined(__PI32V2__)
+volatile struct wz_wdt_record wz_wdt __attribute__((section(".noinit")));
+static void watchdog_capture_boot(void)
+{
+    const uint32_t version = 0x575A4401u;
+    if (wz_wdt.magic != version) {
+        wz_wdt.magic = version;
+        wz_wdt.boot = 0;
+    } else if (fm1_boot.p3_rst & 4u) {
+        wz_wdt.saved_op = wz_wdt.op;
+        wz_wdt.saved_task = wz_wdt.op == WZ_BT_TASKS ? ble_watchdog_task() : 0;
+        wz_wdt.saved_pc = wz_wdt.pc;
+        wz_wdt.saved_frame = wz_wdt.frame;
+        wz_wdt.boot = felucca_dbg.boots;
+    }
+    wz_wdt.op = wz_wdt.pc = wz_wdt.frame = 0;
+}
+#endif
 static volatile uint32_t audio_halves, audio_max_us;
 static volatile uint32_t t5_nested_ticks;              /* TIMER4 ticks TIMER5 spent nested in this ISR (main.c, upstream 1.0) */
 #define SCOPE_N 512u
+#if FELUCCA_HEADPHONE_AUDIO
+static int16_t scope_buf[SCOPE_N] __attribute__((section(".pool")));
+#else
 static int16_t scope_buf[SCOPE_N];
+#endif
 static uint32_t scope_w;
 
 static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
 {
     uint32_t i;
     mix_block(out, n);
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (session_quiet) memset(out, 0, n * 2 * sizeof *out);
+#endif
 #if FELUCCA_UAC
 #if USB8_OK
     if (usb10)
@@ -38,12 +91,29 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
 #endif
     if (fx_usb_fixed)                                   /* USB LEVEL FIXED: USB took the full level, the DAC */
         usb_fixed_dac(out, n);                          /* (speaker, headphones) gets MASTER's (fx.c) */
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!BENCH_RUNNING)
+        headphone_audio_tap(out, n);
+    int gain = dac_gain, step = (gain < dac_target) - (gain > dac_target);
+#else
+    const int gain = 1 << OUT_SHIFT;
+#endif
     for (i = 0; i < n; i++) {
         if (i & 1u)
             scope_buf[scope_w++ & (SCOPE_N - 1u)] = (int16_t)out[2u * i];
-        out[2u * i] *= 1 << OUT_SHIFT;               /* (upstream 1.0) a negative left shift is undefined */
-        out[2u * i + 1u] *= 1 << OUT_SHIFT;
+#if FELUCCA_HEADPHONE_AUDIO
+        /* audio_block renders CTL frames. A route change takes 128 frames
+         * (~2.9 ms); at steady gain step is zero for the entire block. */
+        _Static_assert((1u << OUT_SHIFT) % CTL == 0, "gain ramp ends at a block boundary");
+        gain += step;
+#endif
+        out[2u * i] *= gain;
+        out[2u * i + 1u] *= gain;
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    dac_gain = gain;
+#endif
+    AP_MARK(AP_IO);
 }
 
 /* overload: a half that took > 85 % of its time (owner 2026-11-03; 95 % from 0.16.0 let rare spikes past 100 %) sheds one voice before the next one: a LOW track's oldest
@@ -70,6 +140,12 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
     uint8_t p;
     uint32_t t0, t1;
     felucca_dbg.in_audio = 1;                   /* (upstream 1.0) first: TIMER5 nests from here on (main.c) */
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE && defined(__PI32V2__)
+    if (!(felucca_dbg.halves & 63u)) {          /* ~2.7 samples/s while audio can preempt the stalled code */
+        wz_wdt.pc = fm1_interrupted_pc();
+        wz_wdt.frame = felucca_dbg.ui_frames;
+    }
+#endif
     p = fm1_audio_pending();
     t0 = fm1_ticks();
 #if FELUCCA_BLE && BLE_CONSOLE
@@ -83,8 +159,14 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
     fm1_audio_ack_aux(p);
     if (p & FM1_AUDIO_HALF) {
         uint32_t half = fm1_audio_free_half(), b, us;
-        int32_t *o = &abuf[half * HALF_WORDS], *r = bench.mode ? bench.out : o;   /* BENCH LIVE: not heard */
-        uint32_t rest = bench.mode && bench_rest();     /* BENCH (bench.c): HOLD, or a rest after a heavy half */
+#if FELUCCA_HEADPHONE_AUDIO
+        /* Acknowledge the half we just selected. A DMA edge during rendering
+         * then stays pending for the next ISR, including a late return. */
+        fm1_audio_ack_half();
+        update_dac_route();
+#endif
+        int32_t *o = &abuf[half * HALF_WORDS], *r = BENCH_RUNNING ? bench.out : o;   /* BENCH LIVE: not heard */
+        uint32_t rest = BENCH_RUNNING && bench_rest();     /* BENCH (bench.c): HOLD, or a rest after a heavy half */
         if (shed_req) {
             shed_req = 0;
             shed_voice();
@@ -98,7 +180,11 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
 #endif
             uac_render_start();
 #endif
-        if (!rest)
+        if (!rest) {
+#if FELUCCA_AUDIO_PROFILE
+            if (audio_profile.on)
+                audio_profile_begin();
+#endif
             for (b = 0; b < HALF_FRAMES; b += CTL) {
 #if FELUCCA_BLE
                 bt_fml_heard = t0 + (HALF_FRAMES + b) * 544u;   /* (the free half plays after the one playing:
@@ -106,16 +192,19 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
 #endif
                 audio_block(r + 2u * b, CTL);
             }
-        if (bench.mode)
+        }
+        if (BENCH_RUNNING)
             bench_mute(o);                              /* the DAC: silence */
+#if !FELUCCA_HEADPHONE_AUDIO
         fm1_audio_ack_half();
+#endif
         audio_halves++;
         t1 = fm1_ticks();
         mout_half_done(t1);                             /* .. and the render's end (USB sends again after it) */
         us = (t1 - t0 - t5_nested_ticks) / FM1_TICKS_PER_US;   /* the render alone */
         if (us > audio_max_us)
             audio_max_us = us;
-        if (bench.mode) {                               /* BENCH: timed, never shed */
+        if (BENCH_RUNNING) {                               /* BENCH: timed, never shed */
             if (!rest)
                 bench_time(us, fm1_audio_free_half() != half);
         } else if (us * 100u > (HALF_FRAMES * 1000000u / FS) * 85u) {
@@ -126,8 +215,13 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             song.cpu_q8 = load / 16u;
             song.cpu_rem = load % 16u;
         }
-        if (fm1_audio_free_half() != half)
+        uint32_t late = fm1_audio_free_half() != half;
+        if (late)
             felucca_dbg.late++;                         /* the DMA moved on while we rendered */
+#if FELUCCA_AUDIO_PROFILE
+        if (!rest && audio_profile.on)
+            audio_profile_finish(us, late);
+#endif
         felucca_dbg.halves++;
         felucca_dbg.last_us = us;
         if (us > felucca_dbg.max_us)
@@ -141,6 +235,10 @@ extern void isr_alnk0(void);
 static void audio_init(void)                   /* hal/fm1_audio.h */
 {
     uint32_t i;
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE && defined(__PI32V2__)
+    watchdog_capture_boot();
+#endif
+    dsp_lut_init();
     for (i = 0; i < 2u * HALF_WORDS; i++)
         abuf[i] = 0;
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);

@@ -39,8 +39,8 @@ static void desc(const param_desc_t *d, int lock)
         if (d->fmt != F_ENUM)
             printf(", \"split\": 1");               /* F_INT: the range split evenly over the names */
     }
-    if (d->unit)
-        printf(", \"unit\": "), str(d->unit);
+    if (param_unit(d))
+        printf(", \"unit\": "), str(param_unit(d));
     if (enum_order(d)) {                          /* the shown order (DIV, the delay's TIME): value - min by place */
         printf(", \"order\": [");
         for (i = 0; i <= d->max - d->min; i++)

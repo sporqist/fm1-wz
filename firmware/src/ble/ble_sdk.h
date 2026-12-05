@@ -101,6 +101,7 @@ _Static_assert(sizeof(struct bt_event) == BLE_SDK_SZ_BT_EVENT, "bt_event");
 void btstack_init(void);
 int le_controller_set_mac(void *addr);
 void le_device_db_init(void);
+uint8_t gatt_client_get_mtu(uint16_t con, uint16_t *mtu);
 void ble_stack_gatt_role(uint8_t role);
 void sm_init(void);
 void sm_set_io_capabilities(int io_capability);

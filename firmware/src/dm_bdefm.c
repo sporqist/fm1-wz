@@ -45,9 +45,13 @@ static uint32_t bdefm_step(uint32_t tau0, int32_t knob, int32_t k100, uint32_t c
  * they would be heard as clicks) */
 static inline int32_t bdefm_sin19(uint32_t ph)
 {
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__)
+    return sine_interpolated(ph) >> 11;
+#else
     uint32_t i = ph >> 22;
     int32_t a = SINE[i], b = SINE[(i + 1u) & 1023u];
     return (a << 4) + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 11);
+#endif
 }
 /* a Q31 envelope falling by 1 / tau each sample, the step Q32 (as KTRX's) */
 static inline void bdefm_fall(uint32_t *e, uint32_t d32) { *e -= (uint32_t)(((uint64_t)*e * d32) >> 32); }

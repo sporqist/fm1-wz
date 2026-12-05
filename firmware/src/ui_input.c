@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+ * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), HÃ¼gelton Instruments
  * Drum machine fork: 2026 DEADACTIVE */
 /* Drum UI input: LEDs, knobs and buttons, the STEP grid on the keys, panel setup. */
 /* ----------------------------------------------------------- LEDs --- */
 /* The LED picture is built off-line and copied one byte per column: clearing
  * and relighting would let the 10 kHz scan catch the dark gap and flicker.
- * BACKLIGHT ON (spec 2026-10-11-fixes §12): one word per column instead, the full layer and the 25 % / 5 % ones,
+ * BACKLIGHT ON (spec 2026-10-11-fixes Â§12): one word per column instead, the full layer and the 25 % / 5 % ones,
  * which the scan's hook composes (led_dim.c). */
 #include "led_dim.c"
 static uint8_t led_pos[41];                        /* (col << 3) | row bit, 0xFF = none */
@@ -141,6 +141,10 @@ static uint32_t oct_leds(void)
         return OCT_LIT_DN | OCT_BR_UP;
     if (ui.menu)
         return ui.menu == 2u ? OCT_LIT_DN : OCT_LIT_DN | OCT_BR_UP;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active())
+        return (ui.bank ? OCT_BR_DN : 0u) | (ui.bank + 1u < bank_count() ? OCT_BR_UP : 0u);
+#endif
     if (ui.ml.on)
         return OCT_LIT_DN | OCT_BR_UP;
     if (keys_mode())
@@ -215,6 +219,10 @@ static void ui_leds(void)
     uint8_t nl[FM1_NCOL] = {0}, nb[FM1_NCOL] = {0};
     uint32_t k, fam = cur_fam(), beats = 0;           /* beats: the keys of steps 1 5 9 13 (step keys) */
     uint32_t bk = !ui.cue_map && cue_bk_page() ? CUE_BK_MASK : 0u;   /* the black keys show the variations */
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active())
+        bk = 0;
+#endif
     static uint8_t ready;
     if (safe_start) {                                 /* safe start: LEDs off */
         uint32_t c0;
@@ -231,7 +239,7 @@ static void ui_leds(void)
             fam != FAM_LAY || ((fm1_ticks() / (250u * 1000u * FM1_TICKS_PER_US)) & 1u));
     led_put(nl, panel.btn[B_PLAY], song.playing && ((song.tick / 64u) & 1u) == 0u);   /* blinks: intended */
     led_put(nl, panel.btn[B_REC], song.rec != 0u || ui.srec);
-    led_put(nl, panel.btn[B_SCL], ui.keys);           /* KEYS (spec §5) */
+    led_put(nl, panel.btn[B_SCL], ui.keys);           /* KEYS (spec Â§5) */
     led_put(nl, panel.btn[B_ENV], ui.env);            /* STEPS (spec 2026-10-24) */
     if (ui.cue_map) {                                 /* SAVE held: the cue map (project.c cue_led): white keys
                                                        * 1..4 the slots, the black keys (CUE_BK) the variations */
@@ -259,6 +267,12 @@ static void ui_leds(void)
             led_put(nl, 14u + CUE_BK[k], (song.solo >> k) & 1u);
         led_put(nl, 14u + KEY_SOLO_MODE, solo_mom);
         led_put(nl, panel.btn[B_GLO], 1);
+#if FELUCCA_BLE
+    } else if (ui.menu == 4u && bt_session_lights() >= 0) {
+        uint32_t mask = (uint32_t)bt_session_lights();
+        for (k = 0; k < 16; k++)
+            led_put(nl, 14u + STEP_KEY[k], (mask >> k) & 1u);
+#endif
     } else if (name_on()) {                           /* NAME: the keys that type */
         uint32_t m = name_leds(fm1_ticks());
         for (k = 0; k < 27u; k++)
@@ -275,12 +289,24 @@ static void ui_leds(void)
             led_put(nl, 14u + k, e < PF_N ? (int)(((ok >> e) & 1u) && (((held >> e) & 1u) || blink))
                                           : (int)(r == perf_rate));
         }
-    } else if (step_keys()) {                         /* the bank's steps; the playhead inverted */
+    } else if (step_keys()
+#if FELUCCA_HEADPHONE_AUDIO
+               || (ws_guest_active() && mix_mode())
+#endif
+    ) {                                               /* the bank's steps; the playhead inverted */
         const track_t *t = TSEL;
+#if FELUCCA_HEADPHONE_AUDIO
+        unsigned peer_count, peer_gates;
+        int peer = ws_native_grid(song.sel, ui.bank, &peer_count, &peer_gates) && peer_count;
+#endif
         for (k = 0; k < 16u; k++) {
             uint32_t si = ui.bank * 16u + k;
             int on = si < view_len(t) && view_step(t, si).on && (!acc_oct || view_step(t, si).acc);   /* OCT+ held:
                                                        * the accents */
+#if FELUCCA_HEADPHONE_AUDIO
+            if (peer)
+                on = k < peer_count && ((peer_gates >> k) & 1u);
+#endif
             if (song.playing && si == view_idx(t))
                 on = !on;
             led_put(nl, 14u + STEP_KEY[k], on);
@@ -357,7 +383,7 @@ static int32_t knob_turn(uint32_t role, const param_desc_t *d, int32_t v, int32_
 }
 
 /* a step key held + KNOB 1: its PROB, KNOB 2: its RATCH, KNOB 3: its accent (a detent right ACC on, left off),
- * KNOB 4: its MICRO (-50 .. +50, spec 2026-10-31 §1), from the first detent (the press changed nothing). An edit is no
+ * KNOB 4: its MICRO (-50 .. +50, spec 2026-10-31 Â§1), from the first detent (the press changed nothing). An edit is no
  * tap: the keys down let go toggle nothing. An off step's first edit turns it on (step_hold_on, as the hold itself:
  * KNOB 3 right at once = on accented). A held key outside LEN takes the turn and does nothing, as does any while the
  * web editor restores (RESTORING: ui_locked) */
@@ -397,7 +423,7 @@ static void tracks_edit(uint32_t slot, int32_t steps)
     track_t *t = TSEL;
     uint32_t id;
     if (slot == 0u) {
-        track_select((uint32_t)clamp((int32_t)song.sel + (steps > 0 ? 1 : -1), 0, NTRK - 1));
+        track_select((uint32_t)clamp((int32_t)song.sel + steps, 0, NTRK - 1));
         return;
     }
     if (slot == 1u && t->p[P_MUTE]) {
@@ -408,7 +434,13 @@ static void tracks_edit(uint32_t slot, int32_t steps)
     if (slot == 2u && song_lock())                  /* LEN: a song's row */
         return;
     id = slot == 1u ? P_LEVEL : slot == 2u ? P_SLEN : P_PAN;
-    t->p[id] = (int16_t)clamp(t->p[id] + accel(EN_K1 + slot, steps, TP[id].max - TP[id].min), TP[id].min, TP[id].max);
+    int value = session_value(LIVE_KNOB, song.sel, id, t->p[id]);
+    value = clamp(value + accel(EN_K1 + slot, steps, TP[id].max - TP[id].min), TP[id].min, TP[id].max);
+    if (session_control(LIVE_KNOB, song.sel, id, value, (song.rec >> song.sel) & 1u)) {
+        ml_knob(song.sel, id);
+        return;
+    }
+    t->p[id] = (int16_t)value;
     motion_capture(t, id);                          /* motion.c: LEVEL / PAN recorded (LEN never) */
     ml_knob(song.sel, id);                          /* (MIDI LEARN: picked) */
 }
@@ -544,6 +576,48 @@ static void song_rec_hold(void)                     /* REC held on SONG: delete 
     ui.force = 1;
 }
 
+/* Apply a track-addressed editor value without changing either panel selection. */
+static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
+{
+    track_t *t = &trk[k];
+    if (id == P_MODEL) {
+        if (v == t->p[P_MODEL])
+            return 0;
+        if (v == DM_ACID && acid_tracks(t) >= ACID_MAXTRK) {
+            return "ACID ON 2 TRACKS";
+        }
+        if (session_control(LIVE_KNOB, k, id, v, 0)) return 0;
+        fm1_irq_off();
+        drum_set_model(t, (uint32_t)v);
+        motion_rebase(k);
+        fm1_irq_on();
+        ui.force = 1;
+        return 0;
+    }
+    if (id == P_RMODEL && v != t->p[P_RMODEL]) {
+        const char *why = reson_refused(t, t->p[P_RMODEL], v);
+        if (why) {
+            return why;
+        }
+    }
+    if ((id >= P_SLEN && id <= P_SSWING) || id == P_SRC) {
+        if (chain_busy())
+            return 0;                      /* PATTERN while a song plays: its rows' */
+    }
+    if (session_control(LIVE_KNOB, k, id, v, 0)) return 0;
+    fm1_irq_off();
+    if (preset_marks(t, id) && motion_rest(k, id) != v)
+        preset_touch(t);                   /* presets.c: the preset edited (a SOUND knob; its FX: a user one) */
+    if ((mo.base_ok >> k) & 1u)
+        mo.base[k][id] = (int16_t)v;    /* while motion plays: the new base */
+    if (lock_held(k, id))
+        mo.under[k][id] = (int16_t)v;   /* a locked step: what the knob goes back to */
+    t->p[id] = (int16_t)v;
+    smp_set_moved(t, id);                  /* presets.c: a SET keeps its SLOT inside its samples */
+    fm1_irq_on();
+    return 0;
+}
+
 static void edit_param(uint32_t slot, int32_t steps)
 {
     int16_t *vp;
@@ -594,7 +668,12 @@ static void edit_param(uint32_t slot, int32_t steps)
         ui_say("CLK ", N_CLOCK[song.g[G_CLOCK]]);
         return;
     }
-    v = knob_turn(EN_K1 + slot, d, *vp, steps);
+    int current = *vp;
+    if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT)
+        current = session_value(LIVE_KNOB, song.sel, (unsigned)(vp-TSEL->p), current);
+    else if (pg->scope == SC_GLOBAL && id < G_COUNT)
+        current = session_value(LIVE_GLOBAL, 0, id, current);
+    v = knob_turn(EN_K1 + slot, d, current, steps);
     if ((d->fmt == F_SLOT || d->fmt == F_LSLOT) && pg->scope == SC_TRACK) {   /* SLOT: its set's samples 1..N (a KEY
                                                                                 * note from before SLOT: from its own) */
         int32_t i = smp_slot_of((uint32_t)TSEL->p[d->fmt == F_SLOT ? P_E4 : P_LSET], *vp),
@@ -617,6 +696,12 @@ static void edit_param(uint32_t slot, int32_t steps)
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT && preset_marks(TSEL, (uint32_t)(vp - TSEL->p)) &&
         v != *vp)
         preset_touch(TSEL);                           /* presets.c: the preset edited (not a turn at its limit) */
+    if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT &&
+        session_control(LIVE_KNOB, song.sel, (unsigned)(vp-TSEL->p), v, (song.rec >> song.sel) & 1u)) {
+        ml_knob(song.sel, (unsigned)(vp-TSEL->p));
+        return;
+    }
+    if (pg->scope == SC_GLOBAL && id < G_COUNT && session_control(LIVE_GLOBAL, 0, id, v, 0)) return;
     *vp = (int16_t)v;
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT) {
         fm1_irq_off();
@@ -696,7 +781,7 @@ static void edit_param(uint32_t slot, int32_t steps)
         fm1_irq_off();
         drum_set_model(TSEL, (uint32_t)TSEL->p[P_MODEL]);
         for (id = P_FTYPE; id <= P_FDEC; id++)
-            TSEL->p[id] = TP[id].def;                   /* the FILTER too (spec 2026-10-08 §3) */
+            TSEL->p[id] = TP[id].def;                   /* the FILTER too (spec 2026-10-08 Â§3) */
         motion_rebase(song.sel);
         fm1_irq_on();
         ui_message("SOUND INIT");
@@ -729,7 +814,7 @@ static uint32_t btn_hold(uint32_t *t0, uint32_t label, uint32_t now, int hold_ok
 
 /* PERFORM (perform.c): FX tapped = its pages, on the release (nothing else touched); FX held = the layer: keys
  * pressed with it are its own (seq.c keyboard_block), KNOB 1..4 its macros FILTER CRUSH THROW DEPTH (never saved;
- * spec §7: they stay on when the screen goes, until turned back to 0 on it, INIT ALL or BENCH). It opens at once
+ * spec Â§7: they stay on when the screen goes, until turned back to 0 on it, INIT ALL or BENCH). It opens at once
  * with a key or a knob, else after FX_HOLD_MS (then the release does nothing). No layer in the menu, a dialog or the
  * MUTE screen: a press there stays dead until let go, and every key effect is off until its keys are let go */
 #define FX_HOLD_MS 400u
@@ -754,7 +839,7 @@ static void fx_layer(uint32_t now, int home_tap)
     uint32_t bit = 1u << panel.btn[B_FX], *t0 = &ui.fx_t0, k, show, down = (fm1_in.buttons & bit) != 0u;
     int32_t s;
     if (!fx_allowed()) {
-        perf_kill = 1;                                  /* the buffer effects off (the macros stay on: spec §7) */
+        perf_kill = 1;                                  /* the buffer effects off (the macros stay on: spec Â§7) */
     } else if (!kb_layer) {
         perf_kill = 0;
     }
@@ -800,7 +885,7 @@ static void fx_layer(uint32_t now, int home_tap)
     }
 }
 
-/* GLO (spec §5): a tap (let go within GLO_HOLD_MS, no key pressed meanwhile) = the GLOBAL pages, on the release; held
+/* GLO (spec Â§5): a tap (let go within GLO_HOLD_MS, no key pressed meanwhile) = the GLOBAL pages, on the release; held
  * GLO_HOLD_MS, or a key pressed with it = the MUTE screen while GLO is held: the white keys F3..F4 toggle the tracks'
  * mutes (track_mute_toggle: NOW / NEXT BAR), top C# / D# the mode, G4 MIDI LEARN on / off (ui_learn.c). Every key
  * pressed with GLO is the screen's until let go (seq.c keyboard_block, mute_mask: no note, no MIDI, nothing
@@ -904,13 +989,13 @@ static void rec_fill(uint32_t now)
 {
     int held = (fm1_in.buttons >> panel.btn[B_REC]) & 1u;
     if (!held) {
-        fill_on = 0;
+        if (session_value(LIVE_FILL, 0, 0, fill_on) && !session_control(LIVE_FILL, 0, 0, 0, 0)) fill_on = 0;
         return;
     }
     if (!fill_on && ui.rec_t0 && !(ui.rec_t0 & 2u) && cur_fam() != FAM_SEQ && !ui.menu && !ui.confirm &&
         !name_on() && !pl_on() && !ui.mute && !ui.tools && !ui.ml.on &&
         now - (ui.rec_t0 & ~3u) >= FILL_HOLD_MS * 1000u * FM1_TICKS_PER_US) {
-        fill_on = 1;
+        if (!session_control(LIVE_FILL, 0, 0, 1, 0)) fill_on = 1;
         ui.rec_t0 |= 2u;                                /* (no tap on the release) */
     }
 }
@@ -990,7 +1075,7 @@ static void play_press(void)
         transport_req = 1;
 }
 
-/* --------------------------------------------------- step record (spec §6) --- */
+/* --------------------------------------------------- step record (spec Â§6) --- */
 /* KEYS on the STEP page, stopped: a REC tap starts it at the bank's first step (top bar STEP REC nn). A key writes its
  * note to the cursor step (ON, NOTE; TIME = NOTE; ACC / SLIDE as FLAG left them) and the cursor moves on when it is
  * let go; a key pressed while the cursor's key is still held: SLIDE on that step, its note on the next one. KNOB 1 the
@@ -1204,6 +1289,83 @@ static void keys_chop_say(void)
     fmt_int(b + n + 1u, (int32_t)smp_slot_count((uint32_t)TSEL->p[P_E4]));
     ui_message(b);
 }
+
+#if FELUCCA_HEADPHONE_AUDIO
+static void ws_native_enter(void)
+{
+    ui.menu = ui.confirm = ui.cue_map = ui.mute = ui.tools = ui.layer = ui.pg_open = 0;
+    ui.env = ui.keys = ui.pr.pop = ui.pr.e_st = ui.msg_t = ui.bpm_t = ui.arm_t = 0;
+    ui.fx_t0 = ui.glo_t0 = ui.cue_t0 = ui.seq_t0 = ui.env_t0 = ui.ocd_t0 = 0;
+    if (ui.home_t0)
+        ui.home_t0 |= 2u;
+    fx_knobs = acc_oct = 0;
+    perf_mask = mute_mask = 0;
+    ml_off();
+    ui.bank = 0;
+    home_tracks();
+}
+
+static void ws_native_knob(unsigned knob, int delta);
+
+static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uint32_t now)
+{
+    if (ui.rec_t0)
+        ui.rec_t0 |= 2u;
+    if (home == BT_HOLD) {
+        if (ui.menu)
+            menu_close();
+        else {
+            ui.menu = 1;
+            ui.menu_sel = 0;
+            ui.env_t0 = 0;
+            ui.force = 1;
+        }
+        return;
+    }
+    if (ui.menu) {
+        if (!ui.home_t0)
+            menu_input(pressed);
+        return;
+    }
+    if (home == BT_TAP)
+        home_tap();
+    for (unsigned i = 0; i < NB; ++i)
+        if ((pressed & (1u << panel.btn[i])) && ws_native_open(i)) {
+            enc_drop();
+            return;
+        }
+
+    env_poll(now, pressed);
+    int rows = panel_enc(EN_ALGO);
+    if (mix_mode())
+        rows += panel_enc(EN_K1);
+    if (rows)
+        track_select((unsigned)clamp((int)song.sel + rows, 0, NTRK - 1));
+
+    int banks = (int)((pressed >> panel.btn[B_OCTUP]) & 1u) - (int)((pressed >> panel.btn[B_OCTDN]) & 1u);
+    if (banks) {
+        bank_set((int32_t)ui.bank + banks);
+        if (ui.env_t0)
+            ui.env_t0 |= 2u;
+    }
+    if (mix_mode()) {
+        for (unsigned k = 1; k < 4; ++k) {
+            int steps = panel_enc(EN_K1 + k);
+            unsigned id = k == 1 ? P_LEVEL : k == 2 ? P_SLEN : P_PAN;
+            if (steps) ws_native_knob(k, accel(EN_K1 + k, steps, TP[id].max - TP[id].min));
+        }
+    }
+    int steps = mix_mode() || env_steps();
+    if (!steps)
+        for (unsigned i = 0; i < NTRK; ++i)
+            if (notes & (1u << KEY_TRK_KEY[i]))
+                track_select(i);
+    if (ws_native_address(song.sel, ui.bank) && steps)
+        ws_native_keys(notes);
+    enc_drop();
+}
+#endif
+
 static void ui_input(void)
 {
     uint32_t pressed, notes, now, id, b, k, fam;
@@ -1219,8 +1381,25 @@ static void ui_input(void)
     int32_t s, dt;
     if (safe_start)                                     /* safe start: no pages, no edits */
         return;
+#if FELUCCA_BLE
+    if (ui.menu == 4u) {
+        cue_poll();                                     /* file any switch from the follower's own transport */
+        ws_panel_input(pressed, notes, home);
+        enc_drop();
+        return;
+    }
+#endif
 #if USB8_OK
     usb_mode_service();                                 /* MENU > USB AUDIO: the reconnect, once the menu closed */
+#endif
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active()) {
+        song.seq_mode = seq_mode_now();
+        cue_poll();
+        settings_poll();
+        ws_native_input(pressed, notes, home, now);
+        return;
+    }
 #endif
     acc_oct_poll();                                     /* OCT+ let go on the steps: the next bank (item 1) */
     env_poll(now, pressed);                             /* ENV: STEPS / TRACKS */
@@ -1304,8 +1483,9 @@ static void ui_input(void)
     if (ui.menu) {
         if (ui.rec_t0)
             ui.rec_t0 |= 2u;
-        if (!ui.home_t0)
+        if (!ui.home_t0) {
             menu_input(pressed);
+        }
         return;
     }
     if (rec == BT_HOLD) {                               /* REC held on SEQ: "clear track n?"; SONG: its row */
@@ -1316,7 +1496,7 @@ static void ui_input(void)
             ui.confirm_trk = song.sel;
             ui.force = 1;
         }
-    } else if (rec == BT_TAP && !ui.confirm) {          /* spec §4: REC arms on every screen */
+    } else if (rec == BT_TAP && !ui.confirm) {          /* spec Â§4: REC arms on every screen */
         if (ui.srec) {
             ui.srec = 0;                                /* step record ends */
         } else if (srec_ok()) {
@@ -1510,19 +1690,27 @@ static void ui_input(void)
         if (ui.ml.on)
             ml_pick_act(s > 0 ? ML_A_NEXT : ML_A_PREV);   /* MIDI LEARN: NEXT / PREV TRACK picked, no track change */
         else
-            track_select((uint32_t)clamp((int32_t)song.sel + (s > 0 ? 1 : -1), 0, NTRK - 1));
+            track_select((uint32_t)clamp((int32_t)song.sel + s, 0, NTRK - 1));
     }
     if (dt)                                             /* NEXT / PREV TRACK learned (MIDI LEARN) */
         track_select((uint32_t)clamp((int32_t)song.sel + dt, 0, NTRK - 1));
     if ((s = panel_enc(EN_SELECT)) != 0 && (fx_knobs || ui.layer)) {
         /* PERFORM up: SELECT turns no page under it (item 7; the turn dropped) */
     } else if (s) {                                     /* SELECT: the section's pages; HOME's TRACKS mode: BPM */
-        if (!mix_mode())
-            page_turn(s > 0 ? 1 : -1);
+        if (!mix_mode()) {
+            int remaining = clamp(s, -(int)NPAGES, (int)NPAGES);
+            while (remaining) {
+                int direction = remaining > 0 ? 1 : -1;
+                page_turn(direction);
+                remaining -= direction;
+            }
+        }
         else if (song.g[G_CLOCK])                       /* following a clock: its tempo, not the knob */
             ui_say("CLK ", N_CLOCK[song.g[G_CLOCK]]);
         else {
-            song.g[G_BPM] = (int16_t)clamp(song.g[G_BPM] + accel(EN_SELECT, s, 200), GP[G_BPM].min, GP[G_BPM].max);
+            int bpm = clamp(session_value(LIVE_GLOBAL, 0, G_BPM, song.g[G_BPM]) + accel(EN_SELECT, s, 200),
+                            GP[G_BPM].min, GP[G_BPM].max);
+            if (!session_control(LIVE_GLOBAL, 0, G_BPM, bpm, 0)) song.g[G_BPM] = (int16_t)bpm;
             ui.bpm_t = 40;
         }
     }
@@ -1552,7 +1740,12 @@ static void ui_input(void)
             int16_t *vp;
             const param_desc_t *d = home_param(k, &vp);
             if (d->max > d->min) {
-                int32_t v = knob_turn(EN_K1 + k, d, *vp, s);
+                unsigned id = (unsigned)(vp - TSEL->p);
+                int32_t v = knob_turn(EN_K1 + k, d, session_value(LIVE_KNOB, song.sel, id, *vp), s);
+                if (session_control(LIVE_KNOB, song.sel, id, v, (song.rec >> song.sel) & 1u)) {
+                    ml_knob(song.sel, id);
+                    continue;
+                }
                 if (v != *vp)
                     preset_touch(TSEL);                 /* (TUNE DECAY TONE CHAR: the voice edited; not at a limit) */
                 *vp = (int16_t)v;

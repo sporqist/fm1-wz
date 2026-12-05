@@ -35,7 +35,7 @@ static const uint32_t LR_TIME_INC[128] = {
     4070u, 3828u, 3601u, 3387u, 3185u, 2996u, 2818u, 2650u,
     2493u, 2345u, 2205u, 2074u, 1951u, 1835u, 1726u, 1623u,
 };
-static const uint32_t LR_HZ_X100[128] = {
+static const uint16_t LR_HZ_X100[128] = {
     2u, 2u, 2u, 2u, 3u, 3u, 3u, 3u,
     3u, 3u, 4u, 4u, 4u, 4u, 5u, 5u,
     5u, 6u, 6u, 6u, 7u, 7u, 7u, 8u,
@@ -53,7 +53,7 @@ static const uint32_t LR_HZ_X100[128] = {
     1630u, 1730u, 1837u, 1951u, 2071u, 2199u, 2334u, 2478u,
     2631u, 2793u, 2966u, 3148u, 3343u, 3549u, 3768u, 4000u,
 };
-static const uint32_t LR_TIME_MS[128] = {
+static const uint16_t LR_TIME_MS[128] = {
     25u, 27u, 28u, 30u, 32u, 34u, 36u, 38u,
     41u, 43u, 46u, 49u, 52u, 55u, 59u, 63u,
     67u, 71u, 75u, 80u, 85u, 91u, 96u, 102u,

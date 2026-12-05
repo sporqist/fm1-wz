@@ -35,12 +35,22 @@ static void grids_start(void)
 }
 
 /* ReadDrumMap: the level (0..255) of channel ch at step, between the four nodes around x, y (bytes) */
+static uint32_t grids_node_level(const uint8_t *node, uint32_t off)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    return GRIDS_PAIR[node[off >> 1]][off & 1u];
+#else
+    return node[off];
+#endif
+}
+
 static uint32_t grids_level(uint32_t step, uint32_t ch, uint32_t x, uint32_t y)
 {
     uint32_t i = x >> 6, j = y >> 6, off = ch * 32u + (step & 31u), xb = (x << 2) & 255u, yb = (y << 2) & 255u;
     const uint8_t *a = GRIDS_NODE[GRIDS_MAP[i][j]], *b = GRIDS_NODE[GRIDS_MAP[i + 1u][j]];
     const uint8_t *c = GRIDS_NODE[GRIDS_MAP[i][j + 1u]], *d = GRIDS_NODE[GRIDS_MAP[i + 1u][j + 1u]];
-    return grids_mix(grids_mix(a[off], b[off], xb), grids_mix(c[off], d[off], xb), yb);
+    return grids_mix(grids_mix(grids_node_level(a, off), grids_node_level(b, off), xb),
+                     grids_mix(grids_node_level(c, off), grids_node_level(d, off), xb), yb);
 }
 
 /* MAP: hit when the level (plus the step's chaos) is above ~fill; accent above 192 */
@@ -62,7 +72,14 @@ static uint32_t grids_map_bits(uint32_t step, int chaos)
 static uint32_t grids_euclid_hit(uint32_t ch, uint32_t pos)   /* the table's bit for position pos */
 {
     uint32_t len = grids_elen(ch), dens = grids_byte(song.g[G_GFILL1 + ch]) >> 3;
+#if FELUCCA_HEADPHONE_AUDIO
+    uint32_t pulses = (dens * len + 15u) / 31u;
+    uint32_t i = (len - 1u) * (len + 2u) / 2u + pulses;
+    uint32_t phase = (GRIDS_PHASE[i >> 1] >> ((i & 1u) * 4)) & 15u;
+    return pos < len && (pos * pulses + phase) % len < pulses;
+#else
     return pos < 32u && (GRIDS_EUCLID[(len - 1u) * 32u + dens] >> pos) & 1u;
+#endif
 }
 
 /* EUCLID (on even steps): each channel's position wraps at its length; accent (reset bit) at position 0 */

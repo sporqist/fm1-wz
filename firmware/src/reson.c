@@ -14,7 +14,33 @@
                                                          * the block's OR of |v| is under it exactly when every |v| is) */
 #define RS_FINE 6144                                  /* R.TUN at full DEPTH: 2 octaves, in 1/256 semitone */
 #define RS_MAXTRK 4u                                  /* RESON on 4 tracks at most (CPU; 2 of them CHORD), by user decision */
+#if FELUCCA_HEADPHONE_AUDIO
+/* Only four tracks may enable RESON. Assign their lines on the audio thread;
+ * a retiring tail finishes before its line can be lent to another track. */
+static int16_t rs_buf[RS_MAXTRK][RS_LEN] __attribute__((section(".pool"), aligned(4)));
+static uint8_t rs_owner[RS_MAXTRK];
+static void reson_clear(track_t *t, int16_t *buf);
+static int16_t *reson_line(track_t *t)
+{
+    unsigned owner = (unsigned)(t - trk) + 1u;
+    int free_line = -1;
+    for (unsigned i = 0; i < RS_MAXTRK; ++i) {
+        if (rs_owner[i] == owner)
+            return rs_buf[i];
+        if (!rs_owner[i] || (!trk[rs_owner[i]-1].rs.ring && !trk[rs_owner[i]-1].p[P_RMODEL]))
+            free_line = (int)i;
+    }
+    if (free_line < 0)
+        return 0;
+    rs_owner[free_line] = (uint8_t)owner;
+    reson_clear(t, rs_buf[free_line]);
+    t->rs.model = (uint8_t)clamp(t->p[P_RMODEL], 0, RS_NMODEL - 1);
+    return rs_buf[free_line];
+}
+#else
 static int16_t rs_buf[NTRK][RS_LEN] __attribute__((section(".pool"), aligned(4)));   /* MODAL: its mode states */
+#define reson_line(t) (rs_buf[(t) - trk])
+#endif
 #define RS_MAXMODAL 2u                                /* MODAL on 2 tracks at most (its 12 modes: CPU) */
 #define RS_KGLIDE 256                                 /* KEYF: a retune under a ring moves a semitone a block at most (an
                                                          * octave in 12 blocks, 8.7 ms), the lines read per sample between
@@ -29,7 +55,10 @@ static const int8_t RS_CHORD_IV[RS_NCHORD][4] = {   /* semitones above TUNE, one
 
 /* p >> sh rounded toward zero: the loop's errors never feed energy one way (a floor's bias, held by a gain just
  * under 1, kept a DC offset or a small cycle alive for ever), so a ring always decays to an all-zero line */
-static inline int32_t rs_mz(int32_t p, int32_t sh) { return (p + ((p >> 31) & ((1 << sh) - 1))) >> sh; }
+static inline __attribute__((always_inline)) int32_t rs_mz(int32_t p, int32_t sh)
+{
+    return (p + ((p >> 31) & ((1 << sh) - 1))) >> sh;
+}
 
 /* KEYF (P_RKEY): the ring follows the last hit's note (drum_core.c drum_play: rs.knt) from C4, by KEYF (127 = 100 %).
  * The offset this block plays -> r->kq (1/256 semitone): a silent line takes it at once, a ringing one glides to it
@@ -89,27 +118,50 @@ static const char *reson_refused(const track_t *t, int32_t from, int32_t to)
 #ifdef DRUM_HOST
 static px_modal_blk_t trk_modal_blk;                  /* (host tests: the last MODAL block) */
 #endif
+/* A MODAL line has room for its states and the coefficients for its current pitch and controls.
+ * The line is cleared when reclaimed or when its model changes, so a zero note tag is empty. */
+typedef struct {
+    px_modal_t state;
+    px_modal_blk_t coef;
+    uint32_t note_tag, controls;
+} rs_modal_t;
+_Static_assert(sizeof(rs_modal_t) <= sizeof rs_buf[0], "MODAL fits inside a RESON line");
+
 /* MODAL: the track's sound b (before DIST) into the 12 modes (their states in the track's rs_buf line); ring in the
  * track's scale; returns the block's peak in the lines' scale (|ring| OR'd, >> 2: the RS_FLOOR test and the meter as
  * STRNG's) */
-static __attribute__((noinline)) uint32_t reson_modal(track_t *t, const int32_t *b, int32_t *ring, uint32_t n)
+static __attribute__((noinline)) uint32_t reson_modal(track_t *t, const int32_t *b, int32_t *ring, uint32_t n, int16_t *buf)
 {
     reson_t *r = &t->rs;
-    px_modal_t *M = (px_modal_t *)(void *)rs_buf[t - trk];
-    px_modal_blk_t K;
+    rs_modal_t *modal = (rs_modal_t *)(void *)buf;
+    px_modal_t *M = &modal->state;
+    px_modal_blk_t *K = &modal->coef;
     int32_t x[CTL], y[CTL], base = (clamp(t->p[P_RTUNE], 24, 96) << 8) + t->rfine + r->kq, ink = r->kill || r->hold ? 0 : -1;
-    uint32_t i, peak = 0, f0;
+    uint32_t i, peak = 0;
+    uint32_t structure = (uint32_t)clamp(t->p[P_RSTRCT], 0, 127);
+    uint32_t tone = (uint32_t)clamp(t->p[P_RTONE], 0, 127);
+    uint32_t decay = (uint32_t)clamp(t->p[P_RDECAY], 0, 127);
+    uint32_t pos = (uint32_t)clamp(t->p[P_RPOS], 0, 127);
+    uint32_t controls = structure | tone << 7 | decay << 14 | pos << 21;
     base = clamp(base, 0, 127 * 256);
-    f0 = (uint32_t)(((uint64_t)qnote_inc(base >> 8) * px_exp2(((base & 255) << 16) / (12 * 256))) >> 16);
-    px_modal_block_q(&K, M, f0, clamp(t->p[P_RSTRCT], 0, 127) * 516, clamp(t->p[P_RTONE], 0, 127) * 516,
-                     clamp(t->p[P_RDECAY], 0, 127) * 516, RS_T60_MS10[clamp(t->p[P_RDECAY], 0, 127)],
-                     clamp(t->p[P_RPOS], 0, 127) * 129);   /* DECAY: the ring time as STRNG's */
+    if (modal->note_tag != (uint32_t)base + 1u || modal->controls != controls) {
+        uint32_t f0 = (uint32_t)(((uint64_t)qnote_inc(base >> 8) * px_exp2(((base & 255) << 16) / (12 * 256))) >> 16);
+        px_modal_block_q(K, f0, structure * 516, tone * 516, decay * 516, rs_t60_ms10_at(decay), pos * 129);
+        modal->note_tag = (uint32_t)base + 1u;
+        modal->controls = controls;
+        for (i = K->n; i < PX_NMODE; i++)
+            M->s[i][0] = M->s[i][1] = 0;            /* modes above the cutoff were dropped */
+    }
+    for (i = 0; i < K->n; i++) {
+        M->s[i][0] = px_clamp(M->s[i][0], -(1 << 28), 1 << 28);
+        M->s[i][1] = px_clamp(M->s[i][1], -(1 << 28), 1 << 28);
+    }
 #ifdef DRUM_HOST
-    trk_modal_blk = K;
+    trk_modal_blk = *K;
 #endif
     for (i = 0; i < n; i++)
         x[i] = (b[i] & ink) * (1 << RS_MODAL_IN);     /* the track's scale -> Q22 */
-    px_modal_run_in(&K, M, x, y, n);
+    px_modal_run_in(K, M, x, y, n);
     for (i = 0; i < n; i++) {
         int32_t v = clamp(y[i] >> 4, -131071, 131071);   /* Q20 -> the track's scale */
         ring[i] = v;
@@ -120,19 +172,30 @@ static __attribute__((noinline)) uint32_t reson_modal(track_t *t, const int32_t 
     return peak >> 2;
 }
 
+static uint32_t rs_period_at(unsigned i)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    unsigned octave = i / 192;
+    return (RS_OCTAVE[i % 192] + (1u << octave)) >> (octave + 1);
+#else
+    return RS_PER[i];
+#endif
+}
+
 static int32_t rs_period(int32_t nq)                  /* note in 1/256 semitone -> the loop period, Q8 samples */
 {
     int32_t i, f;
     nq = clamp(nq, 0, 128 * 256 - 1);
     i = nq >> 4;
     f = nq & 15;
-    return (int32_t)RS_PER[i] - (int32_t)(((RS_PER[i] - RS_PER[i + 1]) * (uint32_t)f) >> 4);
+    uint32_t period = rs_period_at(i);
+    return (int32_t)period - (int32_t)(((period - rs_period_at(i + 1)) * (uint32_t)f) >> 4);
 }
 
-static void reson_clear(track_t *t)                   /* silence: the line and the loop filters */
+static void reson_clear(track_t *t, int16_t *buf)                   /* silence: the line and the loop filters */
 {
     reson_t *r = &t->rs;
-    memset(rs_buf[t - trk], 0, sizeof rs_buf[0]);
+    memset(buf, 0, sizeof rs_buf[0]);
     memset(r->lp, 0, sizeof r->lp);
     memset(r->lr, 0, sizeof r->lr);
     memset(r->apx, 0, sizeof r->apx);
@@ -147,7 +210,7 @@ static inline __attribute__((always_inline)) void reson_setup(track_t *t, uint32
 {
     reson_t *r = &t->rs;
     uint32_t s, seg = m == RS_CHORD ? RS_SEG : RS_LEN;
-    int32_t base = (clamp(t->p[P_RTUNE], 24, 96) << 8) + t->rfine + r->kq, dk = (int32_t)RS_DK[clamp(t->p[P_RDECAY], 0, 127)];
+    int32_t base = (clamp(t->p[P_RTUNE], 24, 96) << 8) + t->rfine + r->kq, dk = (int32_t)rs_dk_at(clamp(t->p[P_RDECAY], 0, 127));
     int32_t k = RS_TONE_K[clamp(t->p[P_RTONE], 0, 127)], a, comp;
     if (m == RS_CHORD && base < (48 << 8))
         base = 48 << 8;                               /* CHORD: the lowest string C3 */
@@ -239,12 +302,15 @@ static __attribute__((noinline)) uint32_t reson_block(track_t *t, int32_t *b, ui
     reson_t *r = &t->rs;
     uint32_t m = (uint32_t)clamp(t->p[P_RMODEL], 0, RS_NMODEL - 1), i, s, peak = 0, gl;
     int32_t ring[CTL], mix = t->p[P_RMIX] * 258, fade = 32767, fstep;
-    int16_t *buf = rs_buf[t - trk];
+    int16_t *buf = reson_line(t);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!buf) return 0;
+#endif
     if (m != r->model) {
         if (r->ring && r->model)
             r->kill = 1;                              /* the old ring fades out with its own lines */
         else {
-            reson_clear(t);
+            reson_clear(t, buf);
             r->model = (uint8_t)m;
         }
     }
@@ -259,7 +325,7 @@ static __attribute__((noinline)) uint32_t reson_block(track_t *t, int32_t *b, ui
         ring[i] = 0;
     gl = reson_key(t);                                /* KEYF moved the pitch under a ring: the lines glide */
     if (r->model == RS_MODAL)
-        peak = reson_modal(t, b, ring, n);
+        peak = reson_modal(t, b, ring, n, buf);
     else if (gl)
         peak = reson_glide(t, buf, b, ring, n);
     else
@@ -306,10 +372,11 @@ static __attribute__((noinline)) uint32_t reson_block(track_t *t, int32_t *b, ui
         r->apy[s] = apy;
     }
     r->w = (uint16_t)((r->w + n) % r->seg);
+    uint32_t shift = r->ns == 1u ? 2u : 0u;         /* one line is quarter scale; CHORD and MODAL are already full scale */
+    uint32_t killing = r->kill;
     for (i = 0; i < n; i++) {
-        int32_t o = r->ns == 4u ? ring[i] : r->ns ? ring[i] << 2 : ring[i];   /* back to the track's scale (CHORD: 4
-                                                         * lines summed; MODAL: already) */
-        if (r->kill) {
+        int32_t o = ring[i] * (1 << shift);
+        if (killing) {
             o = (int32_t)(((int64_t)o * fade) >> 15);
             fade = fade > fstep ? fade - fstep : 0;
         }
@@ -324,7 +391,7 @@ static __attribute__((noinline)) uint32_t reson_block(track_t *t, int32_t *b, ui
         return 1;
     }
     if (r->kill) {
-        reson_clear(t);
+        reson_clear(t, buf);
         r->model = (uint8_t)m;
     }
     return r->ring;

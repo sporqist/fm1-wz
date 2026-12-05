@@ -22,6 +22,30 @@ static uint32_t fnv(const int32_t *x, uint32_t n)
     return h;
 }
 
+static void test_chorus_first_send(void)
+{
+    enum { BLOCKS = 64 };
+    static int32_t out[2][BLOCKS * CTL];
+    int32_t in[CTL] = {0};
+    for (unsigned pass = 0; pass < 2; pass++) {
+        host_init();
+        song.g[G_CDEPTH] = 127;
+        song.g[G_CRATE] = 127;
+        fx.cho_ph = 0xFFFF0000u;
+        fx.chorus_started = pass == 0;              /* run the full loop through the initial silence */
+        for (unsigned block = 0; block < BLOCKS; block++) {
+            for (unsigned i = 7; i < 15; i++)
+                in[i] = block == 5 ? 22000 : 0;
+            cho_block(in, out[pass] + block * CTL, CTL);
+        }
+    }
+    int32_t sounded = 0;
+    for (unsigned i = 0; i < BLOCKS * CTL; i++)
+        sounded |= out[0][i];
+    check("CHORUS: skipping the empty line preserves its modulation phase and first return",
+          sounded && !memcmp(out[0], out[1], sizeof out[0]));
+}
+
 /* ------------------------------------------------------------------------------------------------ TIME --- */
 static void test_times(void)
 {
@@ -419,6 +443,7 @@ static void test_pingpong_usb_fx(void)
 
 int main(void)
 {
+    test_chorus_first_send();
     test_times();
     test_normal_bit_identical();
     test_normal_kit_pinned();

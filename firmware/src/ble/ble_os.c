@@ -5,6 +5,9 @@
  * loop calls ble_os_service() to run them, so nothing ever preempts the core. Interrupt handlers may post to
  * queues and semaphores (they only mark the waiter ready). */
 #include "ble_os.h"
+#ifndef BLE_OS_CHECKPOINT
+#define BLE_OS_CHECKPOINT(now) 0u
+#endif
 #ifdef BLE_OS_HOST
 #include <ucontext.h>
 #define BLE_POOL
@@ -271,19 +274,26 @@ int os_taskq_post_type(const char *name, int type, int argc, int *argv)
 {
     int i = find(name), k;
     task_t *t;
+    uint32_t flags, write;
     if (i < 0)
         return 14;                                 /* OS_TASK_NOT_EXIST, as the SDK's __os_taskq_post */
     if (argc > 18)
         argc = 18;                                 /* (the SDK caps argc at 18) */
     t = &tasks[i];
-    if (q_used(t) + 2u + (uint32_t)argc > QWORDS)
+    flags = fm1_ble_irq_save();
+    if (q_used(t) + 2u + (uint32_t)argc > QWORDS) {
+        fm1_ble_irq_restore(flags);
         return BLE_SDK_OS_Q_FULL;
-    t->q[t->qt++ % QWORDS] = (uint32_t)argc;
-    t->q[t->qt++ % QWORDS] = (uint32_t)type;
+    }
+    write = t->qt;
+    t->q[write++ % QWORDS] = (uint32_t)argc;
+    t->q[write++ % QWORDS] = (uint32_t)type;
     for (k = 0; k < argc; k++)
-        t->q[t->qt++ % QWORDS] = (uint32_t)argv[k];
+        t->q[write++ % QWORDS] = (uint32_t)argv[k];
+    t->qt = write;
     if (t->waiting_q)
         t->ready = 1;
+    fm1_ble_irq_restore(flags);
     return BLE_SDK_OS_NO_ERR;
 }
 
@@ -337,16 +347,19 @@ int os_taskq_pend(const char *fmt, int *argv, int argc)
         return BLE_SDK_OS_TIMEOUT;
     t = &tasks[cur];
     for (;;) {
-        uint32_t n, k, type, w[18];
+        uint32_t n, k, type, read, w[18];
         while (!q_used(t)) {
             t->waiting_q = 1;
             yield();
         }
         t->waiting_q = 0;
-        n = t->q[t->qh++ % QWORDS];
-        type = t->q[t->qh++ % QWORDS];
+        read = t->qh;
+        n = t->q[read++ % QWORDS];
+        type = t->q[read++ % QWORDS];
         for (k = 0; k < n; k++)
-            w[k < 18u ? k : 17u] = t->q[t->qh++ % QWORDS];
+            w[k < 18u ? k : 17u] = t->q[read++ % QWORDS];
+        __asm__ volatile("" ::: "memory");      /* release space after copying the entire message */
+        t->qh = read;
         if ((type & 0xF00000u) == (uint32_t)BLE_SDK_Q_CALLBACK) {
             run_callback(w, n < 18u ? n : 18u);
             continue;
@@ -403,9 +416,42 @@ int os_sem_pend(void *s, int timeout)
     return BLE_SDK_OS_NO_ERR;
 }
 
-int os_mutex_create(void *m) { return os_sem_create(m, 1); }
-int os_mutex_pend(void *m, int timeout) { return os_sem_pend(m, timeout); }
-int os_mutex_post(void *m) { return os_sem_post(m); }
+/* The SDK's Classic pairing task locks its database and calls get_link_key,
+ * which locks it again. Keep the semaphore taken until the outermost release. */
+typedef struct { sem_t gate; uint32_t depth; } ble_mutex_t;
+_Static_assert(sizeof(ble_mutex_t) <= BLE_SDK_OS_MUTEX_SIZE, "mutex fits in OS_MUTEX");
+
+int os_mutex_create(void *m)
+{
+    ble_mutex_t *lock = m;
+    lock->depth = 0;
+    return os_sem_create(&lock->gate, 1);
+}
+
+int os_mutex_pend(void *m, int timeout)
+{
+    ble_mutex_t *lock = m;
+    uint8_t caller = (uint8_t)(cur + 2);           /* 0 unowned, 1 main loop, 2.. tasks */
+    if (lock->gate.owner != caller) {
+        int rc = os_sem_pend(&lock->gate, timeout);
+        if (rc != BLE_SDK_OS_NO_ERR)
+            return rc;
+        lock->gate.owner = caller;
+    }
+    ++lock->depth;
+    return BLE_SDK_OS_NO_ERR;
+}
+
+int os_mutex_post(void *m)
+{
+    ble_mutex_t *lock = m;
+    if (lock->gate.owner != (uint8_t)(cur + 2))
+        return BLE_SDK_OS_NOT_MUTEX_OWNER;
+    if (--lock->depth)
+        return BLE_SDK_OS_NO_ERR;
+    lock->gate.owner = 0;
+    return os_sem_post(&lock->gate);
+}
 int os_mutex_del(void *m, int force) { (void)m; (void)force; return BLE_SDK_OS_NO_ERR; }
 
 /* ---- timers ---- */
@@ -470,7 +516,7 @@ int sys_timer_modify(unsigned short id, unsigned int msec)
 
 static uint32_t run_timers(void)
 {
-    uint32_t i, n = 0, now = ble_os_now_ms();
+    uint32_t i, checkpoint_ticks = 0, now = ble_os_now_ms();
     for (i = 0; i < NTIMER; i++) {
         tmr_t *t = &timers[i];
         if (t->used && (int32_t)(now - t->due) >= 0) {
@@ -486,15 +532,14 @@ static uint32_t run_timers(void)
                 w[0] = (int)WORD_OF((void *)fn);
                 w[1] = 1;
                 w[2] = (int)(uint32_t)(uintptr_t)priv;
-                if (os_taskq_post_type(task, BLE_SDK_Q_CALLBACK, 3, w) == 14)
-                    fn(priv);                      /* (no such task: run here) */
-            } else {
-                fn(priv);
+                if (os_taskq_post_type(task, BLE_SDK_Q_CALLBACK, 3, w) != 14)
+                    continue;
             }
-            n++;
+            checkpoint_ticks += BLE_OS_CHECKPOINT(ble_os_now_ms());
+            fn(priv);                              /* a timer without a task runs on the core */
         }
     }
-    return n;
+    return checkpoint_ticks;
 }
 
 /* ---- the scheduler, called from the core's main loop ---- */
@@ -507,10 +552,11 @@ uint32_t ble_os_service(uint32_t budget_us)
 #ifdef BLE_OS_HOST
     uint32_t switches = 0;
     (void)budget_us;
+    run_timers();
 #else
     uint32_t t0 = fm1_ticks();
+    t0 += run_timers();                            /* keep the SDK's budget for timers and tasks */
 #endif
-    run_timers();
     while (progress) {
         int i;
         progress = 0;
@@ -525,6 +571,11 @@ uint32_t ble_os_service(uint32_t budget_us)
             }
             if (!t->ready && !(t->waiting_q && q_used(t)))
                 continue;
+#ifdef BLE_OS_HOST
+            (void)BLE_OS_CHECKPOINT(now);
+#else
+            t0 += BLE_OS_CHECKPOINT(now);
+#endif
 #if defined(BLE_OS_HOST) || (defined(BLE_CONSOLE) && !BLE_CONSOLE)
             run(i);
 #else

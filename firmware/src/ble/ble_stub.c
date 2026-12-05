@@ -25,3 +25,20 @@ void ble_ui_want(int on) { (void)on; }
 int ble_ui_conn_name(char out[24]) { (void)out; return 0; }
 void ble_ui_role(int device) { (void)device; }
 uint32_t ble_ui_role_now(void) { return 0; }
+#if FELUCCA_HEADPHONE_AUDIO
+#include "headphone_audio.h"
+unsigned ble_watchdog_task(void) { return 0; }
+#include "headphone_radio.h"
+unsigned headphone_audio_active(void) { return 0; }
+unsigned headphone_audio_packets(void) { return 0; }
+void headphone_audio_tap(const int32_t *p, unsigned n) { (void)p; (void)n; }
+void ble_headphone_render_yield(void) {}
+void headphone_radio_stop(void) {}
+unsigned headphone_radio_has_media(void) { return 0; }
+void headphone_radio_enable(void) {}
+int headphone_radio_reconnect(void) { return 0; }
+int headphone_radio_pair_last(void) { return 0; }
+unsigned headphone_radio_hci(void) { return 0; }
+void headphone_radio_select(int direction, int press) { (void)direction; (void)press; }
+const char *headphone_radio_label(void) { return "OFF"; }
+#endif

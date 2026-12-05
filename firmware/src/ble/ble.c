@@ -10,10 +10,29 @@
 #include "ble/ble_core.h"
 #include "ble/ble_sdk_abi.h"
 #include "ble/ble_sdk.h"
+#if FELUCCA_HEADPHONE_AUDIO
+#include "ble/headphone_audio.h"
+#include "ble/headphone_radio.h"
+static uint32_t ble_media_checkpoint(uint32_t now);
+#define BLE_OS_CHECKPOINT(now) ble_media_checkpoint(now)
+#endif
 uint32_t ble_os_now_ms(void) { return core_ms(); }
+#define BLE_RETAIN_FATAL (FELUCCA_HEADPHONE_AUDIO && !BLE_CONSOLE)
+#if BLE_RETAIN_FATAL
+#define BLE_DIAG_MAGIC 0xB1E0D1A7u
+#else
 #define BLE_DIAG_MAGIC 0xB1E0D1A6u
+#endif
 static struct {
-    uint32_t magic, stage, task, starts, trim, delays, last_us, t4_stalls, irq_leaks, fatal;
+    uint32_t magic, stage, task, starts, trim;
+#if BLE_RETAIN_FATAL
+    /* A radio start after a warm reset must preserve which run and task failed. */
+    volatile uint32_t fatal_start, fatal_task, fatal_return_pc;
+    uint32_t reserved;
+#else
+    uint32_t delays, last_us, t4_stalls, irq_leaks;
+#endif
+    uint32_t fatal;
     uint32_t heap_high, alloc_fails, irq_lowered;
 } ble_diag __attribute__((section(".noinit"), unused));
 static __attribute__((unused)) void ble_stage(uint32_t s)
@@ -21,15 +40,21 @@ static __attribute__((unused)) void ble_stage(uint32_t s)
     if (ble_diag.magic != BLE_DIAG_MAGIC) {
         ble_diag.magic = BLE_DIAG_MAGIC;
         ble_diag.starts = 0;
+        ble_diag.fatal = 0;
     }
     if (s == 1u) {
         ble_diag.starts++;
+#if BLE_RETAIN_FATAL
+        ble_diag.trim = 0;
+#else
         ble_diag.trim = ble_diag.delays = ble_diag.last_us = ble_diag.t4_stalls = ble_diag.irq_leaks = ble_diag.fatal = 0;
         ble_diag.heap_high = ble_diag.alloc_fails = ble_diag.irq_lowered = 0;
+#endif
     }
     ble_diag.stage = s;
 }
 #include "ble/ble_os.c"
+#undef BLE_OS_CHECKPOINT
 #include "ble/ble_midi.c"
 #include "ble/ble_scan.c"
 #include "ble/ble_vm.c"
@@ -39,7 +64,14 @@ static __attribute__((unused)) void ble_stage(uint32_t s)
  * with two links at once (ROLE HOST + LINK) 17920 B ran out (measured on the FM-1 2026-10-22: 17880 B high with the
  * controller and an FM-1 linked; a link lost, then the whole heap in use and a library assert, `fatal 1`): 23552 B,
  * what the pool keeps (8 KB spare) with the BT task table one slot smaller (ble_os.c NTASK) */
+#if FELUCCA_HEADPHONE_AUDIO
+/* One FM-Link peer and one local A2DP sink. The physical host peaked at
+ * 15,384 bytes through pairing and shared playback. Keep >25% headroom;
+ * the other 4 KiB absorb stereo PCM while the radio or display is busy. */
+#define BLE_HEAP_BYTES 19456u
+#else
 #define BLE_HEAP_BYTES 23552u
+#endif
 static uint8_t ble_heap[BLE_HEAP_BYTES] __attribute__((section(".pool")));
 static uint8_t ble_on;
 int ble_started(void) { return ble_on; }
@@ -54,6 +86,72 @@ int ble_started(void) { return ble_on; }
 
 #include "ble/ble_gatt.c"                      /* the device role's GATT table and advertising data */
 #include "ble/ble_central.c"
+#if FELUCCA_HEADPHONE_AUDIO
+static uint32_t media_serviced;
+static uint32_t media_encoded_at __attribute__((section(".pool")));
+static uint8_t media_busy;
+static volatile uint32_t media_gap_max_ms __attribute__((section(".pool")));
+static volatile uint32_t media_radio_max_ms __attribute__((section(".pool")));
+unsigned ble_watchdog_task(void) { return ble_diag.task; }
+
+static void ble_media_encode(uint32_t now)
+{
+    media_encoded_at = now;
+    WZ_BT_MARK(WZ_BT_SBC);
+    headphone_audio_service();
+}
+
+/* A ready SDK task or inline timer may take a long time to return. Feed
+ * the encoder between dispatches without entering the scheduler again. */
+static uint32_t ble_media_checkpoint(uint32_t now)
+{
+    if (now - media_encoded_at < 5u || !headphone_audio_active())
+        return 0;
+    uint32_t started = fm1_ticks();
+    ble_media_encode(now);
+    WZ_BT_MARK(WZ_BT_TASKS);
+    return fm1_ticks() - started;
+}
+
+static void ble_media_service(uint32_t now, uint32_t radio_us)
+{
+    unsigned active = headphone_audio_active();
+    media_busy = 1;
+    uint32_t gap = now - media_serviced;
+    if (active && gap > media_gap_max_ms)
+        media_gap_max_ms = gap;
+    if (!active)
+        media_gap_max_ms = media_radio_max_ms = 0;
+    media_serviced = now;
+    ble_media_encode(now);
+    headphone_audio_retry_wake(now);
+    WZ_BT_MARK(WZ_BT_TASKS);
+    uint32_t radio_at = active ? core_ms() : 0;
+    ble_os_service(radio_us);
+    now = core_ms();
+    if (active) {
+        uint32_t radio_ms = now - radio_at;
+        if (radio_ms > media_radio_max_ms)
+            media_radio_max_ms = radio_ms;
+    }
+    /* A packet pull may have freed a full encoded ring. Drain pending PCM
+     * now, before the next panel, USB, or FM-Link work delays our return. */
+    ble_media_encode(now);
+    WZ_BT_MARK(WZ_BT_CORE);
+    media_busy = 0;
+}
+
+/* A whole screen over 12 MHz SPI takes longer than the PCM ring. Service
+ * media and the radio between DMA chunks. The panel and session dispatch
+ * still run only in the main loop, after the current paint is complete. */
+void ble_headphone_render_yield(void)
+{
+    if (!ble_on || media_busy || cur >= 0 || fm1_ble_in_irq() || !headphone_audio_active()) return;
+    uint32_t now = core_ms();
+    if (now - media_serviced >= 5u)
+        ble_media_service(now, 1000);
+}
+#endif
 void ble_service(void)                             /* the main loop (ed_service): a 5 ms slice for the BT tasks */
 {
     static uint8_t kept;
@@ -69,7 +167,14 @@ void ble_service(void)                             /* the main loop (ed_service)
     }
     if (!ble_on)
         return;
+#if FELUCCA_HEADPHONE_AUDIO
+    ble_media_service(core_ms(), 5000);
+    WZ_BT_MARK(WZ_BT_HEADPHONES);
+    headphone_radio_service();
+    WZ_BT_MARK(WZ_BT_LINK);
+#else
     ble_os_service(5000);
+#endif
 #if BLE_CONSOLE
     ble_diag.heap_high = ble_os_heap_high();       /* (.noinit: kept over a crash reboot, for the heap's size) */
     ble_diag.alloc_fails = ble_os_alloc_fails();
@@ -77,11 +182,16 @@ void ble_service(void)                             /* the main loop (ed_service)
     ble_tick();                                    /* the start's deadline */
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the
                                                     * MIDI link up / down to the core */
+#if !FELUCCA_HEADPHONE_AUDIO
     ble_out_flush();                               /* MIDI out (ble_midi_send) as write-without-response packets */
     while (ble_midi_take(&pkt))                    /* to the core while linked (after core_ble_link(1)); a drop's */
         if (ble_linked())                          /* leftovers are discarded (the core heard core_ble_link(0)) */
             core_ble_midi_in(pkt);
+#endif
     for (; fq_t != fq_h; fq_t++)                   /* FM-Link in, with the tick each came at (the same while linked) */
         if (ble_fml_ready())
             core_fml_rx(fq[fq_t & 15u].b, fq[fq_t & 15u].len, fq[fq_t & 15u].t);
+#if FELUCCA_HEADPHONE_AUDIO
+    WZ_BT_MARK(WZ_BT_CORE);
+#endif
 }

@@ -122,6 +122,8 @@ static void bench_fx_clear(void)
     fx.ap_i[0] = fx.ap_i[1] = 0;
     fx.sb_lp1 = fx.sb_lp2 = fx.sb_lp3 = fx.sb_lp4 = fx.sb_env = fx.sb_h1 = fx.sb_h2 = fx.sb_hl = 0;
     fx.rtype = 0;
+    fx.room_started = 0;
+    fx.chorus_started = 0;
     fx.sp_w = 0;
     fx.sp_lp = fx.sp_hp = fx.sp_he = fx.sp_size = 0;
     fx.sp_ph = 0;

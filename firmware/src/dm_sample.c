@@ -26,6 +26,13 @@
 #include "felucca_seek.h"
 
 /* zone index of key in set (built-in sets, then USR1..3), 0xFFFF = none */
+#if FELUCCA_HEADPHONE_AUDIO
+/* Session slot numbers stay musical. A replica may use any free physical slot. */
+static uint8_t sample_map[SMP_USER_SLOTS] = {0, 1, 2};
+#define SAMPLE_PHYSICAL(k) sample_map[k]
+#else
+#define SAMPLE_PHYSICAL(k) (k)
+#endif
 static uint32_t smp_find(uint32_t set, uint32_t key)
 {
     uint32_t i, zi = 0xFFFFu;
@@ -36,7 +43,8 @@ static uint32_t smp_find(uint32_t set, uint32_t key)
             if (key >= SMP_ZONES[s->z0 + i].lo && key <= SMP_ZONES[s->z0 + i].hi)
                 zi = s->z0 + i;
     } else {
-        uint32_t k = set - SMP_NSETS;
+        uint32_t k = SAMPLE_PHYSICAL(set - SMP_NSETS);
+        if (k >= SMP_USER_SLOTS) return zi;
         for (i = 0; i < usr_nz[k]; i++)
             if (key >= usr_zone[k][i].lo && key <= usr_zone[k][i].hi)
                 zi = 0x8000u | k << 5 | i;
@@ -51,10 +59,15 @@ _Static_assert(sizeof SMP_ZONES / sizeof SMP_ZONES[0] < 256u, "a built-in zone i
 static uint8_t sl_n[SMP_NALL], sl_z[SMP_NALL][SMP_SLOT_N];   /* set: its samples; sample i: its zone in the set */
 static uint8_t sl_ok, sl_uok;                       /* the built-in sets' lists made; the user sets' (for sl_ugen) */
 static uint32_t sl_ugen;
-static uint32_t smp_set_nz(uint32_t set) { return set < SMP_NSETS ? SMP_SETS[set].nz : usr_nz[set - SMP_NSETS]; }
+static uint32_t smp_set_nz(uint32_t set)
+{
+    if (set < SMP_NSETS) return SMP_SETS[set].nz;
+    uint32_t k = SAMPLE_PHYSICAL(set - SMP_NSETS);
+    return k < SMP_USER_SLOTS ? usr_nz[k] : 0;
+}
 static uint32_t smp_set_zi(uint32_t set, uint32_t j)   /* zone j of set as a voice's zone index */
 {
-    return set < SMP_NSETS ? SMP_SETS[set].z0 + j : 0x8000u | (set - SMP_NSETS) << 5 | j;
+    return set < SMP_NSETS ? SMP_SETS[set].z0 + j : 0x8000u | (uint32_t)SAMPLE_PHYSICAL(set - SMP_NSETS) << 5 | j;
 }
 static uint32_t smp_lo_of(uint32_t set, uint32_t j) { return smp_zone(smp_set_zi(set, j))->lo; }
 static int smp_same(const smp_zone_t *a, const smp_zone_t *b) { return a->off == b->off && a->n == b->n && a->rate == b->rate; }
@@ -151,7 +164,7 @@ static uint32_t smp_slot_zone(uint32_t set, int32_t v, int32_t *off16)
     if (i < 0)
         return 0xFFFFu;
     zi = smp_set_zi(set, sl_z[set][i]);
-    return set >= SMP_NSETS && (zi & 31u) >= usr_nz[set - SMP_NSETS] ? 0xFFFFu : zi;   /* (a slot changing) */
+    return set >= SMP_NSETS && (zi & 31u) >= smp_set_nz(set) ? 0xFFFFu : zi;   /* (a slot changing) */
 }
 /* "3/16" (a KEY from before SLOT: its sample's), "--" an empty set; val: 6 bytes */
 static void smp_slot_text(uint32_t set, int32_t v, char *val)
@@ -171,13 +184,13 @@ static void smp_slot_text(uint32_t set, int32_t v, char *val)
 /* the state the decoder has (n * s) >> 7 nibbles into zone z, s 1..127, into p / ix: the main loop's (a user slot) */
 static void smp_seek_fill(const smp_zone_t *z, int16_t *p, uint8_t *ix)
 {
-    const uint8_t *d = (const uint8_t *)((uintptr_t)SMP_DATA + z->off);   /* (a user zone's off: rebased onto SMP_DATA) */
+    SMP_READER(d, (const uint8_t *)((uintptr_t)SMP_DATA + z->off));   /* (a user zone's off: rebased onto SMP_DATA) */
     uint32_t pos = 0, s;
     int32_t pr = 0, x = 0;
     for (s = 1; s < 128u; s++) {
         uint32_t to = (z->n * s) >> 7;
         for (; pos < to; pos++) {
-            uint32_t b = d[pos >> 1], c = (pos & 1u) ? b >> 4 : b & 15u;
+            uint32_t b = smp_byte(d, pos >> 1), c = (pos & 1u) ? b >> 4 : b & 15u;
             int32_t st = IMA_STEP[x], vd = st >> 3;
             if (c & 4u)
                 vd += st;
@@ -198,6 +211,30 @@ static struct { int16_t p[SMP_USER_SLOTS][127]; uint8_t ix[SMP_USER_SLOTS][127];
     __attribute__((section(".ram_bss"), aligned(4)));
 #else
 static struct { int16_t p[SMP_USER_SLOTS][127]; uint8_t ix[SMP_USER_SLOTS][127]; } usr_seek;
+#endif
+#if FELUCCA_HEADPHONE_AUDIO
+/* The factory ADPCM bytes already encode these seek states. Generate them
+ * once at startup, before audio starts, using the user-slot decoder. */
+static struct { int16_t p[SMP_SEEK_NROW][127]; uint8_t ix[SMP_SEEK_NROW][127]; } factory_seek
+    __attribute__((section(".pool")));
+static void smp_factory_seek_init(void)
+{
+    static int ready;
+    if (ready)
+        return;
+    unsigned next = 0;
+    for (unsigned z = 0; z < sizeof SMP_SEEK_ROW; z++)
+        if (SMP_SEEK_ROW[z] == next && next < SMP_SEEK_NROW) {
+            smp_seek_fill(&SMP_ZONES[z], factory_seek.p[next], factory_seek.ix[next]);
+            next++;
+        }
+    ready = 1;
+}
+#define FACTORY_SEEK_P factory_seek.p
+#define FACTORY_SEEK_I factory_seek.ix
+#else
+#define FACTORY_SEEK_P SMP_SEEK_P
+#define FACTORY_SEEK_I SMP_SEEK_I
 #endif
 static uint8_t usr_seek_z[SMP_USER_SLOTS];          /* the zone usr_seek holds for, while usr_seek_ok's bit is set */
 static uint8_t usr_seek_ok;
@@ -222,8 +259,8 @@ static int smp_seek_at(uint32_t zi, uint32_t s, int32_t *p, int32_t *ix)
         uint32_t r = zi < sizeof SMP_SEEK_ROW ? SMP_SEEK_ROW[zi] : 0xFFu;
         if (r >= SMP_SEEK_NROW)
             return 0;
-        *p = SMP_SEEK_P[r][s - 1u];
-        *ix = SMP_SEEK_I[r][s - 1u];
+        *p = FACTORY_SEEK_P[r][s - 1u];
+        *ix = FACTORY_SEEK_I[r][s - 1u];
         return 1;
     } else {
         uint32_t k = (zi >> 5) & 3u;
@@ -294,9 +331,9 @@ _Static_assert(sizeof(smpl_loop_t) <= sizeof(dm_state_t) && SPP_K1 * SPP_K2 <= 2
                "LOOP's state: in the model state, chunk indexes a byte");
 #define SPP_XF 64u                                  /* FWD: the crossfade over the seam, source samples */
 /* one nibble of data d at pos onto the state p / x (sample_next's rule); the sample */
-static int32_t smp_nib(const uint8_t *d, uint32_t pos, int32_t *p, int32_t *x)
+static int32_t smp_nib(smp_reader_t *d, uint32_t pos, int32_t *p, int32_t *x)
 {
-    uint32_t b = d[pos >> 1], c = (pos & 1u) ? b >> 4 : b & 15u;
+    uint32_t b = smp_byte(d, pos >> 1), c = (pos & 1u) ? b >> 4 : b & 15u;
     int32_t st = IMA_STEP[*x], vd = st >> 3;
     if (c & 4u)
         vd += st;
@@ -345,7 +382,7 @@ static void spp_fill_start(smpl_loop_t *l, uint32_t k)
     l->fpos = spp_lo(l, k);
     l->fill = (uint8_t)spp_len(l, k);
 }
-static void spp_fill_one(smpl_loop_t *l, const uint8_t *d)
+static void spp_fill_one(smpl_loop_t *l, smp_reader_t *d)
 {
     uint32_t k = l->rk + 1u, t = spp_len(l, k) - l->fill;
     int32_t p = l->fp, x = l->fx;
@@ -365,7 +402,7 @@ static void spp_look_start(smpl_loop_t *l, uint32_t sg)
     l->aj = (uint8_t)(kl % SPP_K2);
     l->ac = l->aj;                                  /* chunks still to reach: kl - 1 .. sg * SPP_K2 */
 }
-static void spp_look_one(smpl_loop_t *l, const uint8_t *d)
+static void spp_look_one(smpl_loop_t *l, smp_reader_t *d)
 {
     int32_t p = l->ap, x = l->ax;
     if (!l->ac)
@@ -380,7 +417,7 @@ static void spp_look_one(smpl_loop_t *l, const uint8_t *d)
     }
 }
 /* the forward leg at pos (a chunk's start, or inside the top chunk: there every sample, kept for the turn) */
-static uint32_t spp_fwd(smpl_loop_t *l, voice_t *s, const uint8_t *d)
+static uint32_t spp_fwd(smpl_loop_t *l, voice_t *s, smp_reader_t *d)
 {
     uint32_t pos = s->ph[0], top = spp_lo(l, 0);
     int32_t p = s->s[0], x = s->s[1];
@@ -398,7 +435,7 @@ static uint32_t spp_fwd(smpl_loop_t *l, voice_t *s, const uint8_t *d)
     return (pos + SPP_B) << 1;
 }
 /* PING backward: the next sample down (a chunk done: the next one, filled meanwhile; START reached: forward again) */
-static uint32_t spp_back(smpl_loop_t *l, voice_t *s, const uint8_t *d)
+static uint32_t spp_back(smpl_loop_t *l, voice_t *s, smp_reader_t *d)
 {
     if (!l->rj) {
         if (l->rk + 1u >= l->nch) {                 /* START: forward from the sample after it */
@@ -434,7 +471,7 @@ static uint32_t spp_back(smpl_loop_t *l, voice_t *s, const uint8_t *d)
     return 1;
 }
 /* FWD's crossfade: the sample past END (frozen at the zone's end) fading into the loop from START */
-static uint32_t spp_xfade(smpl_loop_t *l, voice_t *s, const smp_zone_t *z, const uint8_t *d)
+static uint32_t spp_xfade(smpl_loop_t *l, voice_t *s, const smp_zone_t *z, smp_reader_t *d)
 {
     int32_t p = s->s[0], x = s->s[1], h = smp_nib(d, s->ph[0], &p, &x), tv = l->fp;
     s->s[0] = p;
@@ -452,28 +489,27 @@ static uint32_t spp_xfade(smpl_loop_t *l, voice_t *s, const smp_zone_t *z, const
 }
 /* smp_render's bound reached (decode loop; the IRQ's): 0 the sample ends (LOOP OFF, END; the slot being rewritten);
  * else the next bound << 1 (kept in ph[2] for the next block) | 1, s[3] the next source sample (made here) */
-static uint32_t smp_edge_at(dvoice_t *v, const smp_zone_t *z);
+static uint32_t smp_edge_at(dvoice_t *v, const smp_zone_t *z, smp_reader_t *d);
 #if defined(DRUM_HOST) || defined(SIM_HOST)
 #define SMP_COLD __attribute((noinline))            /* (the hosts define __attribute__ away: their cost checks then see
                                                      * the decode loop the firmware has, the edge a call out of it) */
 #else
 #define SMP_COLD __attribute__((noinline))
 #endif
-SMP_COLD static uint32_t smp_edge(dvoice_t *v, const smp_zone_t *z)
+SMP_COLD static uint32_t smp_edge(dvoice_t *v, const smp_zone_t *z, smp_reader_t *d)
 {
-    uint32_t r = smp_edge_at(v, z);
+    uint32_t r = smp_edge_at(v, z, d);
     if (r && !(r & 1u)) {                           /* (the next sample here too: the decode loop takes it as made) */
-        v->sv.s[3] = sample_next(z, &v->sv, 0);
+        v->sv.s[3] = sample_next_read(z, &v->sv, 0, d);
         r |= 1u;
     }
     v->sv.ph[2] = r >> 1;
     return r;
 }
-static uint32_t smp_edge_at(dvoice_t *v, const smp_zone_t *z)
+static uint32_t smp_edge_at(dvoice_t *v, const smp_zone_t *z, smp_reader_t *d)
 {
     smpl_loop_t *l = &v->ms.sl;
     voice_t *s = &v->sv;
-    const uint8_t *d = (const uint8_t *)((uintptr_t)SMP_DATA + z->off);
     if (!l->mode || l->le > z->n)
         return 0;
     if (l->xf)
@@ -539,19 +575,19 @@ static void smp_loop_init(dvoice_t *v, uint32_t zi, uint32_t st, uint32_t mode)
 }
 
 /* one source step at the bound's side (smp_render's slow path): 0 the voice ended */
-SMP_COLD static int smp_step1(dvoice_t *v, const smp_zone_t *z)
+SMP_COLD static int smp_step1(dvoice_t *v, const smp_zone_t *z, smp_reader_t *d)
 {
     voice_t *s = &v->sv;
     s->s[2] = s->s[3];
     if (s->ph[0] >= (s->ph[2] < z->n ? s->ph[2] : z->n))
-        return smp_edge(v, z) != 0;
-    s->s[3] = sample_next(z, s, 0);
+        return smp_edge(v, z, d) != 0;
+    s->s[3] = sample_next_read(z, s, 0, d);
     return 1;
 }
 /* an output sample's m source steps (1..32: TUNE 3 octaves up on a 4x zone at most), one at a time (written out: no
  * loop here, the decode loop stays smp_render's own); 0 the voice ended */
-#define SMP_S1 if (!smp_step1(v, z)) return 0   /* (falls through: each case one step more) */
-SMP_COLD static int smp_steps(dvoice_t *v, const smp_zone_t *z, uint32_t m)
+#define SMP_S1 if (!smp_step1(v, z, d)) return 0   /* (falls through: each case one step more) */
+SMP_COLD static int smp_steps(dvoice_t *v, const smp_zone_t *z, smp_reader_t *d, uint32_t m)
 {
     switch (m) {
     case 32: SMP_S1; /* fall through */ case 31: SMP_S1; /* fall through */ case 30: SMP_S1; /* fall through */
@@ -577,7 +613,7 @@ static int smp_render(dvoice_t *v, int32_t *out, uint32_t n, int32_t gain, int32
 {
     voice_t *s = &v->sv;
     const smp_zone_t *z = smp_zone((uint32_t)s->s[4]);
-    const uint8_t *d = (const uint8_t *)((uintptr_t)SMP_DATA + z->off);
+    SMP_READER(d, (const uint8_t *)((uintptr_t)SMP_DATA + z->off));
     uint32_t i, frac = s->ph[1], stepq = (uint32_t)s->s[5], end = s->ph[2] < z->n ? s->ph[2] : z->n;   /* (a user
                                                      * slot being written: its zones' n 0, the voice ends) */
     uint32_t k = v->k[0], pos = s->ph[0];
@@ -595,7 +631,7 @@ static int smp_render(dvoice_t *v, int32_t *out, uint32_t n, int32_t gain, int32
             s->s[1] = ix;
             s->s[3] = s3;
             frac &= 0xFFFFu;
-            if (!smp_steps(v, z, m)) {
+            if (!smp_steps(v, z, d, m)) {
                 dm_end(v);
                 return 0;
             }
@@ -608,7 +644,7 @@ static int smp_render(dvoice_t *v, int32_t *out, uint32_t n, int32_t gain, int32
         } else {
             while (frac >= 65536u) {                /* sample_next, in registers (the step index always 0..88 here:
                                                      * smp_go's, smp_edge's, each clamped: no clamp on its read) */
-                uint32_t b = d[pos >> 1], code = (pos & 1u) ? (b >> 4) : (b & 15u);
+                uint32_t b = smp_byte(d, pos >> 1), code = (pos & 1u) ? (b >> 4) : (b & 15u);
                 int32_t step = IMA_STEP[ix], vd = step >> 3;
                 frac -= 65536u;
                 s2 = s3;

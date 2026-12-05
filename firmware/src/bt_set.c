@@ -35,7 +35,7 @@ typedef struct {
     uint32_t seq;                                    /* the newer valid copy wins (wrapping) */
     uint8_t set;                                     /* bit 0 ROLE DEVICE, bits 1-2 RECONNECT (0 AUTO 1 FAST 2 SLOW),
                                                       * bit 3 MODE FM-LINK */
-    uint8_t rsv[3];
+    uint8_t rsv[3]; /* headphone builds: saved session role, pending host request, speaker with headphones */
     bt_st_dev_t dev[BT_NDEV];                        /* the saved devices in the user's pick order (bt_devs.c) */
     uint8_t mac[8];                                  /* this FM-1's address, [6] 0xA5 when made (bt_mac) */
     uint8_t rf[72];                                  /* the radio calibration's 68 bytes, [68] 0xA5 when kept */
@@ -47,6 +47,40 @@ static struct {
     uint8_t fails;                                   /* writes that did not read back (`ble` has the console) */
     bt_st_rec_t r;
 } bt_st;
+
+#if FELUCCA_HEADPHONE_AUDIO
+/* SDK remote database: two sets of ten 32-byte records and one global
+ * record. The original settings record and its CRC keep their exact layout.
+ * The extension fits in each settings sector and shares its magic-last commit. */
+#define PHONE_DB_OFFSET 512u
+static struct {
+    uint8_t record[21][32];
+    uint8_t last[6], has_last, reserved;
+    uint32_t crc;
+} phone_db __attribute__((section(".pool")));
+_Static_assert(PHONE_DB_OFFSET + sizeof phone_db <= 4096u, "Bluetooth settings sector");
+#if FELUCCA_FLASH
+static void phone_db_load(uint32_t base)
+{
+    if (st_read(base + PHONE_DB_OFFSET, &phone_db, sizeof phone_db) ||
+        phone_db.crc != st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc))
+        memset(&phone_db, 0, sizeof phone_db);
+}
+static int phone_db_save(uint32_t base)
+{
+    uint8_t check[256];
+    const uint8_t *p = (const uint8_t *)&phone_db;
+    phone_db.crc = st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc);
+    for (unsigned i = 0; i < sizeof phone_db; i += sizeof check) {
+        unsigned n = sizeof phone_db - i < sizeof check ? sizeof phone_db - i : sizeof check;
+        if (st_prog(base + PHONE_DB_OFFSET + i, p + i, n) || st_read(base + PHONE_DB_OFFSET + i, check, n)
+            || memcmp(check, p + i, n))
+            return -1;
+    }
+    return 0;
+}
+#endif
+#endif
 
 #if FELUCCA_FLASH
 static uint32_t bt_st_sector(uint32_t copy) { return copy ? BT_ST_B : BT_ST_A; }
@@ -75,10 +109,16 @@ static void bt_st_load(void)
         if (vb && (!va || (c.seq != bt_st.r.seq && c.seq - bt_st.r.seq < 0x80000000u))) {
             bt_st.r = c;
             bt_st.cur = 1;
+#if FELUCCA_HEADPHONE_AUDIO
+            phone_db_load(bt_st_sector(1));
+#endif
             return;
         }
         if (va) {
             bt_st.cur = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+            phone_db_load(bt_st_sector(0));
+#endif
             return;
         }
     }
@@ -95,6 +135,22 @@ static void bt_st_load(void)
 }
 
 static void bt_st_save(void) { bt_st.dirty = 1; }   /* written by bt_st_poll (main loop, stopped) */
+
+#if FELUCCA_HEADPHONE_AUDIO
+static int bt_headphone_db(unsigned slot, void *data, unsigned len, int write)
+{
+    if (!data || slot >= sizeof phone_db.record / sizeof phone_db.record[0] || len > sizeof phone_db.record[0])
+        return 0;
+    bt_st_load();
+    if (!write) {
+        memcpy(data, phone_db.record[slot], len);
+    } else if (memcmp(data, phone_db.record[slot], len)) {
+        memcpy(phone_db.record[slot], data, len);
+        bt_st_save();
+    }
+    return (int)len;
+}
+#endif
 
 /* the main loop (core_ble_api.c bt_service): a change written once the transport is stopped */
 static void bt_st_poll(void)
@@ -114,6 +170,9 @@ static void bt_st_poll(void)
     bt_st.r.crc = st_crc32(&bt_st.r, sizeof bt_st.r - 4u);
     if (st_erase(base) || st_prog(base + 4u, (const uint8_t *)&bt_st.r + 4u, 256u - 4u) ||
         st_prog(base + 256u, (const uint8_t *)&bt_st.r + 256u, sizeof bt_st.r - 256u) ||
+#if FELUCCA_HEADPHONE_AUDIO
+        phone_db_save(base) ||
+#endif
         st_prog(base, &bt_st.r, 4u) ||               /* the magic last: the commit */
         st_read(base, &chk, sizeof chk) || memcmp(&chk, &bt_st.r, sizeof chk)) {
         bt_st.fails++;
@@ -125,6 +184,12 @@ static void bt_st_poll(void)
 
 enum { BT_MODE_AUTO, BT_MODE_SMC, BT_MODE_MIDI, BT_MODE_LINK };   /* LINK: FM-Link only, no MIDI either way */
 enum { BT_RATE_AUTO, BT_RATE_FAST, BT_RATE_SLOW };   /* RECONNECT: a host link's rest after a drop (bt_set_slow) */
+#if FELUCCA_HEADPHONE_AUDIO
+/* The radio starts after the store has loaded. The mixer can read this
+ * byte in an interrupt without touching flash or initializing the store. */
+static int speaker_with_bt_headphones(void) { return bt_st.r.rsv[2] == 1; }
+#endif
+
 typedef struct { uint8_t mode, autostart, role, rate; } bt_set_t;   /* role: 1 DEVICE */
 
 static void bt_set_get(bt_set_t *s)
@@ -135,6 +200,11 @@ static void bt_set_get(bt_set_t *s)
     s->mode = (uint8_t)(set & 8u ? BT_MODE_LINK : btset.btmode <= BT_MODE_MIDI ? btset.btmode : BT_MODE_AUTO);
     s->autostart = (uint8_t)(btset.bt_auto & 1u);
     s->role = (uint8_t)(set & 1u);
+#if FELUCCA_HEADPHONE_AUDIO
+    s->mode = BT_MODE_LINK;
+    /* The project host advertises. Join discovers and connects to it. */
+    s->role = song.g[G_CLOCK] != CLK_LINK;
+#endif
     s->rate = (uint8_t)(((set >> 1) & 3u) <= BT_RATE_SLOW ? (set >> 1) & 3u : BT_RATE_AUTO);
 }
 
@@ -147,6 +217,9 @@ static void bt_set_put(const bt_set_t *s)
         btset.btmode = s->mode;
     btset.bt_auto = s->autostart & 1u;
     set = (s->role & 1u) | (uint32_t)(s->rate <= BT_RATE_SLOW ? s->rate : 0u) << 1 | (s->mode == BT_MODE_LINK ? 8u : 0u);
+#if FELUCCA_HEADPHONE_AUDIO
+    set = (set & 6u) | (bt_st.r.set & 9u); /* keep the regular firmware's saved role and mode */
+#endif
     if (set != bt_st.r.set) {
         bt_st.r.set = (uint8_t)set;
         bt_st_save();

@@ -58,6 +58,9 @@ void core_ble_mac(uint8_t mac[6]);
  * it looks once at each power-on (ble_service's first call, Bluetooth off too) and at each start */
 int core_rf_keep_get(uint8_t rec[68]);
 void core_rf_keep_put(const uint8_t rec[68]);
+#if FELUCCA_HEADPHONE_AUDIO
+int core_headphone_db(unsigned slot, void *data, unsigned len, int write);
+#endif
 /* console (CDC) */
 void core_con_puts(const char *s);
 /* BLE MIDI in and the link, from ble_service (the main loop): each received USB-MIDI packet (cable 0) in order, while

@@ -40,6 +40,8 @@ assets, is entirely governed by the GPL.
 
 | What | Licence | Where |
 | --- | --- | --- |
+| Google SBC codec used by the Bluetooth headphone build | Apache-2.0 | `firmware/third_party/libsbc/`, including its `LICENSE` |
+| Wanderzirkus seal and the WZ initials derived from the Palapa Linear specimen | See the original artwork sources | `assets/wanderzirkus-logo.png`, `assets/palapa-wz.png`. [Artwork credits](WANDERZIRKUS.md#build-from-source) |
 | Instrument samples (Versilian Studios VSCO-2 CE, VCSL) | CC0 1.0 | `assets/samples-cc0/`, provenance in `ATTRIBUTION.txt` there |
 | Terminus font 8x16 (ter-u16n): the web pages' typeface (`tests/sim_font.mjs`); no longer in the firmware | SIL OFL 1.1 | `assets/fonts/ter-u16n.bdf`, `assets/fonts/Terminus-LICENSE.txt` |
 | UnifrakturMaguntia (j. 'mach' wust, Peter Wiegel): the boot screen study (`tools/boot_variants.py`; no longer in the firmware: the screens are drawn in the pixel font below) | SIL OFL 1.1 | `assets/fonts/UnifrakturMaguntia-Book.ttf`, `assets/fonts/UnifrakturMaguntia-LICENSE.txt` |
@@ -86,7 +88,7 @@ by those owners.
 
 ## Radio
 
-Felucca never enables the Bluetooth / Wi-Fi radio of the hardware.
+The original Felucca firmware leaves the radio off. The Wanderzirkus edition uses Bluetooth for FM-Link sessions and local headphone playback.
 
 The screen's pixel fonts (`assets/fonts/md_font.txt`) and the VU logo (`cv_vu`, `firmware/src/gfx.c`) are drawn by
 hand for this fork, in the style of the Elektron Machinedrum's LCD (no Elektron material is included): GPL-3.0-only,

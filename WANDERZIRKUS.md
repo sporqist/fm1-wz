@@ -1,0 +1,145 @@
+# Wanderzirkus for two M-VAVE FM-1s
+
+Two players can work on one eight-track Hortator project. The leader can program a kick pattern on track 1 while the follower changes a snare’s decay on track 4. Each panel keeps its own page, track and editing position. Both units synthesize the shared project. The leader saves edits to its flash. FM-Link also supports playing an independent project on each unit in time.
+
+## Install on each unit
+
+Install the **same WZ13 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+
+Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
+
+```sh
+python tools/fm1_install.py --info
+python tools/fm1_install.py build/headphone-session-wz13/Wanderzirkus-FM1-WZ13.fwsc
+```
+
+WZ13 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+
+## Read the colour display
+
+The full 96-pixel Wanderzirkus seal appears at startup and beside the animated ABOUT meter. HOME, PROJECTS, MENU, the empty Bluetooth scan and the session editor use it as a background. NEON uses violet, WANDERZIRKUS uses petrol blue, and the six classic themes use a light or dark dot pattern in their own ink. Waveforms and selection bars draw over the seal. The small Bluetooth and session headers use two Palapa Linear glyphs for **WZ**. The Bluetooth header gives long messages the full width, and the step grid keeps its space for the pads. [View the firmware screens](docs/wanderzirkus-preview.png)
+
+On each unit, hold **HOME** and turn **SELECT** to **COLOR**. From the factory **RED**, turn **K1** one click left for **NEON**, or two clicks left for **WANDERZIRKUS**. From **WANDERZIRKUS**, one click right selects **NEON**. Close the menu to save the choice on that unit.
+
+**NEON** gives the boot seal a hot-pink offset, puts a cyan waveform on a violet grid and lights the ABOUT meter in eight track colours. On the local step strip, a lime frame follows playback and a yellow underline identifies parameter locks. Choose NEON on both FM-1s to match track colours across the session.
+
+The track number, mixer level and active steps share a colour for each of the eight tracks. The same track has the same colour on the other player’s panel. On the follower, filled numbered pads are on, outlined pads are off, and a dash marks a step past the track length. An amber underline marks a key press awaiting the leader. The pad changes fill when the leader replies. An amber prompt asks for confirmation, a green **APPLIED** acknowledges an action, and a coral or red message identifies a conflict or lost link.
+
+## Pair and play in sync
+
+1. For the **first FM-1 to join the second unit’s slot A**, stop both transports. On the second FM-1, load slot **A** from Projects if needed. If it is already loaded, leave it open to share the current working pattern.
+2. On each FM-1, hold **HOME**, open **BLUETOOTH** and turn Bluetooth on. On the second unit set **ROLE → HOST** with **K1** left. On the first set **ROLE → JOIN** with **K1** right. **OCT+** on ROLE also toggles the choice. Choosing a role sets the local clock and saves the choice on that unit.
+3. For first-time pairing, use **+ ADD A DEVICE** on the **first** FM-1, pick the second unit (`Felucca FM-1`) and press **OCT+**. A saved peer can reconnect automatically. Keep the units powered as you move the USB cable.
+4. Open **SESSION** on the second FM-1. The first accepts the offer and opens the eight-row **TRACKS** view. On either unit, the shared editor shows **LOCAL MIX** when local rendering is ready. Press **PLAY** on the host’s normal HOME view to start. With SESSION off, the same FM-Link connection can synchronize two separate projects.
+5. To exchange roles, stop playback, turn **K1** left on the active Bluetooth **SESSION** row to leave, then do the same on the host if it is still sharing. Change both **ROLE** rows. On its first turn as Join, use **+ ADD A DEVICE** to save the new host. Open **SESSION** on the new host and guest. Each headset stays paired to its own FM-1.
+
+## Open a session
+
+1. On the host, open **MENU → BLUETOOTH → SESSION** with **OCT+** to share the working project. The joined FM-1 opens the normal **HOME → TRACKS** view. Its eight rows show the shared project when the transfer finishes.
+2. On either FM-1, tap **HOME** in the shared editor to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. The follower sends changes to the host for confirmation.
+3. Hold **HOME** for the usual device menu. To open the shared editor while connected, choose **BLUETOOTH → SESSION** and press **OCT+**. For example, press **EDIT**, select track 4 with **ALGO**, select a parameter with **SELECT** and adjust it with **K1**. The other player can keep working on another track.
+4. To save the result to the host, stop playback. In the shared editor, press **SAVE**, choose slot A–D with **K2**, select **SAVE SLOT** or **OVERWRITE**, and press **OCT+** twice. The host can also use its regular project menu.
+
+## Set up a session over USB
+
+On a stopped FM-1, the USB serial console accepts `session host` to share its current working project when a peer arrives. This request survives a power cycle while waiting for the cable swap. On the other unit, use `session browse`, then `session peers`. Copy the desired FM-1’s 12-digit ID into `session join PEER_ID`. The list includes the already-connected FM-1 and recent FM-1 advertisements. The panel’s Bluetooth and Role controls can cancel a pending request.
+
+`session info` shows the radio state, local address and pending request. In `status`, `session 1` identifies the host, `session 2` identifies the guest, and `session_ready 1` confirms that the local session is ready. Use `session play` on the ready host for a shared start and `session stop` to stop. Both units report the track 1 step and a running step count in `session info`.
+
+## Listen on Bluetooth headphones
+
+Each FM-1 pairs with its own headphones. Each unit generates its own 44.1 kHz stereo mix of the shared session and sends it to the headset or speaker paired with that unit. With SESSION off, each headset plays its own FM-1’s local project.
+
+On WZ13 open **MENU → BLUETOOTH → SPEAKER**. **MUTE WITH BT** is the default. The onboard speaker fades out when the Bluetooth headset’s media connection opens, and **MASTER** continues to adjust the music in the headset. The headset also has its own volume control. On Pixel Buds Pro, swipe forward on either bud to raise it. [Google’s earbud controls](https://support.google.com/googlepixelbuds/answer/7560934)
+
+Turn **K1** right for **PLAY WITH BT** to hear both the speaker and the headset. Turn **K1** left for **MUTE WITH BT**, or press **OCT+** to switch. Each FM-1 remembers its choice locally. During playback the change takes effect immediately and is written to flash when the transport stops. The speaker returns to the current **MASTER** level when the headset disconnects. Plugging in wired headphones routes the analogue output to the jack.
+
+1. Before opening the shared session, turn on **HOME → BLUETOOTH** on each unit. Put the first headset in pairing mode. On its FM-1, select **HEADPHONES → SCAN** and press **OCT+**. Turn **K1** to choose its name or Bluetooth address, then press **OCT+** to connect.
+2. Repeat on the other FM-1 with the second headset. Each **HEADPHONES** row shows **START AUDIO** while opening the stream and **STREAMING** once the radio has requested consecutive SBC audio packets. If packets pause on an established connection, **AUDIO PAUSED** appears. The connection stays available to resume. Each unit’s **MASTER** controls its headset level. Pairing one at a time helps identify two sets of the same model.
+3. Stop both units. Choose **ROLE → HOST** on the project owner and **ROLE → JOIN** on the other unit. Link the FM-1s and open **SESSION** on the leader. The linked follower accepts the offer. Wait for **LOCAL MIX** and press **PLAY** on the leader. **SYNCING** covers the initial project and sample transfer. **SYNCING CLOCK** means the follower is measuring its clock offset. A follower joining a running pattern can show **NEXT PLAY** and enter on the next shared start.
+4. Either player can listen alone. To return from the shared editor to the eight tracks, tap **HOME**. To disconnect a headset, press **OCT+** on that unit’s **HEADPHONES** row. With Bluetooth on, each FM-1 automatically retries its own last successfully streaming headset after startup or a lost connection. Attempts start after two seconds and back off to 32 seconds. Enable **BLUETOOTH → AUTOSTART** to start the radio at power-on. Choosing Disconnect or Scan pauses automatic retries. Choose **RECONNECT** or cycle Bluetooth off and on to enable them again. Pairing changes save when playback stops. After upgrading from a build that shared one Classic Bluetooth address across units, put the previously paired headset in pairing mode and choose **RE-PAIR LAST**. The FM-1 refreshes the selected bond when it finds that headset.
+
+FM-Link carries track parameters, steps, locks, motion, song row sources, queued pattern data, missing user samples and performance messages. Both wired outputs and local Bluetooth encoders use the FM-1’s stereo engine at 44.1 kHz. Each headset negotiates its own SBC format and adds its own buffering delay. Live pad presses on the leader use an 80 ms scheduling window in an active shared session.
+
+The follower requests the user banks that the kit, its automation, song rows and queued patterns can play. A synth-only kit can join with all three follower slots occupied. The follower reuses identical banks and imports missing banks into free slots after checking their contents. An imported bank stays in that unit’s sample library. **NEED FREE SAMPLE SLOT** means a required bank needs space. Stop playback on both units when importing a new bank. **SAVE LOCAL SLOT EDITS** means the follower needs clean project cache slots to stage the song rows. Leave the session, preserve the affected data, then rejoin. The follower restores its own working sounds and steps on exit.
+
+At each shared PLAY, both units start their free-running LFOs at the same phase. They then run freely for the take. Fast knob turns keep their final values. During a burst, later edits may take an additional scheduling window to sound. The leader shows **SESSION LINK BUSY** if ordered events exhaust the queue, and the follower shows **BUSY** for a refused edit.
+
+With the regular firmware on both units, the following monitoring options are available.
+
+- **Away from a computer**, plug a stereo Bluetooth audio transmitter into the leader’s 3.5 mm headphone output. If the transmitter has a TX/RX switch, choose **TX**. Put the headphones in pairing mode and pair them with the transmitter. Start the pattern and adjust **MASTER** on the leader.
+- **At a computer**, connect the leader by USB and pair the headphones with the computer. In an audio app that supports separate input and output devices, select **Hortator** channels 1–2 as a stereo input and the headphones as the output. Enable input monitoring on that track. [USB audio guide](docs/manual/11-usb-audio.md)
+
+Wireless playback adds a delay that depends on the headphones and transmitter. FM-Link continues to synchronize the two sequencers independently of what you hear.
+
+## Shared editor controls
+
+| Control | In a session |
+|---|---|
+| K3 | Browse all 16 pages, from Step Grid through Transport. |
+| ALGO | Choose track 1–8. |
+| SELECT | Browse fields within the current page. |
+| K1 | Turn the selected value. On the grid, choose a track. |
+| K2 | Choose a step, bank, preset, variation, project slot or song row, depending on the page. |
+| White keys | Toggle steps on the grid. In Step Detail and Parameter Lock, select a step within the current bank. |
+| EDIT / FX / LFO | Jump to Sound, Effects or LFO. Sound includes the model, layer and sample envelope. LFO includes both oscillators and their destination routing. |
+| ARP / GLO | Tap to open Grids or Master FX. Select Mix with **K3**. Master FX includes tempo and swing. |
+| SEQ / SAVE / PLAY | Jump to Step Grid, Projects or Transport. In Transport, choose Play, Stop or Play Song and confirm. |
+| OCT+ | Press once to arm the displayed action, then again to confirm. OCT− cancels the prompt. |
+| OCT− | Return to the grid. From the grid, return to the Bluetooth page. |
+| HOME | Tap for the eight-track HOME view. Hold for the device menu. Both keep the session active. |
+
+Pattern changes track length, division, swing and source. Step Detail changes gates, accents, notes, ratchets, conditions, microtiming, slides and ties. Parameter Lock edits a single parameter on a single step. Presets recalls a factory or user sound and stores user sounds on the leader. Song edits arrangement rows, repeats and looping. Motion enables automation playback or clears a track’s recorded motion.
+
+Use Variations to cue one of eight variations or Projects to cue a slot. During playback the follower shows **QUEUED** for a pending variation and **CURRENT** once it takes over. The switch normally happens at the end of the longest track’s pattern. Stopped, it happens immediately.
+
+The leader resolves edits against the value the follower saw. If that field changes first, the follower displays **CHANGED** and fetches its new value. Turn the knob again to edit from there. Generated Grids steps, protected song operations and a leader confirmation can display **READ ONLY**. Loading a project on the follower can discard edits on the leader. The follower asks for confirmation on its own screen.
+
+To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **SESSION** row. USB sample uploads, firmware installation and hardware calibration use each unit’s local controls. The leader owns project storage. WZ13 renders audio independently on both devices.
+
+## Verification
+
+### Hardware playback and sync
+
+Both FM-1s booted the same WZ13 image. The guest joined the host’s slot A in 9.3 seconds. Both USB editors returned matching sounds, steps, timing and parameter locks across all eight tracks. At 140 BPM, their sequencers were within 0.14 ms of each other during an eight-second timing check (median 0.07 ms). Headsets add their own playback delay.
+
+The host sent 8,882 Bluetooth audio packets to Pixel Buds in 180.2 seconds with zero source frames lost. It recovered from 16 full encoder-queue checks. In a separate minute with USB idle, all 2,667,008 new stereo frames reached the packetizer. WZ12 had dropped 1,664 source frames in 89.2 seconds on the same project. WZ13’s controller payload decoded to nonzero 44.1 kHz stereo audio, and all 512 frames sampled from the host’s muted speaker output were silent. The guest used its local speaker route. These runs verified the transmitter. Simultaneous playback into two physical headsets and acoustic latency remain unmeasured.
+
+A moving-listener test with Pixel Buds produced audible dropouts. The source counters above come from stationary runs. The position and signal conditions at the time of the walking dropouts have yet to be captured.
+
+### Display and audio-render costs
+
+In a 15.9-second WZ13 sample during shared playback, the guest averaged 56 UI frames/s. The median sampled audio-render load was 69% of the buffer deadline. Three of 2,748 audio buffers crossed a DMA boundary during rendering, and the overload protection requested voice shedding 29 times. A separate 2,048-buffer profile put the longest render at 5.625 ms against a 5.805 ms budget. In that project, track 5 and track 1 inserts had the highest average cost among the measured stages.
+
+The display regression compares partial updates with a full repaint pixel by pixel. A K909 knob turn on the first SOUND page now transfers an average of 3,630 pixels per frame, down from 32,192. An update of the TRACKS playhead averages 118 pixels, or 261 with all eight meters moving. The HOME oscilloscope can still transfer 28,496 pixels in one frame, around 38 ms on the 12 MHz display bus before software overhead.
+
+### Regression tests
+
+The two-device simulator covers independent menus, concurrent and stale edits, session recovery, synced starts, probability steps, song rows and missing samples. With a fixed link delay, the eight-track slot A transfer fell from 11.24 to 7.00 seconds and from 252 to 149 data replies. A local-render test compares 262,144 stereo frames across both engines. The headphone regression verifies separate bonds, reconnects and high-frequency stereo content on both devices.
+
+WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the encoder before Bluetooth tasks and timer callbacks. All 129,024 input frames in the scheduling regression produced identical encoded audio with steady service and with consecutive 42 ms gaps. The production build compares factory sample bytes, checks the RAM and flash limits, and verifies the Bluetooth boot and update paths. The upstream host suite’s last source guard depends on the maintainer’s local `frozen-base-11` tag. The public release used for the update-path comparison is `drum-v1.0.1`.
+
+## Build from source
+
+WZ13 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+
+Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
+
+```sh
+FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
+```
+
+Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
+
+After building the regular firmware, build the common WZ13 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+
+```sh
+python3 tools/build_headphone.py --package --audio-profile
+python3 tests/session_pair.py --headphone-pair
+python3 tests/headphone_pair.py
+python3 tests/session_replica_test.py
+```
+
+The stereo encoder uses Google’s Apache-2.0 SBC implementation at commit `6e505650145c9973d08a0bdd5e5f5e1914305e40`. Its source and licence are included under `firmware/third_party/libsbc`. [Google SBC](https://github.com/google/libsbc)
+
+The sequencer and FM-Link are from DEADACTIVE’s Hortator, derived from Hügelton Instruments’ Felucca. The seal comes from Wanderzirkus’s published 192-pixel artwork. The 32 × 18 pixel WZ mark uses the W and Z from the official Palapa Linear specimen, identified with Wanderzirkus’s alphabet key. The firmware embeds both marks as bitmaps. [Hortator](https://github.com/DeadActive/Hortator) · [Original seal](https://assets.wanderzirkus.net/a/2026-12-02_Signatur/wanderzirkus-logo-192px.png) · [Palapa Linear specimen](https://shop.wanderzirkus.net/wp-content/uploads/sites/2/2020/03/palapalinear_01-684x684.jpg) · [Palapa alphabet](https://wanderzirkus.net/portfolio/palapa-fusion/)

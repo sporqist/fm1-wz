@@ -8,6 +8,25 @@
 #include <string.h>
 static uint32_t test_ms;
 uint32_t ble_os_now_ms(void) { return test_ms; }
+static unsigned irq_enabled = 1;
+static void (*pending_irq)(void);
+static uint32_t fm1_ble_irq_save(void)
+{
+    unsigned prev = irq_enabled;
+    irq_enabled = 0;
+    return prev;
+}
+static void fm1_ble_irq_restore(uint32_t prev)
+{
+    irq_enabled = prev;
+    if (prev && pending_irq) {
+        void (*fn)(void) = pending_irq;
+        pending_irq = 0;
+        fn();
+    }
+}
+static uint32_t checkpoint(uint32_t now);
+#define BLE_OS_CHECKPOINT(now) checkpoint(now)
 #include "../../firmware/src/ble/ble_os.c"
 
 static int fails;
@@ -15,6 +34,25 @@ static int fails;
 static uint8_t heap[16384];
 static int log_[32], nlog;
 static uint8_t sem[BLE_SDK_OS_SEM_SIZE];
+
+static unsigned checkpoints, checkpoints_in_task;
+static uint32_t checkpoint_ms;
+static uint32_t checkpoint(uint32_t now)
+{
+    ++checkpoints;
+    checkpoints_in_task += cur >= 0;
+    checkpoint_ms = now;
+    return 0;
+}
+
+typedef struct { unsigned checkpoints; uint32_t ms; } checkpoint_observation_t;
+static void checkpoint_job(void *arg)
+{
+    checkpoint_observation_t *observed = arg;
+    observed->checkpoints = checkpoints;
+    observed->ms = checkpoint_ms;
+    test_ms += 6;
+}
 
 static void consumer(void *p)                   /* pends messages, logs their first argument */
 {
@@ -40,6 +78,18 @@ static void tick(void *p) { (void)p; fired++; }
 static void hog(void *p) { (void)p; for (;;) os_time_dly(0); }   /* yields without sleeping */
 static uint8_t mtx[BLE_SDK_OS_SEM_SIZE], core_sem[BLE_SDK_OS_SEM_SIZE];
 static int mtx_got;
+static int pairing_lock_step;
+static void pairing_lock_task(void *p)
+{
+    (void)p;
+    if (os_mutex_pend(mtx, 0) || os_mutex_pend(mtx, 0))
+        return;
+    pairing_lock_step = 1;
+    os_mutex_post(mtx);                         /* get_link_key returns to its caller, which still owns the lock */
+    os_time_dly(1);
+    os_mutex_post(mtx);
+    pairing_lock_step = 2;
+}
 static void mtx_user(void *p) { (void)p; for (;;) { if (os_mutex_pend(mtx, 0) == BLE_SDK_OS_NO_ERR) mtx_got++; os_time_dly(1000); } }
 static int after_runs, after_last = -1;
 static volatile uint32_t trace_word, trace_at_hook = 99;
@@ -66,6 +116,13 @@ static void cb_consumer(void *p)                /* a Q_CALLBACK message is run i
     }
 }
 
+static int irq_post_rc;
+static void post_from_irq(void)
+{
+    int data[] = {71, 72};
+    irq_post_rc = os_taskq_post_type("btstack", BLE_SDK_Q_EVENT, 2, data);
+}
+
 int main(void)
 {
     int a[2];
@@ -76,6 +133,26 @@ int main(void)
     a[0] = 8; os_taskq_post_type("btstack", BLE_SDK_Q_MSG, 1, a);
     ble_os_service(1000);
     CHECK(nlog == 2 && log_[0] == 7 && log_[1] == 8, "queue: posted messages arrive in order");
+    {
+        task_t *t = &tasks[0];
+        int data[] = {11, 12};
+        t->qh = t->qt = QWORDS - 2;
+        pending_irq = post_from_irq;
+        CHECK(!os_taskq_post_type("btstack", BLE_SDK_Q_MSG, 2, data) && !irq_post_rc &&
+              !pending_irq && irq_enabled && q_used(t) == 8 &&
+              t->q[QWORDS - 2] == 2 && t->q[QWORDS - 1] == BLE_SDK_Q_MSG && t->q[0] == 11 && t->q[1] == 12 &&
+              t->q[2] == 2 && t->q[3] == BLE_SDK_Q_EVENT && t->q[4] == 71 && t->q[5] == 72,
+              "queue: IRQ and task posts remain complete across ring wrap");
+        unsigned flags = fm1_ble_irq_save();
+        pending_irq = post_from_irq;
+        t->qh = t->qt - QWORDS;
+        CHECK(os_taskq_post_type("btstack", BLE_SDK_Q_MSG, 2, data) == BLE_SDK_OS_Q_FULL &&
+              !irq_enabled && pending_irq, "queue: full queue preserves an enclosing interrupt mask");
+        fm1_ble_irq_restore(flags);
+        CHECK(irq_post_rc == BLE_SDK_OS_Q_FULL && irq_enabled && q_used(t) == QWORDS,
+              "queue: full ring refuses deferred ISR post and preserves both indices");
+        t->qh = t->qt;
+    }
 
     nlog = 0;
     os_sem_create(sem, 0);
@@ -181,6 +258,20 @@ int main(void)
         CHECK(mtx_got == 1, "a task blocked on a mutex still wakes when the core took another semaphore");
         (void)slot;
     }
+    {
+        ble_os_init(heap, sizeof heap);
+        os_mutex_create(mtx);
+        task_create(pairing_lock_task, 0, "btstack");
+        ble_os_service(1000);
+        CHECK(pairing_lock_step == 1, "Classic pairing: the task can take the database mutex inside get_link_key");
+        CHECK(os_mutex_pend(mtx, 0) != BLE_SDK_OS_NO_ERR, "another caller stays excluded after the inner release");
+        CHECK(os_mutex_post(mtx) != BLE_SDK_OS_NO_ERR, "another caller cannot release the pairing task's lock");
+        test_ms += 10;
+        ble_os_service(1000);
+        CHECK(pairing_lock_step == 2 && os_mutex_pend(mtx, 0) == BLE_SDK_OS_NO_ERR,
+              "the outer release makes the pairing mutex available again");
+        os_mutex_post(mtx);
+    }
     {   /* the scheduler reports each return from a task (the target checks the interrupt state there: #5) */
         ble_os_init(heap, sizeof heap);
         task_create(consumer, 0, "btstack");
@@ -231,6 +322,21 @@ int main(void)
         CHECK(ble_os_alloc_fails() == 0, "heap: no failures on a fresh heap");
         CHECK(!ble_malloc(sizeof heap) && ble_os_alloc_fails() == 1, "heap: a refused request is counted");
         CHECK(ble_malloc(64) && ble_os_alloc_fails() == 1, "heap: a served request is not");
+    }
+    {
+        checkpoint_observation_t direct = {0}, fallback = {0}, task = {0};
+        ble_os_init(heap, sizeof heap);
+        checkpoints = checkpoints_in_task = 0;
+        sys_timeout_add(&direct, checkpoint_job, 10);
+        sys_timeout_add_to_task("missing", &fallback, checkpoint_job, 10);
+        task_create(checkpoint_job, &task, "btstack");
+        test_ms += 10;
+        uint32_t before = test_ms;
+        unsigned ran = ble_os_service(1000);
+        CHECK(ran == 1 && direct.checkpoints == 1 && fallback.checkpoints == 2 && task.checkpoints == 3 &&
+              direct.ms == before && fallback.ms == before + 6 && task.ms == before + 12 && !checkpoints_in_task,
+              "checkpoint precedes direct timers and ready tasks with fresh time on the core");
+        CHECK(!ble_os_service(1000) && checkpoints == 3, "idle scheduler does not call the checkpoint");
     }
     printf(fails ? "ble_os: %d FAILED\n" : "ble_os: all checks passed\n", fails);
     return fails != 0;

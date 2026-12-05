@@ -341,6 +341,9 @@ static uint32_t acid_tracks(const track_t *except)   /* tracks with MODEL ACID, 
 static void drum_tracks_init(void)
 {
     uint32_t i, k;
+#if FELUCCA_HEADPHONE_AUDIO
+    smp_factory_seek_init();
+#endif
     for (i = 0; i < G_COUNT; i++)
         song.g[i] = GP[i].def;
     for (k = 0; k < NTRK; k++) {

@@ -13,6 +13,17 @@ static void bt_page_open(void);                     /* bt_page.c (after ble/ble_
 static void bt_page_close(void);
 static void bt_page_draw(void);
 static void bt_page_input(uint32_t pressed);
+static void bt_session_keys(uint32_t notes);
+#if FELUCCA_HEADPHONE_AUDIO
+static int ws_panel_open(void);
+static void ws_page_select(unsigned section);
+static int ws_native_address(unsigned track, unsigned bank);
+static void ws_native_keys(uint32_t notes);
+static int ws_native_open(unsigned button);
+#endif
+static void ws_panel_input(uint32_t pressed,uint32_t notes,uint32_t home);
+static void ws_panel_draw(void);
+static int32_t bt_session_lights(void);
 static void bt_autostart(void);                     /* AUTOSTART: once, 5 s after power-on (ui_input only, gate 3) */
 #else
 enum { MI_COLOR, MI_SPKEQ, MI_USB, MI_USBAUD, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_BACK,
@@ -101,13 +112,15 @@ static const char *const AB[] = {
     "WEB FONT: TERMINUS (DIMITAR ZHEKOV, OFL)", "WEB ICONS: FUKIAI (H\xDCGELTON INSTRUMENTS, MIT)",
     "BOOT SCREEN STUDY: UNIFRAKTUR FONTS (J. 'MACH' WUST, PETER WIEGEL, OFL)",
     "GPL-3.0, NO WARRANTY"};
-#define AB_Y0 78                                    /* the first row (under the logo), 14 px rows, eleven shown */
+#define AB_Y0 120                                   /* the first credit below the 96 px seal */
 #define AB_DY 14
-#define AB_ROWS 11u
+#define AB_ROWS 8u
+#define AB_METER_X 144
+#define AB_METER_Y 36
 #define AB_X 6
 #define AB_IND 12                                   /* a credit's further lines */
 #define AB_R 228                                    /* the text's right edge (exclusive) */
-#define AB_BX 232                                   /* the thumb: x 232..234 in rows 78..227 */
+#define AB_BX 232                                   /* the thumb: x 232..234 */
 #define AB_BH (int32_t)(AB_ROWS * AB_DY - 4u)
 #define AB_MAXL 64u
 static struct { uint8_t c, at, n; } ab_line[AB_MAXL];   /* the wrapped rows: credit, first character, length */
@@ -187,51 +200,69 @@ static void draw_menu(void)
 {
     static int16_t pk[8];                           /* ABOUT: the logo's peak dots */
     static uint32_t pf;                             /* the logo's frame shown */
+    static uint8_t previous_row;
     uint32_t i, pass, fr = fm1_ms / 66u,
                       sig = ui.menu * 7u + ui.menu_sel * 131u + settings.palette * 1009u + settings.lowcut * 7919u +
                             settings.zoom * 104729u + settings.accel * 15485863u + settings.usbfix * 32452843u +
                             settings.perfpage * 49979687u + backlight * 67867967u + USBAUD_SIG +
                             ui.about_top * 86028121u;
 #if FELUCCA_BLE
+    if (ui.menu == 4u) {
+        ws_panel_draw();
+        return;
+    }
     if (ui.menu == 3u) {                            /* the Bluetooth page: its own drawing and signature */
         bt_page_draw();
         return;
     }
 #endif
     if (!ui.force && sig == ui.menu_sig) {
-        if (ui.menu == 2 && fr != pf) {             /* ABOUT: the logo moves (15 fps), alone: rows 17..77, x 82..157
-                                                     * (an even x: the dither keeps its phase) */
+        if (ui.menu == 2 && fr != pf) {             /* only the animated meter needs a new LCD window */
             pf = fr;
-            cv_begin_at(76, 61, 17, C_BG);
-            cv_oy = -17;
-            cv_vu(2, 18, fr, 1, pk);
-            cv_blit(82, 17);
+            cv_begin_at(76, 61, AB_METER_Y - 1, C_BG);
+            cv_oy = 1 - AB_METER_Y;
+            cv_vu(2, AB_METER_Y, fr, 1, pk);
+            cv_blit(AB_METER_X - 2, AB_METER_Y - 1);
         }
         return;
     }
+    unsigned old_row = previous_row;
+    int rows_only = !ui.force && ui.menu == 1 && sig - ui.menu_sel * 131u == ui.menu_sig - old_row * 131u;
+    previous_row = ui.menu_sel;
     ui.menu_sig = sig;
-    ui.force = 1;
-    draw_head();                                    /* the top bar as everywhere */
+    if (!rows_only) {
+        ui.force = 1;
+        draw_head();
+    }
     for (pass = 0; pass < 2u; pass++) {             /* the canvas holds 124 rows: two bands, screen rows 16..239 */
         uint32_t y0 = H_HEAD + pass * 124u, h = pass ? 240u - H_HEAD - 124u : 124u;
+        if (rows_only) {
+            y0 = MENU_Y0 + (pass ? ui.menu_sel : old_row) * MENU_DY - 2;
+            h = 14;
+        }
         cv_begin_at(240, h, y0, C_BG);
         cv_oy = -(int32_t)y0;                       /* (drawn in screen rows) */
         cv_rect(0, (int32_t)y0, 1, (int32_t)h, C_INK);
         cv_rect(239, (int32_t)y0, 1, (int32_t)h, C_INK);
         cv_rect(0, 239, 240, 1, C_INK);
         if (ui.menu == 2) {                         /* ABOUT: the logo, the credits (scrolled) */
+            cv_wz_logo(22, 18, panel_pink());
             if (pass == 0u && fr != pf) {           /* (the peaks step once a frame, not once a band) */
                 pf = fr;
-                cv_vu(84, 18, fr, 1, pk);
+                cv_vu(AB_METER_X, AB_METER_Y, fr, 1, pk);
             } else {
                 int16_t keep[8];
                 memcpy(keep, pk, sizeof keep);
-                cv_vu(84, 18, fr, 1, keep);
+                cv_vu(AB_METER_X, AB_METER_Y, fr, 1, keep);
             }
             draw_about();
         } else {                                    /* MENU: a window, the cursor an inverted bar */
-            cv_popup(6, 30, 228, 184, "MENU", C_INK, C_BG);
+            int top = multicolour ? 28 : 30;        /* clear the long COLOR value on the first row */
+            cv_popup(6, top, 228, 214 - top, "MENU", C_INK, C_BG);
+            cv_wz_background(91, 56);
             for (i = 0; i < MI_COUNT; i++) {
+                if (rows_only && i != (pass ? ui.menu_sel : old_row))
+                    continue;
                 int32_t y = (int32_t)(MENU_Y0 + i * MENU_DY);
                 int sel = i == ui.menu_sel;
                 const char *v = 0;
@@ -279,15 +310,16 @@ static void menu_close(void)
     go_home();                                         /* HOME in the mode last shown */
 }
 
-/* the start screen (main.c fm1_main, right after lcd_init; spec 2026-10-19-md-ui §9a): the VU mark still on its
- * downbeat frame, HORTATOR under it, in the stored theme; two bands of 120 rows (the canvas holds 124) */
+/* Startup mark in the stored theme. The display canvas holds half the screen. */
 static void draw_boot_title(void)
 {
     uint32_t pass;
     for (pass = 0; pass < 2u; pass++) {
         cv_begin_at(240, 120, pass * 120u, C_BG);
         cv_oy = -(int32_t)(pass * 120u);             /* (drawn in screen rows) */
-        cv_vu(48, 34, 0, 0, 0);
+        if (neon_theme())
+            cv_wz_logo(74, 56, panel_pink());
+        cv_wz_logo(72, 54, panel_cyan());
         md_text(120 - md_text_w(&MD_F3, 2, "HORTATOR") / 2, 168, &MD_F3, 2, "HORTATOR", C_INK);
         cv_frame(0, 0, 240, 240, C_INK);
         cv_oy = 0;
@@ -315,7 +347,7 @@ static void menu_input(uint32_t pressed)
         return;
     }
     if ((s = panel_enc(EN_SELECT)) != 0 && ui.menu == 1)
-        ui.menu_sel = (uint8_t)((ui.menu_sel + (s > 0 ? 1u : MI_COUNT - 1u)) % MI_COUNT);
+        ui.menu_sel = (uint8_t)row_turn(ui.menu_sel, s, MI_COUNT);
     else if (s != 0 && ui.menu == 2) {                 /* ABOUT: the credits a row a detent, clamped */
         int32_t t = (int32_t)ui.about_top + s, mx = (int32_t)about_max();
         ui.about_top = (uint8_t)(t < 0 ? 0 : t > mx ? mx : t);

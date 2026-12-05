@@ -28,7 +28,7 @@ Hold [[HOME]] (0.7 s) for the **MENU**. [[SELECT]] moves the cursor, [[KNOB 1]] 
 
 | Row | Values (default) | Notes |
 | --- | --- | --- |
-| **COLOR** | RED, RED INV, BLUE, BLUE INV, GREEN, GREEN INV (RED) | the screen's two colours; applies at once. RED is the default red ground and dark ink; RED INV red on black; BLUE white on blue; BLUE INV blue on white; GREEN dark on green; GREEN INV green on black |
+| **COLOR** | RED (default), RED INV, BLUE, BLUE INV, GREEN, GREEN INV, WANDERZIRKUS, NEON | Changes the display immediately. WANDERZIRKUS and NEON give each track its own colour. |
 | **SPEAKER EQ** | FLAT, LOWCUT, BASS+ (FLAT) | LOWCUT is a high-pass at about 110 Hz; BASS+ lifts about 220 Hz and adds bass harmonics for the small speaker |
 | **USB LEVEL** | MASTER, FIXED (MASTER) | whether USB follows the MASTER knob |
 | **USB AUDIO** | 2 CH, 10 CH MIX, 10 CH FX (2 CH) | standard build only; see *USB audio* |
@@ -43,7 +43,7 @@ Hold [[HOME]] (0.7 s) for the **MENU**. [[SELECT]] moves the cursor, [[KNOB 1]] 
 
 ### COLOR
 
-Six themes: each colour, then its inverse. [[KNOB 1]] steps back and on; [[OCT+]] steps on; both wrap. A device setting, saved when the menu closes. A colour chosen on an older Hortator stays the same.
+Red, blue and green each come with an inverse. From RED, turn [[KNOB 1]] one click left for NEON or two clicks left for WANDERZIRKUS. NEON uses a cyan scope trace and a lime playhead on a violet-black background. In both themes the selected track has the same colour in the header, mixer, step strip and session editor. Filled and outlined pads show the leader’s gates. An amber underline shows a pending edit. [[KNOB 1]] cycles in either direction and [[OCT+]] advances. Each FM-1 saves its choice when the menu closes.
 
 ### Knob acceleration (ACCEL)
 
@@ -68,4 +68,4 @@ When an audio block takes more than 85 % of its time (95 % before 1.0.0, so a su
 
 ## Start screen
 
-The start screen is a **CRT collapse**: the HortatoR logo squashed through five dithered frames into one white scan line that bursts sideways, in the chosen COLOR. The boot guard: a restart inside the first 30 s counts as a failed start, and two in a row enter the built-in bootloader.
+The start screen shows the full Wanderzirkus seal in the chosen COLOR. NEON adds a pink offset behind the cyan seal. ABOUT shows the full seal alongside the animated meter. On a restart inside the first 30 s, the boot guard counts a failed start. Two in a row enter the built-in bootloader.

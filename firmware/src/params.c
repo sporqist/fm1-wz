@@ -140,7 +140,7 @@ static const param_desc_t GP[G_COUNT] = {
     [G_SYNC] = PE("SYNC", N_SYNC, 0),
     [G_ROUTE] = PE("ROUT", N_ROUTE, 0),
     [G_INFO] = PD("CPU", F_INT, 0, 0, 0),
-    [G_SLOT] = {"SLOT", F_ENUM, 1, 4, 1, N_SLOT, 0},
+    [G_SLOT] = {"SLOT", F_ENUM, UNIT_NONE, 1, 4, 1, N_SLOT},
     [G_NAME] = PE("NAME", N_DASH, 0),
     [G_LOAD] = PE("LOAD", N_GO, 0),
     [G_SAVE] = PE("SAVE", N_GO, 0),
@@ -180,14 +180,14 @@ static const param_desc_t GP_ACT[8] = {PE("CLR*", N_GO, 0), PE("INIT*", N_GO, 0)
                                        PE("THRU", N_ONOFF, 0), PE("QUANT", N_QUANT, 0)};
 
 /* RESON STRCT on CHORD: the chord type, 0..127 split evenly over N_RCHORD (reson.c rs_chord) */
-static const param_desc_t RS_CHORD_DESC = {"CHORD", F_INT, 0, 127, 0, N_RCHORD, 0};
+static const param_desc_t RS_CHORD_DESC = {"CHORD", F_INT, UNIT_NONE, 0, 127, 0, N_RCHORD};
 
 /* the INSERT's A B C as its TYPE names them (Skiff 1.3, from Felucca 1.5; insert.c): the drives, CRUSH, the swept
  * ones; OFF: TP's A B C */
-#define PU(l, f, df, n, u) {l, f, 0, 127, df, n, u}
+#define PU(l, f, df, n, u) {l, f, u, 0, 127, df, n}
 static const param_desc_t INS_DESC[3][3] = {
     {PU("DRIVE", F_PCT, 64, 0, 0), PU("TONE", F_CUTOFF, 96, 0, 0), PU("LEVEL", F_DB, 96, 0, 0)},
-    {PU("BITS", F_INT, 64, N_IBITS, 0), PU("RATE", F_INT, 96, N_IRATE, "Hz"), PU("LPF", F_CUTOFF, 96, 0, 0)},
+    {PU("BITS", F_INT, 64, N_IBITS, 0), PU("RATE", F_INT, 96, N_IRATE, UNIT_HZ), PU("LPF", F_CUTOFF, 96, 0, 0)},
     {PU("RATE", F_LFOHZ, 64, 0, 0), PU("DEPTH", F_PCT, 96, 0, 0), PU("FDBK", F_PCT, 96, 0, 0)},
 };
 #undef PU
@@ -271,7 +271,7 @@ static const char *lfo_dest_label(const track_t *t, int32_t dest)
 }
 
 /* value string (<= 5 chars) and unit for a parameter value */
-static void param_format(const param_desc_t *d, int32_t v, char *val, const char **unit)
+static void param_format_track(const track_t *track, const param_desc_t *d, int32_t v, char *val, const char **unit)
 {
     *unit = "";
     switch (d->fmt) {
@@ -292,11 +292,11 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         *unit = "%";
         break;
     case F_TIME:
-        fmt_ms10(val, unit, TIME_MS_X10[v & 127]);
+        fmt_ms10(val, unit, time_ms_x10_at(v & 127));
         break;
     case F_LRATE1:
     case F_LRATE2: {                                  /* by the LFO's RATE MODE (its MODE knob, OCT+) */
-        uint32_t mode = (uint32_t)clamp(TSEL->p[(d->fmt == F_LRATE1 ? P_LFO1 : P_LFO2) + LF_MODE], 0, 2), k = (uint32_t)clamp(v, 0, 127);
+        uint32_t mode = (uint32_t)clamp(track->p[(d->fmt == F_LRATE1 ? P_LFO1 : P_LFO2) + LF_MODE], 0, 2), k = (uint32_t)clamp(v, 0, 127);
         if (mode == LM_SYNC) {
             str_cpy(val, N_LSYNC[k * 17u / 128u], 6);
         } else if (mode == LM_HZ) {                    /* "0.02" .. "9.99", "10.0" .. "40.0" (with the leading 0) */
@@ -316,10 +316,10 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
     }
     case F_SLOT:                                      /* "3/16": the selected track's SET's samples (dm_sample.c) */
     case F_LSLOT:
-        smp_slot_text((uint32_t)TSEL->p[d->fmt == F_SLOT ? P_E4 : P_LSET], v, val);
+        smp_slot_text((uint32_t)track->p[d->fmt == F_SLOT ? P_E4 : P_LSET], v, val);
         break;
     case F_LDEST:                                     /* the selected track's knob, by its label */
-        str_cpy(val, lfo_dest_label(TSEL, v), 6);
+        str_cpy(val, lfo_dest_label(track, v), 6);
         break;
     case F_LPHASE:
         fmt_int(val, (int32_t)clamp(v, 0, 127) * 360 / 128);
@@ -330,7 +330,7 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         fmt_int(val + str_len(val), clamp(v, 0, 127) / 12 - 1);
         break;
     case F_RDECAY:
-        fmt_ms10(val, unit, RS_T60_MS10[clamp(v, 0, 127)]);
+        fmt_ms10(val, unit, rs_t60_ms10_at(clamp(v, 0, 127)));
         break;
     case F_SRR:                                       /* SRR: OFF, the held rate (insert.c srr_period) */
         if (v <= 0) {
@@ -347,7 +347,7 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         }
         break;
     case F_FDEC:                                      /* FILTER DECAY: 5 ms .. 2 s (filter.c flt_dec_idx) */
-        fmt_ms10(val, unit, TIME_MS_X10[flt_dec_idx(v)]);
+        fmt_ms10(val, unit, time_ms_x10_at(flt_dec_idx(v)));
         break;
     case F_CTHR: {                                    /* whole dB from -10 down (the column fits "-24 dB") */
         int32_t d = comp_thr_dbx10(v);
@@ -394,7 +394,7 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         if (v <= 0) {
             str_cpy(val, "OFF", 6);
         } else {
-            fmt_fix(val, LEVEL_DB_X10[v], 1);
+            fmt_fix(val, (v - 112) * 5, 1);
             *unit = "dB";
         }
         break;
@@ -410,8 +410,8 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         break;
     case F_ENUM:
         str_cpy(val, d->names[v < d->min ? d->min : v > d->max ? d->max : v], 6);
-        if (d->unit)
-            *unit = d->unit;
+        if (param_unit(d))
+            *unit = param_unit(d);
         break;
     case F_BPM:
         fmt_int(val, v);
@@ -436,10 +436,15 @@ static void param_format(const param_desc_t *d, int32_t v, char *val, const char
         } else {
             fmt_int(val, v);
         }
-        if (d->unit)
-            *unit = d->unit;
+        if (param_unit(d))
+            *unit = param_unit(d);
         break;
     }
+}
+
+static void param_format(const param_desc_t *d, int32_t v, char *val, const char **unit)
+{
+    param_format_track(TSEL, d, v, val, unit);
 }
 
 /* PROB of a step (step_t.cond). The knob runs 0 %, 5 % .. 100 % (positions 0..20), 1-SHOT (21), then A/B

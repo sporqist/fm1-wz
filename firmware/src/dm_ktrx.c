@@ -35,7 +35,10 @@ static uint32_t ktrx_tau(uint32_t tau0, int32_t d16, uint32_t floor)
 }
 /* a Q31 envelope falling by 1 / tau each sample, the step Q32 (DECAY_K's Q16 is too coarse past ~0.2 s; Q31 keeps
  * the step's truncation below 0.1 % down to -40 dB, and its stall below the voice's end) */
-static inline void ktrx_fall(uint32_t *e, uint32_t d32) { *e -= (uint32_t)(((uint64_t)*e * d32) >> 32); }
+static inline __attribute__((always_inline)) void ktrx_fall(uint32_t *e, uint32_t d32)
+{
+    *e -= (uint32_t)(((uint64_t)*e * d32) >> 32);
+}
 
 /* CLIP's output gain, Q12, at 64, 72 .. 120, 127 (measured: the body's level re CLIP 0 over the clip's own) */
 static const uint16_t KTRX_CLIPG[9] = {4096, 4710, 4874, 5038, 5202, 5325, 5366, 5120, 3973};
@@ -77,27 +80,33 @@ static void ktrx_trigger(track_t *t, dvoice_t *v)
     k->k_n = dk(27 + (nz > 64 ? (nz - 64) * 33 / 80 : 0));   /* tau 3 ms, doubling every 32 above 64 */
 }
 
+static __attribute__((noinline)) int32_t ktrx_noise_lp(dvoice_t *v)
+{
+    const tsvf_t c = {v->c[0].a1, v->c[0].a2, v->c[0].a3};
+    return tsvf_lp(&c, dnoise(v), &v->f[0], &v->f[1]);
+}
+
 static void ktrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     ktrx_t *k = &v->ms.kt;
-    uint32_t i, tt = v->t;
-    int32_t hl = 0;
+    uint32_t i, tt = v->t, ph = v->ph[0];
+    uint32_t amp = k->e_amp, sweep = k->e_r, da = k->d_amp, dr = k->d_ramp;
+    int32_t vel = vel_gain(v), last = v->last;
     (void)t;
     for (i = 0; i < n; i++, tt++) {
-        uint32_t inc = k->inc0 + (uint32_t)(((uint64_t)k->inc_r * k->e_r) >> 31) +   /* (exact: a long SWEEP drifts
+        uint32_t inc = k->inc0 + (uint32_t)(((uint64_t)k->inc_r * sweep) >> 31) +   /* (exact: a long SWEEP drifts
                                                          * on a truncated product) */
                        (k->inc_d >> 12) * (uint32_t)(k->e_d >> 12) + (k->inc_f >> 12) * (uint32_t)(v->env[2] >> 12);
-        uint32_t ph = v->ph[0];
         int32_t body = -sine_i(ph), y;
         if (k->sub) {                                   /* SUB: 1/2, 3/2, 5/2 x the pitch, locked to the body */
-            hl = mulq15(k->sub, env_q15(k->e_h));
+            int32_t hl = mulq15(k->sub, env_q15(k->e_h));
             body += mulq15(sine_i(k->ph_h + KTRX_RAD(1.2)) + (sine_i(3u * k->ph_h + KTRX_RAD(0.75)) >> 2) +
                            mulq15(sine_i(5u * k->ph_h + KTRX_RAD(0.95)), 1638), hl);
             k->ph_h += inc >> 1;
             k->e_h = mulq16(k->e_h, KTRX_K_SUB);
         }
-        v->ph[0] = ph + inc;
-        if (v->ph[0] < ph)
+        ph += inc;
+        if (ph < inc)
             k->first = 0;                               /* the first cycle is over */
         y = mulq15(body, KTRX_AMP);
         if (k->th && !k->first)                         /* CLIP: a hard clip, its gain */
@@ -107,7 +116,7 @@ static void ktrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
             y = mulq15(y, 32767 - k->punch) + mulq15(sv, k->punch);
             k->e_s = mulq16(k->e_s, KTRX_K_PUNCH);
         }
-        y = mulq15(y, (int32_t)(k->e_amp >> 16));
+        y = mulq15(y, (int32_t)(amp >> 16));
         if (k->e_a >= ENV_END) {                        /* the start (the fade-in outlasts the rest) */
             y = mulq15(y, 32767 - env_q15(k->e_a));
             if (k->e_t >= ENV_END) {                    /* the transient, starting downwards */
@@ -117,21 +126,25 @@ static void ktrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
             }
             k->e_a = mulq16(k->e_a, KTRX_K_ATK);
             k->e_d = mulq16(k->e_d, KTRX_K_DROP);
-            env_step(v, 2);
+            v->env[2] = mulq16(v->env[2], v->k[2]);
         }
         if (k->e_n >= ENV_END) {                        /* NOISE */
-            int32_t bp, hp, nl = dsvf_tick(&v->c[0], dnoise(v), &v->f[0], &v->f[1], &bp, &hp);
+            int32_t nl = ktrx_noise_lp(v);
             y += mulq15(mulq15(nl, k->nlev), env_q15(k->e_n)) * 2;
             k->e_n = mulq16(k->e_n, k->k_n);
         }
-        y = KTRX_GAIN(mulq15(mulq15(y, vel_gain(v)), VOICE_FS));   /* dm_put, the gain after (no clip) */
+        y = KTRX_GAIN(mulq15(mulq15(y, vel), VOICE_FS));   /* dm_put, the gain after (no clip) */
         out[i] += y;
-        v->last = y;
-        ktrx_fall(&k->e_amp, k->d_amp);
-        ktrx_fall(&k->e_r, k->d_ramp);
+        last = y;
+        ktrx_fall(&amp, da);
+        ktrx_fall(&sweep, dr);
     }
     v->t = tt;
-    if (k->e_amp < (ENV_END << 7) && k->e_a < ENV_END && k->e_n < ENV_END)
+    v->last = last;
+    v->ph[0] = ph;
+    k->e_amp = amp;
+    k->e_r = sweep;
+    if (amp < (ENV_END << 7) && k->e_a < ENV_END && k->e_n < ENV_END)
         dm_end(v);
 }
 

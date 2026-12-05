@@ -123,6 +123,7 @@ static void sim_mark(uint32_t off, uint32_t n)
         sim_dirty[s / 32u] |= 1u << (s % 32u);
 }
 
+#include "lcd_stream_host.h"
 #include "../firmware/src/gfx.c"
 #include "../firmware/src/core.h"
 #include "../firmware/src/dsp.c"

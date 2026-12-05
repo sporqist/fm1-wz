@@ -737,6 +737,10 @@ static int proj_writeback(void) { return proj_writeback_g(0); }
  * bit (BLE: OFF, BOTH: USB) */
 static int16_t g_loaded(uint32_t i, int32_t v)
 {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (i == G_CLOCK && session_clock_pinned)
+        return song.g[G_CLOCK];
+#endif
     if (i == G_CLOCK && (v < 0 || v > GP[i].max))
         return 0;
     if (i == G_SYNC)
@@ -1362,6 +1366,9 @@ static __attribute__((noinline)) int proj_cue_apply(void)
     } else {
         cue.done |= CUE_SW_VAR;                       /* a copy: the live steps are the new variation's */
     }
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (session_steps_on) session_steps_copy();
+#endif
     var_cur = (uint8_t)cue.stg_var;
     cue.last[s] = (uint8_t)cue.stg_var;
     cue.stg = STG_NONE;
@@ -1702,6 +1709,9 @@ static int cue_queue(uint32_t qs, uint32_t qv)
         return r;
     }
     fm1_irq_off();
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (!++session_cue_stamp) ++session_cue_stamp;
+#endif
     cue.q_slot = (uint8_t)qs;
     cue.q_var = (uint8_t)qv;
     fm1_irq_on();
@@ -1736,6 +1746,9 @@ static int cue_slot(uint32_t s)
         return r;
     }
     if (cue.q_slot == s + 1u) {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+        if (!cue.now && !++session_cue_stamp) ++session_cue_stamp;
+#endif
         cue.now = 1;                                  /* again: at the next step */
         return 0;
     }
@@ -1759,6 +1772,9 @@ static int cue_var(uint32_t v)
         return r;
     }
     if (cue.q_var == v + 1u) {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+        if (!cue.now && !++session_cue_stamp) ++session_cue_stamp;
+#endif
         cue.now = 1;
         return 0;
     }
@@ -1893,20 +1909,23 @@ static void learn_save(void)
  * reads as no user preset; a slot that is not used 1 / 3 or names no model is empty, its knobs are put inside the
  * model's ranges, its FX inside theirs. A storage.c save is two copies and a commit record: a power cut keeps the last
  * record whole */
-static void upr_write(void)                         /* the bank to flash: now when stopped, else at the next STOP */
+static int upr_write(void)                          /* the bank to flash: now when stopped, else at the next STOP */
 {
     if (transport_busy()) {
         upr_pending = 1;
-        return;
+        return 0;
     }
     upr_pending = 0;
 #if FELUCCA_FLASH
     if (!flash_ok)
-        return;
+        return 0;
     upr.magic = UPR_MAGIC;
-    if (st_save(OBJ_UPRESET0 + 1u, &upr, sizeof upr))
+    if (st_save(OBJ_UPRESET0 + 1u, &upr, sizeof upr)) {
         ui_message("SAVE ERROR");
+        return -1;
+    }
 #endif
+    return 0;
 }
 /* t's voice and FX (presets.c UPR_FX) into user slot (0..95, over what it holds): in the list at once, in flash as
  * upr_write. 0, -1 a bad slot. The knobs as set: while MOTION plays the track, its base (motion.c), not the value motion
@@ -1919,8 +1938,12 @@ static int preset_user_save(uint32_t slot, const track_t *t)
         return -1;
     for (id = 0; id < P_COUNT; id++)                /* motion's base, a lock's value under it (motion.c) */
         kv[id] = k < NTRK ? motion_rest(k, id) : t->p[id];
+    upr_slot_t previous = upr.s[slot];
     upr_set(slot, (uint32_t)t->p[P_MODEL], kv);
-    upr_write();
+    if (upr_write() < 0) {
+        upr.s[slot] = previous;
+        return -1;
+    }
     return 0;
 }
 static void preset_user_delete(uint32_t slot)       /* user slot emptied (tracks loaded from it keep their knobs) */
@@ -2293,9 +2316,30 @@ static void project_rename(uint32_t slot, const char *name)   /* only the name; 
 /* PLAY on SONG (main loop): the rows' slots -> chain.src, armed; the ISR starts it (seq_start). 0 armed, 1 no rows,
  * 2 busy, 3 + s slot s empty. A slot's steps are safe as stored (step_fire bounds PROB and RATCH); its timing is put
  * inside the ranges, a broken motion plays none */
+/* Bind a validated set of pattern rows. The follower's session copies may
+ * occupy a different RAM cache slot from the leader's original slot. */
+static void chain_bind(unsigned used, const uint8_t *map)
+{
+    uint32_t i, k, j;
+    for (i = 0; i < 4u; i++)
+        if ((used >> i) & 1u) {
+            unsigned physical = map ? map[i] : i;
+            const project_t *p = &proj_slot[physical];
+            chain_src_t *d = &chain.src[i];
+            d->m = lk_valid(&lk_slot[physical], i) ? &lk_slot[physical] : CHAIN_EMPTY_BANK;
+            for (k = 0; k < NTRK; k++) {
+                d->step[k] = p->t[k].step;
+                d->model[k] = (uint8_t)p->t[k].p[P_MODEL];
+                for (j = 0; j < 4u; j++) {
+                    uint32_t id = CHAIN_TIMING[j];
+                    d->timing[k][j] = (int16_t)clamp(p->t[k].p[id], TP[id].min, TP[id].max);
+                }
+            }
+        }
+}
 static uint32_t chain_prepare(void)
 {
-    uint32_t i, k, j, used = 0;
+    uint32_t i, used = 0;
     if (transport_busy() || chain_busy())
         return 2;
     if (!chain.cfg.count || !chain_valid(&chain.cfg))
@@ -2307,20 +2351,7 @@ static uint32_t chain_prepare(void)
         used |= 1u << s;
     }
     fm1_irq_off();
-    for (i = 0; i < 4u; i++)
-        if ((used >> i) & 1u) {
-            const project_t *p = &proj_slot[i];
-            chain_src_t *d = &chain.src[i];
-            d->m = lk_valid(&lk_slot[i], i) ? &lk_slot[i] : &LK_NONE;
-            for (k = 0; k < NTRK; k++) {
-                d->step[k] = p->t[k].step;
-                d->model[k] = (uint8_t)p->t[k].p[P_MODEL];
-                for (j = 0; j < 4u; j++) {
-                    uint32_t id = CHAIN_TIMING[j];
-                    d->timing[k][j] = (int16_t)clamp(p->t[k].p[id], TP[id].min, TP[id].max);
-                }
-            }
-        }
+    chain_bind(used, 0);
     chain.armed = 1;
     fm1_irq_on();
     transport_req = 1;

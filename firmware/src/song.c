@@ -23,7 +23,12 @@ typedef struct {                           /* a slot as its rows play it */
     uint8_t model[NTRK];                   /* its models: another model now = its P_E events skipped (motion.c) */
 } chain_src_t;
 static const uint8_t CHAIN_TIMING[4] = {P_SLEN, P_SDIV, P_SSWING, P_SRC};
+#if FELUCCA_HEADPHONE_AUDIO
+#define CHAIN_EMPTY_BANK ((const lk_bank_t *)0)
+#else
 static const lk_bank_t LK_NONE;
+#define CHAIN_EMPTY_BANK (&LK_NONE)
+#endif
 static const char NAME_SET[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/#+";
 static struct {
     chain_config_t cfg;                    /* the song (the project's) */
@@ -66,8 +71,28 @@ static void name_set(char *d, const char *s)      /* d: NAME_LEN + 1 bytes, 0-pa
 }
 
 /* ---- the ISR (seq.c) */
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+/* While sharing, the panel edits trk[].step immediately. The sequencer reads
+ * the step version that has reached both players' presentation deadline. */
+/* Only a host reads the delayed step grid. Only a guest needs to retain
+ * its personal lock bank for leaving the session. */
+static union {
+    step_t host_steps[NTRK][NSTEP];
+    lk_bank_t guest_locks;
+} session_memory __attribute__((section(".pool")));
+#define session_steps session_memory.host_steps
+static uint8_t session_steps_on, session_clock_pinned;
+static void session_steps_copy(void)
+{
+    for (unsigned k = 0; k < NTRK; ++k)
+        memcpy(session_steps[k], trk[k].step, sizeof trk[k].step);
+}
+#endif
 static const step_t *seq_steps(const track_t *t)   /* the steps a track plays: a song's row, else its own */
 {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (session_steps_on && !chain.running) return session_steps[t - trk];
+#endif
     return chain.running ? chain.src[chain.slot].step[t - trk] : t->step;
 }
 #define B24_WRAP 768u                              /* a multiple of 24 and of every division's two steps in 1/24 beats */
@@ -118,7 +143,7 @@ static void chain_apply(uint32_t x)                /* row chain.row starts x sam
     chain.slot = chain.cfg.row[chain.row].slot;
     chain.left = chain.cfg.row[chain.row].repeat;
     s = &chain.src[chain.slot];
-    mo.src = s->m ? s->m : &LK_NONE;
+    mo.src = s->m ? s->m : CHAIN_EMPTY_BANK;
     mo.model = s->model;
     for (k = 0; k < NTRK; k++) {
         lock_release(k);                           /* the last row's locks and motion off (motion.c) */

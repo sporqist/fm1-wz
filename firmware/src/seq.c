@@ -8,6 +8,9 @@
  * before each block (events_block). Grids (grids.c) runs on its own 1/32 clock and plays the tracks whose SRC
  * is one of its channels. KEYS (seq_mode 3): the keys play the selected track chromatically (keys_on). */
 static volatile uint8_t transport_req;   /* 1 start, 2 stop (from the UI) */
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static volatile uint8_t session_quiet;
+#endif
 static volatile uint8_t fill_on;         /* REC held off SEQ (ui_input.c rec_fill): FILL steps play, !FILL ones not */
 static volatile uint8_t panic_req;       /* bit per track: cut its voices */
 #if FELUCCA_BLE
@@ -450,12 +453,66 @@ static uint32_t rec_hit(track_t *t, uint32_t vel)
     return idx;
 }
 
-static void input_hit(track_t *t, uint32_t vel)
+enum { LIVE_HIT, LIVE_PITCH, LIVE_KEY, LIVE_GLIDE, LIVE_RELEASE, LIVE_KEY_OFF, LIVE_CUE, LIVE_STEP, LIVE_KNOB, LIVE_GLOBAL, LIVE_PERF, LIVE_LOCK, LIVE_MOTION, LIVE_SOLO, LIVE_FILL, LIVE_BAR_MUTE };
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt, uint32_t owner);
+#else
+#define session_enqueue(action, track, vel, nt, owner) 0
+#endif
+
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static int session_control(unsigned action, unsigned track, unsigned id, int value, unsigned record);
+static int session_value(unsigned action, unsigned track, unsigned id, int value);
+#else
+#define session_control(action, track, id, value, record) 0
+#define session_value(action, track, id, value) (value)
+#endif
+
+/* A live input records at the player's press. Both synths subsequently apply
+ * the same voice operation with the same hold/release identity. */
+static void live_voice(unsigned action, track_t *t, unsigned vel, int nt, uint32_t owner)
+{
+    if (action >= LIVE_RELEASE) {
+        if (action == LIVE_KEY_OFF && DMODELS[t->model % NMODELS].gate && !t->gate_n)
+            acid_gate_off(t);
+        smpl_release(owner);
+        return;
+    }
+    const dmodel_t *m = trk_model(t);
+    uint32_t age = dvage;
+    if (action == LIVE_GLIDE && m->gate) {
+        model_follow(t);
+        dvoice_t *v = &t->v[0];
+        if (v->active && (v->x[2] & 1) && !t->gate_n) {
+            t->nt = (int8_t)nt;
+            v->vel = (uint8_t)vel;
+            m->glide(t, v);
+            t->slide_in = 0;
+            return;
+        }
+    }
+    drum_play(t, vel, nt);
+    if (m->gate) {
+        t->gate_n = action < LIVE_KEY ? hit_gate_len(t) : 0;
+        t->slide_in = 0;
+    }
+    if (owner) smpl_hold(t, owner, age);
+}
+
+static void live_input(unsigned action, track_t *t, unsigned vel, int nt, uint32_t owner)
+{
+    if (!session_enqueue(action, trk_index(t), vel, nt, owner))
+        live_voice(action, t, vel, nt, owner);
+}
+
+static void input_hit_held(track_t *t, uint32_t vel, uint32_t owner)
 {
     if (((song.rec >> trk_index(t)) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED())
         rec_hit(t, vel);
-    drum_hit(t, vel);
+    live_input(LIVE_HIT, t, vel, 0, owner);
 }
+
+static void input_hit(track_t *t, uint32_t vel) { input_hit_held(t, vel, 0); }
 
 /* KEYS (spec §5; ui.c keys_mode, song.seq_mode 3): the 27 keys a chromatic keyboard of the selected track, F3 = NOTE 53
  * at octave 0 (song.octave -2..+2). kz: the key sounding + 1 (0 none) and its track; live record (Task 2): rec 1 while
@@ -486,9 +543,7 @@ static volatile uint8_t keys_chop_n;                /* .. a count of them (a new
 static __attribute__((noinline)) void keys_off(void)
 {
     track_t *t = &trk[kz.trk % NTRK];
-    if (DMODELS[t->model % NMODELS].gate && t->gate_n == 0u)
-        acid_gate_off(t);
-    smpl_release(SH_KEYS);                             /* (a SAMPLE note the key held) */
+    live_input(LIVE_KEY_OFF, t, 0, 0, SH_KEYS);
     kz.key = 0;
     kz.rec = 0;
 }
@@ -546,7 +601,6 @@ static __attribute__((noinline)) void keys_tie(void)
 static __attribute__((noinline)) void keys_on(uint32_t key)
 {
     track_t *t = TSEL;
-    const dmodel_t *m = trk_model(t);
     int32_t nt;
     int legato = kz.key && kz.trk == song.sel;
     if (!keys_note(t, key, &nt))
@@ -561,23 +615,7 @@ static __attribute__((noinline)) void keys_on(uint32_t key)
         keys_rec(t, nt, legato);                       /* live record (spec §6) */
     else
         kz.rec = 0;
-    if (m->gate) {
-        dvoice_t *v = &t->v[0];
-        model_follow(t);
-        if (legato && v->active && (v->x[2] & 1) && t->gate_n == 0u) {
-            t->nt = (int8_t)nt;
-            v->vel = 100;                              /* glide reads it: no accent */
-            m->glide(t, v);
-        } else {
-            drum_play(t, 100u, nt);
-        }
-        t->gate_n = 0;
-        t->slide_in = 0;
-    } else {
-        uint32_t a = dvage;
-        drum_play(t, 100u, nt);
-        smpl_hold(t, SH_KEYS, a);                      /* a SAMPLE note with SUS: held while the key is */
-    }
+    live_input(legato ? LIVE_GLIDE : LIVE_KEY, t, 100, nt, SH_KEYS);
     t->key_nt = (int8_t)nt;
     kz.key = (uint8_t)(key + 1u);
     kz.trk = song.sel;
@@ -587,6 +625,14 @@ static void keyboard_block(void)
 {
     uint32_t cur = fm1_in.notes, ch = cur ^ kb_prev, i, key;
     kb_prev = cur;
+#if FELUCCA_BLE
+    /* A guest's editor owns its presses through release, even if it exits
+     * with a key held. Previously sounding notes still get their release. */
+    static uint32_t session_keys;
+    if (song.seq_mode == 4u) session_keys |= ch & cur;
+    ch &= ~session_keys;
+    session_keys &= cur;
+#endif
     for (key = 0; key < 27u; key++) {                     /* PERFORM (perform.c): a key pressed with FX held is the layer's
                                                      * until let go: its effect, no note, no MIDI, nothing recorded */
         uint32_t bit = 1u << key;
@@ -599,7 +645,7 @@ static void keyboard_block(void)
                     ml_kb_hit |= bit;                   /* MIDI LEARN: the key picks its effect (ui_learn.c), plays
                                                          * none (its release: perf_press of an effect not held) */
                 else
-                    perf_key_down(key);                 /* (a rate key: REPEAT STEP's rate) */
+                    if (!session_enqueue(LIVE_PERF, 0, key, 0, 1)) perf_key_down(key);                 /* (a rate key: REPEAT STEP's rate) */
                 ch &= ~bit;
             } else if (fm1_in.buttons & mute_mask) {   /* GLO held: the MUTE screen's until let go (ui_input.c
                                                          * glo_input takes kb_mute_hit): no note, no MIDI */
@@ -609,7 +655,7 @@ static void keyboard_block(void)
             }
         } else if (kb_layer & bit) {
             kb_layer &= ~bit;
-            perf_press(perf_key(key), 0);
+            if (!session_enqueue(LIVE_PERF, 0, key, 0, 0)) perf_press(perf_key(key), 0);
             ch &= ~bit;
         } else if (kb_mute & bit) {
             kb_mute &= ~bit;
@@ -642,16 +688,14 @@ static void keyboard_block(void)
             note = 60u;
         }
         if ((cur >> k) & 1u) {
-            uint32_t a = dvage;
-            input_hit(&trk[i], 100u);
-            smpl_hold(&trk[i], SH_PAD | i, a);          /* a SAMPLE note with SUS: held while the pad is */
+            input_hit_held(&trk[i], 100u, SH_PAD | i);
             midi_out_event(0x09u | (0x90u | mc) << 8 | note << 16 | 100u << 24);
 #if FELUCCA_BLE
             bt_midi_out_isr(0x09u | (0x90u | mc) << 8 | note << 16 | 100u << 24);   /* (bt_midi.c: the BLE device, MIDI
                                                      * mode) */
 #endif
         } else {
-            smpl_release(SH_PAD | i);
+            live_input(LIVE_RELEASE, &trk[i], 0, 0, SH_PAD | i);
             midi_out_event(0x08u | (0x80u | mc) << 8 | note << 16);
 #if FELUCCA_BLE
             bt_midi_out_isr(0x08u | (0x80u | mc) << 8 | note << 16);
@@ -675,16 +719,12 @@ static void learn_block(void);
 
 /* ROUT SEL / TRACK: a hit of t at velocity vel, note nt from C4 (as the KEYS play a drum); an armed track keeps the
  * note on the step it records. A gated model's (ACID) gate closes after GATE, as drum_hit's */
-static __attribute__((noinline)) void midi_play(track_t *t, uint32_t vel, int32_t nt)
+static __attribute__((noinline)) void midi_play(track_t *t, uint32_t vel, int32_t nt, uint32_t owner)
 {
     nt = clamp(nt, NT_MIN, NT_MAX);
     if (((song.rec >> trk_index(t)) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED())
         t->step[rec_hit(t, vel) % NSTEP].nt = (int8_t)nt;
-    drum_play(t, vel, nt);
-    if (trk_model(t)->gate) {
-        t->gate_n = hit_gate_len(t);
-        t->slide_in = 0;
-    }
+    live_input(LIVE_PITCH, t, vel, nt, owner);
 }
 
 static void midi_block(void)
@@ -717,30 +757,24 @@ static void midi_block(void)
             continue;                               /* a learned note (any channel): its action, no drum */
         if (st != 0x90u || !d2) {                   /* note-offs: one-shots ignore them; a SAMPLE note with SUS */
             if (st == 0x80u || st == 0x90u)         /* the note held ends */
-                smpl_release(SH_MIDI | ch << 8 | d1);
+                live_input(LIVE_RELEASE, &trk[0], 0, 0, SH_MIDI | ch << 8 | d1);
             continue;
         }
         if (song.g[G_ROUTE] == RT_TRACK) {          /* channel 1..8: track 1..8, pitched */
             if (ch < NTRK) {
-                uint32_t a = dvage;
-                midi_play(&trk[ch], d2, (int32_t)d1 - 60);
-                smpl_hold(&trk[ch], SH_MIDI | ch << 8 | d1, a);
+                midi_play(&trk[ch], d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1);
             }
             continue;
         }
         if (ch != drum_ch())
             continue;
         if (song.g[G_ROUTE] == RT_SEL) {            /* the selected track, pitched */
-            uint32_t a = dvage;
-            midi_play(TSEL, d2, (int32_t)d1 - 60);
-            smpl_hold(TSEL, SH_MIDI | ch << 8 | d1, a);
+            midi_play(TSEL, d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1);
             continue;
         }
         for (i = 0; i < NTRK; i++)
             if ((uint32_t)trk[i].p[P_NOTE] == d1) {
-                uint32_t a = dvage;
-                input_hit(&trk[i], d2);
-                smpl_hold(&trk[i], SH_MIDI | ch << 8 | d1, a);
+                input_hit_held(&trk[i], d2, SH_MIDI | ch << 8 | d1);
             }
     }
 }

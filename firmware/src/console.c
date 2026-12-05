@@ -217,6 +217,11 @@ static void con_status(void)
     con_kv("batt_raw", song.batt_raw);
     con_kv("bpm", song.g[G_BPM]);
     con_kv("playing", song.playing);
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
+    con_kv("session", ws.mode); /* 0 closed, 1 host, 2 join */
+    con_kv("session_ready", ws.mode == WS_SHARE ? live.active : replica.ready);
+    con_kv("headset", headphone_audio_active());
+#endif
     con_kv("boots", (int32_t)felucca_dbg.boots);
     con_kv("usb_resets", (int32_t)usb.resets);
     con_kv("usb_sof", (int32_t)usb.sof_seen);
@@ -314,15 +319,58 @@ static void con_fml(void)                              /* FM-Link: what the engi
     con_kv("bt store writes failed", bt_st.fails);
 }
 #endif
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
+#include "console_session.c"
+#endif
 static void con_exec(const char *p)
 {
     if (con_word(&p, "help") || con_word(&p, "?")) {
-        con_puts("status  dbg  crash  params  memr ADDR [LEN]  flr OFF [LEN]  bench yes  uboot yes\r\n");
+        con_puts("status  dbg  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
+        con_puts("session info | host | browse | peers | join PEER_ID | play | stop\r\n");
+#endif
+#if !FELUCCA_COMPACT_DIAGNOSTICS
+        con_puts("bench yes\r\n");
+#endif
 #if FELUCCA_BLE && BLE_CONSOLE
         con_puts("ble [start | scan | list | stop]: Bluetooth status and tests (the page: MENU > BLUETOOTH)  "
                  "fml: FM-Link\r\n");
 #endif
     }
+#if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
+    else if (con_word(&p, "session"))
+        con_session(p);
+    else if (con_word(&p, "phones")) {
+        if (!*p) {
+            con_puts(headphone_radio_label()); con_puts("\r\n");
+            con_kv("packets", headphone_audio_packets());
+            con_kv("master_q12", song.master_q12);
+            con_kx("last_hci", headphone_radio_hci());
+            con_kv("speaker_with_bt", speaker_with_bt_headphones());
+            con_kv("local_dac_muted", dac_gain == 0);
+            con_kv("wired", jack_halves == JACK_HALVES);
+        } else if (con_word(&p, "stop") && !*p && btp.on) {
+            headphone_radio_stop();
+            con_puts("OK\r\n");
+        } else if (con_word(&p, "reconnect") && !*p && !safe_start && btp.on && headphone_radio_reconnect())
+            con_puts("OK\r\n");
+        else if (con_word(&p, "pair") && !*p && !safe_start && btp.on && headphone_radio_pair_last())
+            con_puts("OK\r\n");
+        else
+            con_puts("RECONNECT UNAVAILABLE\r\n");
+    }
+#endif
+#if FELUCCA_AUDIO_PROFILE
+    else if (con_word(&p, "sound")) {
+        if (con_word(&p, "start") && !*p)
+            audio_profile_start();
+        else if (con_word(&p, "stop") && !*p)
+            audio_profile_stop();
+        con_kv("halves", audio_profile.count);
+        con_kv("late", audio_profile.late);
+        con_kv("worst_us", audio_profile.max_us);
+    }
+#endif
     else if (con_word(&p, "status"))
         con_status();
     else if (con_word(&p, "dbg"))
@@ -331,6 +379,7 @@ static void con_exec(const char *p)
         con_crash();
     else if (con_word(&p, "params"))
         con_params();
+#if !FELUCCA_COMPACT_DIAGNOSTICS
     else if (con_word(&p, "bench")) {                   /* bench.c: the performance cases on this FM-1 */
         if (con_word(&p, "yes") && !safe_start)
             bench_start(con_bench_out);
@@ -340,6 +389,7 @@ static void con_exec(const char *p)
             con_puts("bench yes: the performance cases (tools/fm1_bench.py), ~4 min, the speaker silent; the "
                      "pattern in memory is lost: power-on state after (bench stop: end now; not in safe start)\r\n");
     }
+#endif
     else if (con_word(&p, "memr"))
         con_memr(p);
 #if FELUCCA_FLASH
@@ -366,7 +416,7 @@ static void con_exec(const char *p)
 
 static void cdc_task(void)                              /* main loop */
 {
-    if (bench_task(fm1_ms, con_bench_out, ui_say))     /* a BENCH run is over: the power-on state */
+    if (!FELUCCA_COMPACT_DIAGNOSTICS && bench_task(fm1_ms, con_bench_out, ui_say))     /* a BENCH run is over: the power-on state */
         ui.force = 1;
     if (cdc.dtr && !con.dtr_seen) {
         con_puts("\r\nFelucca ");

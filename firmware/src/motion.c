@@ -136,6 +136,10 @@ static __attribute__((noinline)) void motion_step(track_t *t, uint32_t s, uint32
     const lk_bank_t *m = mo.src ? mo.src : &mo.b;
     int on;
     moved = what & MS_REL ? (uint32_t)lock_release(k) : 0u;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (mo.model && !mo.src) /* A chain row with no saved motion or locks. */
+        goto done;
+#endif
     play = (m->on >> k) & 1u;
     if (play && (what & MS_MOT)) {
         if (!((mo.base_ok >> k) & 1u))
@@ -241,6 +245,7 @@ static void motion_capture(track_t *t, uint32_t id)
 }
 static void motion_set_play(uint32_t k, int on)   /* the MOTION page's PLAY */
 {
+    if (session_control(LIVE_MOTION, k, 0, on != 0, 0)) return;
     fm1_irq_off();
     if (on) {
         mo.b.on |= (uint8_t)(1u << k);
@@ -252,6 +257,7 @@ static void motion_set_play(uint32_t k, int on)   /* the MOTION page's PLAY */
 }
 static void motion_clear(uint32_t k)              /* track k's motion events gone (its locks kept), its knobs back */
 {
+    if (session_control(LIVE_MOTION, k, 0, 2, 0)) return;
     fm1_irq_off();
     motion_restore(k);
     lk_clear_track(&mo.b, k, LK_MOTION);
@@ -263,6 +269,7 @@ static void motion_clear(uint32_t k)              /* track k's motion events gon
 /* ---- parameter locks: the main loop (the IRQ guard taken here) */
 static void lock_set(uint32_t k, uint32_t s, uint32_t id, int32_t v)   /* track k's step s locks knob id at v */
 {
+    if (session_control(LIVE_LOCK, k, id, (int)((s << 8) | (uint8_t)v), 0)) return;
     fm1_irq_off();
     if (lk_put(&mo.b, lk_key(k, s, id), v, 1) < 0)
         mo.lfull = 1;                              /* the bank full: refused (LOCKS FULL) */

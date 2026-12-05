@@ -13,7 +13,7 @@
  * tracks (fx.c). Configuration as Streams' "globals" path, from our knobs; Streams drove an analog VCA with g
  * (unity 32767, 256 steps = 1.55 dB): comp_lin is that VCA in software. */
 #include "comp_tables.h"
-#ifndef COMP_LP_TABLE
+#if !FELUCCA_HEADPHONE_AUDIO && !defined(COMP_LP_TABLE)
 #define COMP_LP_TABLE COMP_LP_COEF               /* 44.1 kHz (tests/comp_fidelity.c sets Streams' 31,089 Hz table) */
 #endif
 #define COMP_UNITY 32767                         /* Streams kUnityGain */
@@ -31,17 +31,12 @@ static uint32_t comp_k16(int32_t v) { return (uint32_t)clamp(v, 0, 127) * 65535u
 
 /* Compressor::Configure, globals path, as Streams: attack, threshold, decay, amount (16 bit each). AMOUNT below
  * 32768 is the ratio (32767 = 1:1 .. 0 = the steepest), above it the adaptive makeup up to the limiter. */
-static void comp_configure_streams(uint32_t atk16, uint32_t thr16, uint32_t rel16, uint32_t amount, int knee,
-                                   comp_cfg_t *c)
+static void comp_configure_curve(uint32_t thr16, uint32_t amount, int knee, comp_cfg_t *c)
 {
-    uint32_t atk_t = atk16 * (128u + 128u + 99u) >> 16;              /* 0.1 ms .. 0.6 s */
-    uint32_t dec_t = 128u + 99u + (rel16 >> 8);                       /* 59 ms .. 5.8 s */
-    c->atk = COMP_LP_TABLE[atk_t];
-    c->dec = COMP_LP_TABLE[dec_t];
     c->soft = (uint8_t)(knee != 0);
     c->thr = (-1280 + 5 * (int32_t)(thr16 >> 8)) * 256;
     if (amount < 32768u) {                                           /* compression, no makeup */
-        c->ratio = COMP_RATIO[(32767u - amount) >> 7];
+        c->ratio = COMP_RATIO_BIAS + COMP_RATIO[(32767u - amount) >> 7];
         c->makeup = 0;
     } else {                                                         /* adaptive compression with makeup */
         int32_t knee_gain;
@@ -61,6 +56,16 @@ static void comp_configure_streams(uint32_t atk16, uint32_t thr16, uint32_t rel1
     }
 }
 
+#ifdef COMP_LP_TABLE
+static void comp_configure_streams(uint32_t atk16, uint32_t thr16, uint32_t rel16, uint32_t amount, int knee,
+                                   comp_cfg_t *c)
+{
+    c->atk = COMP_LP_TABLE[atk16 * 355u >> 16];
+    c->dec = COMP_LP_TABLE[227u + (rel16 >> 8)];
+    comp_configure_curve(thr16, amount, knee, c);
+}
+#endif
+
 /* RATIO knob -> Streams AMOUNT, lower half: 0 = 1:1 .. 127 = the steepest (continuous) */
 static uint32_t comp_ratio16(int32_t v) { return 32767u - (uint32_t)clamp(v, 0, 127) * 32767u / 127u; }
 
@@ -69,7 +74,13 @@ static uint32_t comp_ratio16(int32_t v) { return 32767u - (uint32_t)clamp(v, 0, 
 static void comp_configure(const comp_set_t *s, comp_cfg_t *c)
 {
     int32_t mk = clamp(s->mkup, 0, 127);
+#ifdef COMP_LP_TABLE
     comp_configure_streams(comp_k16(s->atk), comp_k16(s->thr), comp_k16(s->rel), comp_ratio16(s->rat), s->knee, c);
+#else
+    c->atk = COMP_KNOB_ATTACK[clamp(s->atk, 0, 127)];
+    c->dec = COMP_KNOB_RELEASE[clamp(s->rel, 0, 127)];
+    comp_configure_curve(comp_k16(s->thr), comp_ratio16(s->rat), s->knee, c);
+#endif
     if (mk >= 127) {
         c->makeup = -c->thr;
         c->ratio = 0;
@@ -105,14 +116,25 @@ static int32_t comp_log2(int32_t v)
     if (w >> 1)
         n += 1;
     u = n >= 8 ? u >> (n - 8) : u << (8 - n);                        /* into 256 .. 511 */
+#if FELUCCA_HEADPHONE_AUDIO
+    return n * 65536 + (int32_t)COMP_LOG2[u - 256u];
+#else
     return (n - 8) * 65536 + (int32_t)COMP_LOG2[u - 256u];
+#endif
 }
 
 /* Compressor::Exp2: the octave loops done as a shift (same value) */
 static int32_t comp_exp2(int32_t v)
 {
-    int32_t sh = v >> 16, f = v & 0xFFFF, a = (int32_t)COMP_EXP2[f >> 8], b = (int32_t)COMP_EXP2[(f >> 8) + 1];
+    int32_t sh = v >> 16, f = v & 0xFFFF, i = f >> 8;
+    int32_t a = COMP_EXP2[i];
+#if FELUCCA_HEADPHONE_AUDIO
+    int32_t b = i == 255 ? 65536 : COMP_EXP2[i + 1];  /* 131072 with the bias restored */
+    int32_t m = 65536 + a + ((b - a) * (f & 0xFF) >> 8);
+#else
+    int32_t b = COMP_EXP2[i + 1];
     int32_t m = a + ((b - a) * (f & 0xFF) >> 8);
+#endif
     return sh >= 0 ? m << sh : m >> -sh;
 }
 
@@ -234,7 +256,7 @@ static int32_t comp_thr_dbx10(int32_t v)          /* THRSH in 0.1 dB, rounded (S
 /* RATIO as the column shows it: "3.9" ":1" */
 static void comp_ratio_text(int32_t v, char *val, const char **unit)
 {
-    int32_t r = COMP_RATIO[(32767u - comp_ratio16(v)) >> 7];
+    int32_t r = COMP_RATIO_BIAS + COMP_RATIO[(32767u - comp_ratio16(v)) >> 7];
     fmt_fix(val, 2560 / (r > 0 ? r : 1), 1);
     *unit = ":1";
 }

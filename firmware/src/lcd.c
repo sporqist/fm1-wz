@@ -6,6 +6,9 @@
  * a write to its source buffer (lcd_sync), waits for it, so the main loop works
  * while the last strip of a frame goes out. */
 /* pins and SPI1: hal/fm1_lcd_hw.h */
+#if FELUCCA_HEADPHONE_AUDIO
+#include "ble/headphone_audio.h"
+#endif
 #ifndef LCD_BAUD
 #define LCD_BAUD 4u                /* lsb/(BAUD+1): 4 = 12 MHz */
 #endif
@@ -83,6 +86,9 @@ static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
         if (k > n)
             k = n;
         lcd_data(lcd_fillbuf, k * 2u);
+#if FELUCCA_HEADPHONE_AUDIO
+        ble_headphone_render_yield();              /* DMA reads the immutable fill buffer while the radio runs */
+#endif
     }
 }
 

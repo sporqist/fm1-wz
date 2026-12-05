@@ -200,7 +200,7 @@ static uint32_t rnd(uint32_t n)
     rnd_s = rnd_s * 1664525u + 1013904223u;
     return (rnd_s >> 8) % n;
 }
-static void fuzz(uint32_t seed, uint32_t steps)
+static void fuzz(uint32_t seed, uint32_t steps, uint32_t theme)
 {
     static const uint32_t BTN[] = {B_HOME, B_EDIT, B_FX, B_SEQ, B_LFO, B_ARP, B_ENV, B_GLO, B_SCL, B_OCTUP, B_OCTDN,
                                    B_REC, B_HOME, B_HOME};
@@ -209,6 +209,8 @@ static void fuzz(uint32_t seed, uint32_t steps)
     char b[48];
     rnd_s = seed;
     ui_host_init();
+    settings.palette = THEME_TAG | theme;
+    theme_set(settings.palette);
     pattern();
     if (seed & 1u)
         home_screen();
@@ -408,11 +410,40 @@ static void lock_turn_partial(void)
         add(&held, frame());
     }
     report("SOUND, a knob turn a frame", &plain);
+    check("SOUND: turns preserve the displayed waveform while the next hit renders", plain.max <= 12000u);
     report("SOUND, step 5 held: a lock turn a frame", &held);
     check("locks: a held step's knob turn sends no more than a plain turn + the top line",
           held.max <= plain.max + 240u * H_HEAD && held.full == 0u && lock_count(0) > 0u);
     keys(0);
     settle(30);
+}
+
+static void sound_plot_partial(void)
+{
+    st_t s = {0};
+    ui_host_init();
+    pattern();
+    old_set_model(TSEL, DM_KTRX);
+    press(B_EDIT);
+    frame();
+    release_all();
+    settle(60);
+    for (unsigned i = 0; i < 10u; i++) {
+        host_ticks += 300u * 1000u * FM1_TICKS_PER_US;
+        turn(EN_K2, 1);
+        add(&s, frame());
+    }
+    report("SOUND KTRX, decay knob a value a frame", &s);
+    check("SOUND KTRX: plot updates without repainting the full graph", s.max <= 23000u);
+    vs_full("SOUND KTRX after live plot changes");
+    TSEL->p[P_CHOKE] = 1;
+    TSEL->p[P_LLEVEL] = 36;
+    frame();
+    vs_full("SOUND KTRX after adding choke and layer labels");
+    TSEL->p[P_CHOKE] = 0;
+    TSEL->p[P_LLEVEL] = 0;
+    frame();
+    vs_full("SOUND KTRX after clearing choke and layer labels");
 }
 
 /* the top bar's padlock (STEPS): an ENV tap repaints the top bar only, not the screen */
@@ -440,6 +471,7 @@ int main(void)
     fr_t f;
 
     lock_turn_partial();
+    sound_plot_partial();
     lock_icon_partial();
 
     /* a full repaint (a page change): at most the screen once, plus the 1 px rules (nothing drawn twice) */
@@ -560,13 +592,32 @@ int main(void)
     check("TRACKS: TEMPO's popup and its end never repaint everything", !s.full);
     same_as_full("TRACKS after TEMPO");
 
+    start(0, 0);
+    turn(EN_K1, 4);
+    fr_t selection = frame();
+    printf("     TRACKS turn: %u LCD pixels\n", (unsigned)selection.px);
+    check("all four TRACK detents move the cursor without a full repaint", song.sel == 4 && selection.px < FULL_PX);
+    vs_full("TRACKS selected row");
+    ui.menu = 1;
+    ui.menu_sel = 0;
+    ui.force = 1;
+    uint32_t menu_pixels = frame().px;
+    turn(EN_SELECT, 5);
+    uint32_t row_pixels = frame().px;
+    printf("     five menu detents: %u LCD pixels (full menu %u)\n", (unsigned)row_pixels, (unsigned)menu_pixels);
+    check("five menu detents move five rows and repaint only two rows", ui.menu_sel == 5 && row_pixels == 2 * 240 * 14);
+    vs_full("menu after a fast turn");
+    ui.menu = 0;
     trig_banks();
     msg_tempo();
     popup_strip();
     sentinel();
 
     for (i = 1; i <= 24u; i++)
-        fuzz(i * 7919u, 400);
+        fuzz(i * 7919u, 400, 0);
+    for (i = 1; i <= 8u; i++)
+        fuzz(i * 7919u, 400, THEME_WANDERZIRKUS);
+    fuzz(47921u, 400, THEME_NEON);
 
     printf(fails ? "redraw_test: %d FAILED\n" : "redraw_test: all passed\n", fails);
     return fails != 0;

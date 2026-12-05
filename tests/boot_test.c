@@ -1412,7 +1412,7 @@ static int song_garbage_slot(void)
     transport_req = 2;
     render_mix(L, R, CTL);
     return rc_empty == 4u && rc == 0u && chain.src[1].timing[0][0] == NSTEP && chain.src[1].timing[0][1] == 0 &&
-           chain.src[1].m == &LK_NONE && !song.playing;
+           chain.src[1].m == CHAIN_EMPTY_BANK && !song.playing;
 }
 /* LOAD while a song plays: refused */
 static int song_blocks_load(void)

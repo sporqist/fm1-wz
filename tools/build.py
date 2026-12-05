@@ -222,15 +222,15 @@ def build_app():
     if ble:
         global SDK_MOUNT
         import ble_libs
-        if not use_docker():
-            raise SystemExit("build: FELUCCA_BLE builds run the toolchain in Docker (the SDK is mounted at /sdk)")
         ble_libs.libs()             # first: a missing SDK or a library that is not the pinned one stops here, named
         SDK_MOUNT = str(ble_libs.SDK)
+        sdk_path = "/sdk" if use_docker() else SDK_MOUNT
+        cfg_flags = [f.replace("-I/sdk/", f"-I{sdk_path}/") for f in ble_libs.SDK_CFLAGS]
         asm.append(("cc", "-c", FW / "hal" / "fm1_ctx.S", "-o", OUT / "fm1_ctx.o"))
         (OUT / "blecfg").mkdir(exist_ok=True)
         for src in ble_libs.SDK_CONFIG_SOURCES:
             obj = OUT / "blecfg" / (Path(src).stem + ".o")
-            asm.append(("cc", *ble_libs.SDK_CFLAGS, "-c", f"/sdk/{src}", "-o", obj))
+            asm.append(("cc", *cfg_flags, "-c", f"{sdk_path}/{src}", "-o", obj))
             cfg_objs.append(obj)
         asm.append(("cc", "-mcpu=r3", "-Os", "-flto", "-Wall", "-c", SRC / ble_libs.LTO_STUBS, "-o",
                     OUT / "blecfg" / "ble_lto_stubs.o"))
@@ -264,7 +264,7 @@ def build_app():
     # (lto-wrapper is a python script for `ld --plugin LLVMgold.so ...`; the container has no python3: call ld)
     ld = ("pi32v2/bin/ld",)
     if ble:
-        gold = "/opt/jieli/pi32v2/bin/LLVMgold.so"
+        gold = str((Path("/opt/jieli") if use_docker() else toolchain()) / "pi32v2/bin/LLVMgold.so")
         ld = (*ld, "--plugin", gold, "--plugin-opt=mcpu=r3", "--plugin-opt=-pi32v2-large-program=true",
               "--plugin-opt=-pi32v2-always-use-itblock=false",
               "--plugin-opt=-dont-used-symbol-list=" + ",".join(ble_libs.LOG_FUNCS),
@@ -302,33 +302,37 @@ def build_app():
            OUT / "felucca.o", OUT / "ble_stub.o", "-o", OUT / "felucca_ref.elf")
         ref_dis = tc("common/bin/objdump", "-d", OUT / "felucca_ref.elf")
         (OUT / "felucca_ref.dis").write_text(ref_dis)
+    return (*app_image(elf, OUT), ref_dis)
+
+
+def app_image(elf, dest):
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
-        (OUT / sect).unlink(missing_ok=True)
-    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
-                               ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
-                               ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
+        (dest / sect).unlink(missing_ok=True)
+    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, dest / "text.bin"),
+                               ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, dest / "data.bin"),
+                               ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, dest / "ramtext.bin"),
                                ("common/bin/objdump", "-t", elf),
                                ("common/bin/objdump", "-d", elf),
                                ("common/bin/objdump", "-d", "-j", ".ram_text", elf))
-    (OUT / "felucca.dis").write_text(dis)
+    (dest / "felucca.dis").write_text(dis)
 
     def symv(name):
         return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
-    img = bytearray((OUT / "text.bin").read_bytes())
+    img = bytearray((dest / "text.bin").read_bytes())
     # .ram_text and .data follow .text at their load addresses; crt0 copies them by words
     for sect, lname in (("ramtext.bin", "_rt_load"), ("data.bin", "_data_load")):
         load = symv(lname)
         if load % 4:
             raise SystemExit(f"{lname} {load:#x} is not word aligned")
-        blob = (OUT / sect).read_bytes() if (OUT / sect).exists() else b""
+        blob = (dest / sect).read_bytes() if (dest / sect).exists() else b""
         if blob:
             if load - APP_XIP < len(img):
                 raise SystemExit(f"{lname} overlaps the image")
             img += b"\xff" * (load - APP_XIP - len(img))
             img += blob
     img += b"\xff" * (-len(img) % 4)
-    (OUT / "felucca.bin").write_bytes(img)
-    return bytes(img), syms, dis, rt, ref_dis
+    (dest / "felucca.bin").write_bytes(img)
+    return bytes(img), syms, dis, rt
 
 
 def rt_reach(rt):

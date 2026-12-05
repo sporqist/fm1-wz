@@ -265,6 +265,10 @@ static void draw_bt_icon(int32_t cx, uint32_t k)       /* the rune in BG lines, 
         cv_line(cx - 5, b + 1, cx + 5, t - 1, C_BG);
 }
 #endif
+#if FELUCCA_HEADPHONE_AUDIO
+static int ws_native_grid(unsigned track, unsigned bank, unsigned *count, unsigned *mask);
+static unsigned ws_native_slot(void);
+#endif
 /* the top bar (spec 2026-10-19-md-ui §5): an ink bar; in BG the state glyph (stop, play, REC armed elsewhere: an
  * outlined circle, the selected track armed: solid), BPM, FX (a PERFORM knob effect on), the mode or the song's row,
  * T<n>, the CPU chip (steady for 2 s after an overload), USB, battery. Messages are a popup (draw_msg). */
@@ -293,7 +297,9 @@ static void draw_head(void)
     if (!ui.force && sig == ui.head_sig)
         return;
     ui.head_sig = sig;
-    cv_begin(240, H_HEAD, C_INK);
+    cv_begin(240, H_HEAD, panel_cyan());
+    if (multicolour && (rec || song.playing))
+        cv_rect(1, 1, 15, 14, rec ? accents->error : accents->ok);
     md_text(4, 3, &MD_ICON, 2, rec == 2u ? "r" : rec ? "a" : song.playing ? "p" : "s", C_BG);
     fmt_int(b, song.g[G_BPM]);
     x = md_text(18, 3, &MD_F3, 2, b, C_BG);
@@ -312,7 +318,10 @@ static void draw_head(void)
     b[0] = 'T';
     b[1] = (char)('1' + song.sel);
     b[2] = 0;
-    x = md_text(x + 8 > 150 ? x + 8 : 150, 3, &MD_F3, 2, b, C_BG);
+    x = x + 8 > 150 ? x + 8 : 150;
+    if (multicolour)
+        cv_rect(x - 3, 1, md_text_w(&MD_F3, 2, b) + 6, 14, track_ink(song.sel));
+    x = md_text(x, 3, &MD_F3, 2, b, C_BG);
     if (blink) {                                      /* the CPU chip: a 5x5 die with three pins a side */
         int32_t cx = x + 4;
         cv_frame(cx + 2, 5, 5, 5, C_BG);
@@ -409,7 +418,7 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
     vw = md_text_w(&MD_F3, 2, v);
     if (ratio >= 0) {                                 /* the knob, the value right of it (4 glyphs fit, 3 px clear of
                                                        * the LFO dot) */
-        cv_knob(14, 28, 8, ratio, mod, C_INK);
+        cv_knob(14, 28, 8, ratio, mod, panel_cyan());
         vx = 57 - vw;
     } else {
         vx = (w - vw) / 2;
@@ -680,36 +689,35 @@ static void preset_line(const track_t *t, int32_t x, int32_t y, int label)
  * sidebands, ACID's filter, BDTRX's pitch and level, the others' rendered hit (graph_wave) */
 static void graph_model(const track_t *t, uint16_t c)
 {
-    const dmodel_t *m = &DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS];
-    uint32_t mi = (uint32_t)t->p[P_MODEL] % NMODELS, n = model_list_idx(mi) + 1u;
-    char b[16], nb[8];
-    int32_t y = 50;
-    preset_line(t, 4, 2 - G_OY, 1);
-    nb[0] = '#';
-    nb[1] = (char)('0' + n / 10u);
-    nb[2] = (char)('0' + n % 10u);
-    nb[3] = '/';
-    nb[4] = (char)('0' + NMODELS / 10u);
-    nb[5] = (char)('0' + NMODELS % 10u);
-    nb[6] = 0;
-    md_text(4, 10, &MD_F3, 4, m->name, C_INK);
-    md_text(4, 34, &MD_F3, 2, nb, C_INK);
-    md_text(4, y, &MD_F3, 2, m->voices > 1 ? "2 VOICES" : "1 VOICE", C_INK);
-    if (t->p[P_CHOKE]) {
-        str_cpy(b, "CHOKE 1", sizeof b);
-        b[6] = (char)('0' + t->p[P_CHOKE]);
-        y += 16;
-        md_text(4, y, &MD_F3, 2, b, C_INK);
+    uint32_t mi = (uint32_t)t->p[P_MODEL] % NMODELS;
+    if (cv_wy < G_OY)
+        preset_line(t, 4, 2 - G_OY, 1);
+    if (cv_wy + (int32_t)cv_h <= G_OY)
+        return;
+    if (cv_wx < 100) {
+        const dmodel_t *m = &DMODELS[mi];
+        uint32_t n = model_list_idx(mi) + 1u;
+        char nb[] = {'#', (char)('0' + n / 10u), (char)('0' + n % 10u), '/',
+                     (char)('0' + NMODELS / 10u), (char)('0' + NMODELS % 10u), 0};
+        md_text(4, 10, &MD_F3, 4, m->name, c);
+        md_text(4, 34, &MD_F3, 2, nb, C_INK);
+        md_text(4, 50, &MD_F3, 2, m->voices > 1 ? "2 VOICES" : "1 VOICE", C_INK);
+        if (t->p[P_CHOKE]) {
+            char choke[] = "CHOKE 1";
+            choke[6] = (char)('0' + t->p[P_CHOKE]);
+            md_text(4, 66, &MD_F3, 2, choke, C_INK);
+        }
+        if (t->p[P_LLEVEL])
+            md_text(4, t->p[P_CHOKE] ? 82 : 66, &MD_F3, 2, "+ LAYER", C_INK);
     }
-    if (t->p[P_LLEVEL]) {
-        y += 16;
-        md_text(4, y, &MD_F3, 2, "+ LAYER", C_INK);
-    }
+    if (cv_wx + (int32_t)cv_w <= 100)
+        return;
     if (vg_model(mi))
         graph_wave(t);                               /* the rendered hit */
     if (mi == DM_FM) {                                 /* FM: the ratio, the carrier and its sidebands f +- k r f */
         uint32_t r8 = FM_RATIO_Q8[(uint32_t)clamp(t->p[P_E3], 0, 15)], k;
         int32_t h0 = clamp(t->p[P_E2], 0, 127) * 48 / 127;   /* INDEX 0: a pure sine, no sidebands */
+        char b[16];
         str_cpy(b, "RATIO ", sizeof b);
         str_cpy(b + 6, N_FMRATIO[(uint32_t)clamp(t->p[P_E3], 0, 15)], sizeof b - 6);
         md_text(100, 10, &MD_F3, 2, b, C_INK);
@@ -731,17 +739,17 @@ static void graph_model(const track_t *t, uint16_t c)
 }
 
 /* a step's bar: hatched (every third row dark) when its PROB is not 100 %; RATCH > 1: that many ticks above */
-static void step_bar(int32_t x, int32_t y, int32_t w, int32_t h, const step_t *st, int acc, int32_t tick)
+static void step_bar(int32_t x, int32_t y, int32_t w, int32_t h, const step_t *st, int acc, int32_t tick, uint16_t pen)
 {
     int32_t r;
     if (st->cond) {                                  /* PROB < 100 %: hatched */
         for (r = 0; r < h; r += 3)
-            cv_rect(x, y + r, w, r + 2 <= h ? 2 : 1, C_INK);
+            cv_rect(x, y + r, w, r + 2 <= h ? 2 : 1, pen);
     } else if (acc || w < 4) {                       /* an accent (or a narrow bar): solid */
-        cv_rect(x, y, w, h, C_INK);
+        cv_rect(x, y, w, h, pen);
     } else {                                          /* a plain trig: outline + dither */
-        cv_frame(x, y, w, h, C_INK);
-        cv_dither(x + 1, y + 1, w - 2, h - 2, C_INK);
+        cv_frame(x, y, w, h, pen);
+        cv_dither(x + 1, y + 1, w - 2, h - 2, pen);
     }
     for (r = 0; st->rat && r <= st->rat; r++)
         cv_rect(x + r * tick, y - 4, tick > 2 ? tick - 1 : 1, 2, C_INK);
@@ -756,7 +764,7 @@ static void graph_steps(const track_t *t, uint16_t c)
         step_t sv = view_step(t, i);
         const step_t *st = &sv;
         if (st->on)
-            step_bar(x, st->acc ? y : y + 4, 2, st->acc ? 14 : 10, st, st->acc, 3);
+            step_bar(x, st->acc ? y : y + 4, 2, st->acc ? 14 : 10, st, st->acc, 3, c);
         else
             cv_rect(x, y + 13, 2, 1, C_INK);
         if (song.playing && i == view_idx(t))
@@ -816,7 +824,7 @@ static void graph_grid(const track_t *t, uint16_t c)
             continue;
         }
         if (st->on)
-            step_bar(x, st->acc ? y : y + 10, 11, st->acc ? 40 : 30, st, st->acc, 3);
+            step_bar(x, st->acc ? y : y + 10, 11, st->acc ? 40 : 30, st, st->acc, 3, c);
         else
             cv_rect(x, y + 38, 11, 2, C_INK);        /* empty: a 2 px baseline */
         if (song.playing && si == view_idx(t))
@@ -1170,7 +1178,7 @@ static void graph_scope(int32_t cy, int32_t amp, int fresh)   /* fresh: a new sn
 {
     static int16_t snap[SCOPE_N];
     uint32_t w = scope_w, i, trig = 0;
-    int32_t py = cy, x, peak = 1500;
+    int32_t py = cy, x, peak = 0;
     if (fresh)
         for (i = 0; i < SCOPE_N; i++)
             snap[i] = scope_buf[(w + i) & (SCOPE_N - 1u)];
@@ -1180,20 +1188,36 @@ static void graph_scope(int32_t cy, int32_t amp, int fresh)   /* fresh: a new sn
         else if (-snap[i] > peak)
             peak = -snap[i];
     }
+    cv_wz_background(132, 8);
+    if (neon_theme())
+        for (int32_t y = cy - 48; y <= cy + 48; y += 16)
+            for (int32_t col = 8; col < 238; col += 16)
+                cv_pset(col, y, NEON_ACCENTS.edge);
+    if (peak < 1500)
+        peak = 1500;
     for (i = 1; i < SCOPE_N - 240u; i++)
         if (snap[i - 1] < 0 && snap[i] >= 0) {
             trig = i;
             break;
         }
-    cv_hdot(2, 237, cy, C_INK);
+    uint16_t trace = panel_cyan();
+    cv_hdot(2, 237, cy, neon_theme() ? NEON_ACCENTS.edge : C_INK);
     for (x = 2; x < 238; x++) {
         int32_t y = cy - snap[trig + (uint32_t)x] * amp / peak;   /* auto-scaled */
         if (x > 2)
-            cv_line(x - 1, py, x, y, C_INK);
+            cv_line(x - 1, py, x, y, trace);
         py = y;
     }
 }
 
+
+/* Keep the counters of a label clear where it crosses a two-tone watermark. */
+static void wz_label(int x, int y, int scale, const char *s, uint16_t pen)
+{
+    if (!multicolour && pen == C_INK && *s)
+        cv_rect(x - 1, y - 1, md_text_w(&MD_F3, scale, s) + 2, MD_F3.h * scale + 2, C_BG);
+    md_text(x, y, &MD_F3, scale, s, pen);
+}
 
 /* a list row (spec 2026-10-19-md-ui §8): l from x0 + 4, r right-aligned at x1 - 4; sel: an ink bar 14 px from y - 2,
  * the text in BG */
@@ -1201,10 +1225,10 @@ static void list_row(int32_t x0, int32_t x1, int32_t y, const char *l, const cha
 {
     uint16_t pen = sel ? C_BG : C_INK;
     if (sel)
-        cv_rect(x0, y - 2, x1 - x0 + 1, 14, C_INK);
-    md_text(x0 + 4, y, &MD_F3, 2, l, pen);
+        cv_rect(x0, y - 2, x1 - x0 + 1, 14, panel_pink());
+    wz_label(x0 + 4, y, 2, l, pen);
     if (r && r[0])
-        md_text(x1 - 4 - md_text_w(&MD_F3, 2, r), y, &MD_F3, 2, r, pen);
+        wz_label(x1 - 4 - md_text_w(&MD_F3, 2, r), y, 2, r, pen);
 }
 
 static uint32_t slots_dirty(void)                   /* bit per slot: unsaved edits (project.c slot_dirty) */
@@ -1218,6 +1242,7 @@ static void graph_slots(void)
 {
     uint32_t i, dirty = slots_dirty();
     char nb[NAME_LEN + 1u], f[NAME_LEN + 1u], row[NAME_LEN + 5u];
+    cv_wz_background(134, 5);
     cv_tab(2, 2, "PROJECTS", C_INK, C_BG);
     for (i = 0; i < 4u; i++) {
         int sel = (int32_t)i + 1 == song.g[G_SLOT], used = project_name(i, nb);
@@ -1231,7 +1256,7 @@ static void graph_slots(void)
     if (chain.name[0]) {
         md_text(6, 92, &MD_F3, 2, "NOW", C_INK);
         md_fit(f, chain.name, sizeof f, 180);
-        md_text(40, 92, &MD_F3, 2, f, C_INK);
+        wz_label(40, 92, 2, f, C_INK);
     }
 }
 
@@ -1264,46 +1289,58 @@ static int32_t meter_px(int32_t a)                   /* |sample| (Q15) -> px, 6 
 }
 
 /* row c in the canvas (or a window of it): bank's steps, the playhead in cell ph - 1 (0: none), the meter mx.meter */
-static void mix_row(uint32_t c, uint32_t bank, uint32_t ph)
+static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint32_t gates)
 {
+    /* A moving playhead invalidates only its two underline cells. */
+    if (cv_wy == 12 && cv_h == 2 && cv_wx >= (int32_t)MX_CELL_X(0) && cv_wx + (int32_t)cv_w <= MX_LX) {
+        if (ph)
+            cv_rect((int32_t)MX_CELL_X(ph - 1u), 12, 6, 2, C_INK);
+        return;
+    }
     const track_t *t = &trk[c];
     uint32_t sel = c == song.sel, lvl = (uint32_t)t->p[P_LEVEL] & 127u, mute = !lvl || trk_silent(t);
-    uint32_t arm = (song.rec >> c) & 1u, len = view_len(t), k;
-    const char *mn = N_MODEL[(uint32_t)t->p[P_MODEL] % NMODELS];
-    uint16_t pen = sel ? C_BG : C_INK;
+    uint32_t arm = (song.rec >> c) & 1u, k;
+    uint16_t accent = track_ink(c), pen = sel ? C_BG : C_INK;
     char b[2] = {(char)('1' + c), 0};
     int32_t lw;
     cv_rect(0, 0, 1, MX_RH, C_INK);
     cv_rect(239, 0, 1, MX_RH, C_INK);
-    if (sel)                                      /* the cursor: number + model inverted */
-        cv_rect(2, 0, 20 + md_text_w(&MD_F3, 2, mn), 13, C_INK);
-    md_text(4, 2, &MD_F3, 2, b, pen);
-    if (arm) {                                    /* REC armed: playing a solid dot, stopped an outline */
-        if (song.playing)
-            cv_rect(12, 5, 4, 4, pen);
-        else
-            cv_frame(12, 5, 4, 4, pen);
-    }
-    md_text(18, 2, &MD_F3, 2, mn, pen);
-    for (k = 0; k < 16u; k++) {                   /* the bank's steps: an accent tall, a step short, dithered
-                                                   * when muted; none a baseline; the playhead underlined */
-        uint32_t si = bank * 16u + k;
-        int32_t x = (int32_t)MX_CELL_X(k);
-        step_t sv = view_step(t, si);
-        const step_t *st = &sv;
-        if (si >= len)
-            continue;
-        if (st->on) {
-            if (mute)
-                cv_dither(x, st->acc ? 1 : 4, 6, st->acc ? 11 : 7, C_INK);
+    if (cv_wx < MX_LX) {
+        const char *mn = N_MODEL[(uint32_t)t->p[P_MODEL] % NMODELS];
+        if (sel)                                      /* the cursor: number + model inverted */
+            cv_rect(2, 0, 20 + md_text_w(&MD_F3, 2, mn), 13, accent);
+        md_text(4, 2, &MD_F3, 2, b, sel ? C_BG : accent);
+        if (arm) {                                    /* REC armed: playing a solid dot, stopped an outline */
+            if (song.playing)
+                cv_rect(12, 5, 4, 4, pen);
             else
-                cv_rect(x, st->acc ? 1 : 4, 6, st->acc ? 10 : 7, C_INK);
-        } else {
-            cv_rect(x, 10, 6, 1, C_INK);
+                cv_frame(12, 5, 4, 4, pen);
         }
-        if (k + 1u == ph)
-            cv_rect(x, 12, 6, 2, C_INK);
+        md_text(18, 2, &MD_F3, 2, mn, pen);
+        for (k = 0; k < count; k++) {                 /* the bank's steps: an accent tall, a step short, dithered
+                                                       * when muted; none a baseline; the playhead underlined */
+            uint32_t si = bank * 16u + k;
+            int32_t x = (int32_t)MX_CELL_X(k);
+            step_t sv = view_step(t, si);
+            if (gates != UINT32_MAX) {
+                sv.acc &= sv.on;
+                sv.on = (uint8_t)((gates >> k) & 1u);
+            }
+            const step_t *st = &sv;
+            if (st->on) {
+                if (mute)
+                    cv_dither(x, st->acc ? 1 : 4, 6, st->acc ? 11 : 7, accent);
+                else
+                    cv_rect(x, st->acc ? 1 : 4, 6, st->acc ? 10 : 7, accent);
+            } else {
+                cv_rect(x, 10, 6, 1, C_INK);
+            }
+            if (k + 1u == ph)
+                cv_rect(x, 12, 6, 2, C_INK);
+        }
     }
+    if (cv_wx + (int32_t)cv_w <= MX_LX)
+        return;
     if (mute) {
         md_text(MX_LX + 2, 2, &MD_F3, 2, "MUTE", C_INK);
     } else {                                      /* the level: a solid bar over a dithered box; the live peak a
@@ -1311,7 +1348,7 @@ static void mix_row(uint32_t c, uint32_t bank, uint32_t ph)
         lw = (int32_t)lvl * (MX_LW - 2) / 127;
         cv_frame(MX_LX, 1, MX_LW, 11, C_INK);
         cv_dither(MX_LX + 1, 2, MX_LW - 2, 9, C_INK);
-        cv_rect(MX_LX + 1, 2, lw, 9, C_INK);
+        cv_rect(MX_LX + 1, 2, lw, 9, accent);
         if (mx.meter[c]) {
             int32_t px = mx.meter[c] * (MX_LW - 2) / MX_LW;
             cv_rect(MX_LX + 1 + px, 2, 1, 9, px < lw ? C_BG : C_INK);
@@ -1333,6 +1370,11 @@ static void draw_mix(void)
     rg_fill(0, MX_ROW_Y(NTRK), 1, Y_GRAPH + H_GRAPH - MX_ROW_Y(NTRK), C_INK);
     rg_fill(239, MX_ROW_Y(NTRK), 1, Y_GRAPH + H_GRAPH - MX_ROW_Y(NTRK), C_INK);
     for (c = 0; c < NTRK; c++) {
+#if FELUCCA_HEADPHONE_AUDIO
+        /* Even a clean row computes its meter and grid signature without a
+         * pixel transfer, so keep a media service point between rows. */
+        ble_headphone_render_yield();
+#endif
         track_t *t = &trk[c];
         uint32_t sel = c == song.sel, lvl = (uint32_t)t->p[P_LEVEL] & 127u, mute = !lvl || trk_silent(t);
         uint32_t arm = (song.rec >> c) & 1u, len = view_len(t), bank, sig, vi, ph, lv, mk;
@@ -1342,12 +1384,26 @@ static void draw_mix(void)
             m = mx.meter[c] - 1;
         mx.meter[c] = (uint8_t)(m < 0 ? 0 : m);
         bank = song.playing ? (view_idx(t) % len) / 16u : sel ? ui.bank : 0u;
+#if FELUCCA_HEADPHONE_AUDIO
+        if (sel && ws_guest_active())
+            bank = ui.bank;
+#endif
+        unsigned count = (unsigned)clamp((int)len - (int)bank * 16, 0, 16), gates = UINT32_MAX;
+#if FELUCCA_HEADPHONE_AUDIO
+        unsigned peer_count, peer_gates;
+        if (sel && ws_native_grid(c, bank, &peer_count, &peer_gates) && peer_count) {
+            count = peer_count;
+            gates = peer_gates;
+        }
+#endif
         vi = view_idx(t);
-        ph = song.playing && vi >= bank * 16u && vi < bank * 16u + 16u && vi < len ? vi - bank * 16u + 1u : 0u;
+        ph = song.playing && vi >= bank * 16u && vi < bank * 16u + count ? vi - bank * 16u + 1u : 0u;
         lv = mute ? 0u : lvl + 1u;
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;
         sig = 1u + sel + arm * 2u + mute * 4u + (uint32_t)song.playing * 8u + bank * 65536u +
               (uint32_t)t->p[P_MODEL] * 7919u + steps_hash(t) * 131u;
+        if (gates != UINT32_MAX)
+            sig ^= (gates | count << 16) * 2654435761u;
         rg_region(0, (int32_t)MX_ROW_Y(c), 240, MX_RH);
         if (ui.force || sig != mx.sig[c]) {
             rg_whole();
@@ -1372,7 +1428,7 @@ static void draw_mix(void)
         mx.ph[c] = (uint8_t)ph;
         for (i = 0; i < rg.n; i++) {
             rg_win(i, MX_ROW_Y(c), C_BG);
-            mix_row(c, bank, ph);
+            mix_row(c, bank, ph, count, gates);
             cv_blit(0, MX_ROW_Y(c));
         }
     }
@@ -2242,7 +2298,7 @@ static void song_columns(void)
 static void scope_paint(int fresh)
 {
     cv_oy = 0;
-    cv_tab(1, 0, "SCOPE", C_INK, C_BG);
+    cv_tab(1, 0, "SCOPE", panel_pink(), C_BG);
     graph_scope(62, 46, fresh);
     if (ui.hot_t && settings.zoom) {                   /* ZOOM: the touched value large, under the tab */
         int32_t x;
@@ -2266,22 +2322,22 @@ static uint32_t graph_paint(int whole)
     cv_oy = G_OY;
     switch (pg->graph) {
     case GR_MODEL:
-        graph_model(t, c);
+        graph_model(t, track_ink(song.sel));
         top = 1;                                      /* (the preset's line in the band above) */
         break;
     case GR_STEPS:
-        graph_steps(t, c);
+        graph_steps(t, track_ink(song.sel));
         break;
     case GR_GRID:
         if (trk_model(t)->gate && !view_src(t)) {
             if (whole)
                 roll_view(t);                         /* (the graph changed: the view chosen again) */
-            graph_roll(t, c);
+            graph_roll(t, track_ink(song.sel));
             if (!ui.srec && held_line(t, -18))      /* a held step's line in the band above the roll (screen y
                                                        * 74..97, blitted this frame; the next one clears it) */
                 top = 1;
         } else
-            graph_grid(t, c);
+            graph_grid(t, track_ink(song.sel));
         break;
     case GR_FX:
         graph_fx(t, c);
@@ -2341,11 +2397,59 @@ static uint32_t graph_paint(int whole)
     return top;
 }
 
+static uint8_t model_graph_visible;
+
+static void draw_model_graph(void)
+{
+    static uint32_t preset_shown, model_shown, plot_shown;
+    const track_t *t = TSEL;
+    uint32_t mi = (uint32_t)t->p[P_MODEL] % NMODELS;
+    uint32_t model = mi + song.sel * 131u + (uint32_t)t->p[P_CHOKE] * 977u +
+                     (t->p[P_LLEVEL] != 0) * 7919u;
+    uint32_t plot = mi;
+    char name[9];
+    preset_name_of(preset_of(t), name);
+    uint32_t preset = str_hash(2166136261u ^ (t->pre_ed != 0), name);
+    if (vg_model(mi)) {
+        /* A hit that is still rendering has not changed the displayed wave. */
+        plot = plot * 16777619u ^ (vg.okm == mi ? vg.ok : 0u);
+    } else {
+        for (uint32_t i = mi == DM_FM ? P_E2 : P_E0; i <= (mi == DM_ACID ? P_E7 : P_E3); i++)
+            plot = (plot ^ (uint32_t)(uint16_t)t->p[i]) * 16777619u;
+        if (mi == DM_ACID)
+            plot ^= div_period((uint32_t)t->p[P_SDIV], 0) * 7919u;
+    }
+
+    rg_region(0, Y_GRAPH, 240, H_GRAPH);
+    if (ui.force || !model_graph_visible) {
+        rg_whole();
+    } else {
+        if (preset != preset_shown) rg_add(1, 0, 238, G_OY);
+        if (model != model_shown) rg_add(1, G_OY, 99, H_GRAPH - G_OY);
+        if (plot != plot_shown) rg_add(100, G_OY + 2, 136, 91);
+        rg_damaged();
+    }
+    preset_shown = preset;
+    model_shown = model;
+    plot_shown = plot;
+    model_graph_visible = 1;
+    ui.graph_sig = 0;
+    ui.graph_top = 1;
+    for (uint32_t i = 0; i < rg.n; i++) {
+        rg_win(i, Y_GRAPH, C_BG);
+        graph_paint(0);
+        cv_blit(0, Y_GRAPH);
+    }
+}
+
 static void draw_graph(void)
 {
     const page_t *pg = cur_page();
     uint32_t sig, i, n, top;
     int whole;
+    int model_graph = !ui.home && !ui.layer && pg->graph == GR_MODEL && !settings.zoom;
+    if (!model_graph)
+        model_graph_visible = 0;
     if (!ui.home && !ui.layer && pg->graph == GR_MODEL) {
         vg_step(TSEL);                                /* the engine view's rendered hit: a frame's share (under a popup
                                                        * too: MODEL's message) */
@@ -2356,6 +2460,10 @@ static void draw_graph(void)
                                                        * (no redraw-then-popup flicker); a popup coming / going: the
                                                        * graph as it is now, round the popups up (rg.ex) */
         return;
+    if (model_graph) {
+        draw_model_graph();
+        return;
+    }
     if (ui.layer) {                                     /* PERFORM: the map */
         graph_perf();
         ui.graph_top = 1;
@@ -2456,7 +2564,7 @@ static int foot_note(char *b)
 static struct {
     uint32_t trig_sig;           /* the trig strip's steps shown: on | acc << 16 (exact, no hash) */
     uint32_t lock_sig;           /* .. its lock marks (STEPS: the bank's locked steps) */
-    uint8_t trig_n;              /* .. and their count */
+    uint8_t trig_n, trig_track;
     uint8_t ph;                  /* its playhead shown (16+: none) */
     int16_t x0, x1;              /* the breadcrumb's text span shown */
 } ft;
@@ -2503,6 +2611,12 @@ static void draw_foot(void)
     }
     if (note)
         right[0] = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active() && (mix_mode() || (ui.home && env_steps()))) {
+        str_cpy(right, "BANK ", sizeof right);
+        fmt_int(right + 5, (int32_t)ui.bank + 1);
+    }
+#endif
     md_fit(left, b, sizeof left, note ? 112 : 226 - (right[0] ? md_text_w(&MD_F3, 2, right) + 8 : 0));
     if (ui.hot_t && ui.hot_col < 4u && ui.focus_l[0]) {   /* a knob touched: its whole value ("CUT 16.0 KHZ") */
         str_cpy(b, ui.focus_l, sizeof b);
@@ -2529,6 +2643,14 @@ static void draw_foot(void)
         acc |= (uint32_t)(sv.on && sv.acc) << i;
         n++;
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    unsigned peer_count, peer_gates;
+    if (ws_native_grid(song.sel, ui.bank, &peer_count, &peer_gates) && peer_count) {
+        acc &= peer_gates;
+        on = peer_gates;
+        n = peer_count;
+    }
+#endif
     if (song.playing && view_idx(t) / 16u == ui.bank)
         ph = view_idx(t) % 16u;
     {                                                 /* STEPS: the bank's locked steps marked (a song's row: its
@@ -2540,7 +2662,8 @@ static void draw_foot(void)
                                                        * whole when the steps change, else the playhead's old box and
                                                        * its new */
     rg_region(0, Y_TRIG, 240, H_TRIG);
-    if (ui.force || sig != ft.trig_sig || n != ft.trig_n || lmask != ft.lock_sig)
+    if (ui.force || sig != ft.trig_sig || n != ft.trig_n || lmask != ft.lock_sig ||
+        (multicolour && song.sel != ft.trig_track))
         rg_whole();
     else if (ph != ft.ph) {
         if (ft.ph < 16u)
@@ -2551,14 +2674,15 @@ static void draw_foot(void)
     ft.trig_sig = sig;
     ft.lock_sig = lmask;
     ft.trig_n = (uint8_t)n;
+    ft.trig_track = song.sel;
     ft.ph = (uint8_t)ph;
     for (i = 0; i < rg.n; i++) {
         rg_win(i, Y_TRIG, C_BG);
         cv_rect(0, 0, 1, H_TRIG, C_INK);
         cv_rect(239, 0, 1, H_TRIG, C_INK);
         cv_hdot(1, 238, 0, C_INK);
-        cv_trigs(6, 5, n, on, acc, ph, C_INK);
-        cv_lock_marks(6, 5, n, lmask, C_INK);
+        cv_trigs(6, 5, n, on, acc, ph, C_INK, track_ink(song.sel));
+        cv_lock_marks(6, 5, n, lmask, neon_theme() ? NEON_ACCENTS.caution : C_INK);
         cv_blit(0, Y_TRIG);
     }
     sig = str_hash(str_hash(str_hash(str_hash(0x9E3779B9u, left), right), fn), ml) + (uint32_t)note * 31u;
@@ -2587,7 +2711,7 @@ static void draw_foot(void)
     ft.x0 = (int16_t)x0;
     ft.x1 = (int16_t)x1;
     for (i = 0; i < rg.n; i++) {
-        rg_win(i, 0, C_INK);
+        rg_win(i, 0, panel_pink());
         if (ml[0]) {                                 /* "T3 DECAY: SEND A CC", OCT+ DONE at the right where it fits */
             int32_t hx = 234 - md_text_w(&MD_F3, 2, "OCT+ DONE");
             if (md_text(6, 8, &MD_F3, 2, ml, C_BG) + 8 <= hx)
@@ -2714,14 +2838,14 @@ static void draw_home_lev(int again)
     if (m < 0)
         m = 0;
     ui.lev_m = (uint32_t)m;
-    sig = (uint32_t)m * 131u + (uint32_t)lvl + 1u;
+    sig = (uint32_t)m * 131u + (uint32_t)lvl + 1u + (multicolour ? song.sel << 16 : 0u);
     if (!again && !ui.force && sig == ui.lev_sig)
         return;
     ui.lev_sig = sig;
     cv_begin_at(24, !ui.force && pp_on() ? (uint32_t)(Y_GRAPH - Y_KNOB) : 51u, Y_KNOB, C_BG);
     md_text(12 - md_text_w(&MD_F3, 2, "LEV") / 2, 2, &MD_F3, 2, "LEV", C_INK);
     if (m)
-        cv_rect(9, 49 - m, 6, m, C_INK);
+        cv_rect(9, 49 - m, 6, m, track_ink(song.sel));
     for (y = 14; y <= 48; y += 4) {
         cv_rect(5, y, 2, 1, C_INK);
         cv_rect(17, y, 2, 1, C_INK);
@@ -2798,6 +2922,16 @@ static void draw_home_strip(void)
     pj[5] = (char)('A' + (uint32_t)(song.g[G_SLOT] > 0 ? song.g[G_SLOT] - 1 : 0) % 4u);
     pj[6] = 0;
     md_fit(nm, chain.name[0] ? chain.name : "NEW", sizeof nm, 54);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws_guest_active()) {
+        unsigned slot = ws_native_slot();
+        if (slot && slot <= 4u)
+            pj[5] = (char)('A' + slot - 1u);
+        else
+            str_cpy(pj, "PROJ", sizeof pj);
+        str_cpy(nm, "SESSION", sizeof nm);
+    }
+#endif
     lx1 = m[0] ? 4 + md_text_w(&MD_F3, 2, m) : 0;
     rg_region(0, Y_KNOB, 240, 52);
     if (ui.force) {                                   /* whole, but LEV's column (its own canvas, next) */
@@ -2817,6 +2951,8 @@ static void draw_home_strip(void)
     for (c = 0; c < 4u; c++) {                        /* a cell: its label, ring, value (touched: inverted) */
         int32_t cx = HS_CX(c), x0 = cx - 21 < 87 ? 87 : cx - 21, x1 = cx + 22 > 240 ? 240 : cx + 22;
         sig = str_hash(str_hash(0x811C9DC5u, l[c]), v[c]) + (uint32_t)(r[c] + 1) * 7u + ((inv >> c) & 1u) * 7919u;
+        if (multicolour)
+            sig ^= song.sel << 16;
         if (ui.force) {
         } else if (sig != hs.cell[c])
             rg_add(x0, 0, x1 - x0, 51);
@@ -2853,9 +2989,9 @@ static void draw_home_strip(void)
                 continue;
             md_text(cx - md_text_w(&MD_F3, 2, l[c]) / 2, 2, &MD_F3, 2, l[c], C_INK);
             if (r[c] >= 0)
-                cv_knob(cx, 24, 7, r[c], md[c], C_INK);
+                cv_knob(cx, 24, 7, r[c], md[c], track_ink(song.sel));
             if ((inv >> c) & 1u) {                    /* touched, or a step's lock: the value inverted */
-                cv_rect(cx - vw / 2 - 2, vy - 2, vw + 4, 13, C_INK);
+                cv_rect(cx - vw / 2 - 2, vy - 2, vw + 4, 13, track_ink(song.sel));
                 md_text(cx - vw / 2, vy, &MD_F3, 2, v[c], C_BG);
             } else {
                 md_text(cx - vw / 2, vy, &MD_F3, 2, v[c], C_INK);

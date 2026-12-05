@@ -18,6 +18,17 @@
 #endif
 
 #ifdef FM1_CRASH_MAGIC
+/* PB5 reads low with a plug in the 3.5 mm jack. The jack switches the
+ * speaker in hardware. Preserve the boot firmware's pin configuration. */
+static inline int fm1_audio_jack_in(void) { return !(FM1_PR(FM1_PB, FM1_IN) & (1u << 5)); }
+
+static inline uint32_t fm1_interrupted_pc(void)
+{
+    uint32_t pc;
+    __asm__ volatile("%0 = reti" : "=r"(pc));
+    return pc;
+}
+
 /* as fm1_guard_enable's stack part, with the window given: both SSP and USP */
 static inline void fm1_guard_stack_window(uint32_t lo, uint32_t hi)
 {
@@ -78,6 +89,25 @@ static uint32_t fm1_clk_hz(uint32_t which)
 }
 
 static volatile uint32_t fm1_ble_irq_depth;
+/* Target equivalent of the SDK asm/irq.h local_irq_save/restore. A queue
+ * producer may run inside another critical section or in the radio ISR. */
+static inline uint32_t fm1_ble_irq_save(void)
+{
+    uint32_t flags;
+    __asm__ volatile("%0 = icfg\n\tcli" : "=r"(flags) :: "memory");
+    return flags;
+}
+static inline void fm1_ble_irq_restore(uint32_t flags)
+{
+    __asm__ volatile("csync\n\ticfg = %0" :: "r"(flags) : "memory");
+}
+static inline int fm1_ble_in_irq(void)
+{
+    extern char _sstack_lo[];
+    uintptr_t sp;
+    __asm__ volatile("%0 = sp" : "=r"(sp));
+    return sp >= (uintptr_t)_sstack_lo;        /* the IRQ stack is above the core and all cooperative task stacks */
+}
 #if BLE_CONSOLE
 static volatile uint32_t fm1_ble_irq_t0, fm1_ble_irq_max;   /* the outermost off stretch's start; the longest (ticks)
                                                             * (`ble`: irq_off max, read and cleared) */

@@ -1,0 +1,383 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Compiled against the pinned AC79 SDK. All commands below address the
+ * Classic emitter. BLE discovery, ATT and FM-Link have their own lifecycle. */
+#include "headphone_radio.h"
+#include "headphone_audio.h"
+#include "btstack/avctp_user.h"
+#include "btstack/bluetooth.h"
+#include "btstack/btstack_error.h"
+#include "event/bt_event.h"
+#include <string.h>
+
+extern void bredr_bulk_change(u8 receiver);
+extern void __set_simple_pair_flag(bool enable);
+extern uint32_t core_ms(void);
+/* Pinned avctp_user.c, same channel mask as get_emitter_curr_channel_state(). */
+extern u16 get_device_curr_channel_state(u8 *addr);
+/* Pinned hci_vendor.c and avctp_user.c. Type 1 selects BR/EDR ACL and a
+ * missing handle is zero. conn_info starts with the peer's six-byte address. */
+struct conn_info;
+extern int connection_handler_for_address(const u8 *addr, u8 type);
+extern void hci_disconnect_cmd(u16 handle, u8 reason);
+extern u8 b_create_bt_new_conn(u8 *addr, u16 handle);
+extern struct conn_info *get_bt_current_conn(u8 type);
+extern int start_connection(struct conn_info *conn, u16 uuid);
+extern int a2dp_send_cmd(u8 *addr, int cmd);
+enum { ACL_LINK_TYPE = 1, SOURCE_CHANNELS = A2DP_SRC_CH | A2DP_CH, A2DP_PROFILE_CONNECT = 50 };
+/* Pinned remote_device_db.c, same targeted call as delete_last_device_from_vm(). */
+extern void delete_link_key(u8 (*addr)[6], u8 database);
+
+enum { STARTING, IDLE, INQUIRY, CHOOSING, CONNECTING, OPENING, STREAMING, STOPPING, FAILED, UNAVAILABLE, PAIR_FOUND, PAIR_DRAINING };
+enum { RECALL, SCAN, REPAIR };
+static struct {
+    volatile uint8_t state; /* The audio ISR reads the selected headset's route. */
+    uint8_t n, selected, target[6], attempts, last[6], remembered, scan;
+    uint8_t reuse_acl, page_retried, restored_media, stopping_inquiry;
+    uint16_t hci, retry_ms; /* Zero while the user's manual selection takes precedence. */
+    struct { uint8_t addr[6]; char label[16]; } devices[8];
+    uint32_t since, packets;
+    uint32_t duplicate_at;
+} phones;
+
+unsigned headphone_radio_has_media(void)
+{
+    unsigned state = phones.state;
+    return state == OPENING || state == STREAMING;
+}
+
+static void transition(unsigned state)
+{
+    phones.state = state;
+    phones.since = core_ms();
+}
+
+static void disconnect_peer(const u8 *addr)
+{
+    int handle = addr ? connection_handler_for_address(addr, ACL_LINK_TYPE) : 0;
+    if (handle)
+        hci_disconnect_cmd((u16)handle, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+}
+
+static u8 inquiry_result(char *name, u8 len, u8 *addr, u32 dev_class, char rssi)
+{
+    (void)rssi;
+    if (phones.state != INQUIRY || !addr)
+        return 0;
+    if (phones.scan == REPAIR) {
+        if (!phones.n && !memcmp(phones.last, addr, 6)) {
+            phones.n = 1;
+            user_send_cmd_prepare(USER_CTRL_INQUIRY_CANCEL, 0, NULL);
+        }
+        /* Returning true also pages the peer in this SDK. Our explicit page
+         * follows inquiry completion and removal of this peer's stale key. */
+        return 0;
+    }
+    /* An advertised audio/video class or rendering service; also allow
+     * devices that leave their class unspecified. */
+    if (dev_class && ((dev_class >> 8) & 31u) != 4u && !(dev_class & (1u << 18)))
+        return 0;
+    unsigned i = 0;
+    while (i < phones.n && memcmp(phones.devices[i].addr, addr, 6))
+        i++;
+    if (i == sizeof phones.devices / sizeof phones.devices[0])
+        return 0;
+    char *label = phones.devices[i].label;
+    if (i == phones.n) {
+        static const char hex[] = "0123456789ABCDEF";
+        memcpy(phones.devices[i].addr, addr, 6);
+        for (unsigned j = 0; j < 6; j++) {
+            label[2*j] = hex[addr[5-j] >> 4];
+            label[2*j+1] = hex[addr[5-j] & 15u];
+        }
+        label[12] = 0;
+        phones.n++;
+    }
+    if (name && len) {
+        unsigned j = 0;
+        for (; j < len && j < sizeof phones.devices[i].label - 1 && name[j]; j++)
+            label[j] = name[j] >= 32 && name[j] < 127 ? name[j] : '?';
+        label[j] = 0;
+    }
+    return 0; /* Keep collecting; only the panel may pick a peer. */
+}
+
+void headphone_radio_init(void)
+{
+    __set_simple_pair_flag(1);
+    __set_simple_pair_param(3, 0, 2);
+    /* avctp_user.h declares a void callback. The pinned SDK stores this
+     * pointer as a u8-returning callback and uses its result as "match". */
+    inquiry_result_handle_register((void (*)(char *, u8, u8 *, u32, char))inquiry_result);
+}
+
+void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint32_t value)
+{
+    if (from == BT_EVENT_FROM_CON && event == BT_STATUS_INIT_OK) {
+        bredr_bulk_change(0);
+        user_send_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
+        user_send_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+        __set_emitter_enable_flag(1);
+        phones.remembered = core_headphone_last(phones.last, 0);
+        transition(a2dp_source_init(NULL, 0, 1) < 0 ? UNAVAILABLE : IDLE);
+        return;
+    }
+    if (from != BT_EVENT_FROM_HCI)
+        return;
+    if (event == HCI_EVENT_INQUIRY_COMPLETE && (phones.state == INQUIRY ||
+            (phones.state == STOPPING && phones.stopping_inquiry))) {
+        unsigned next = phones.state == STOPPING ? IDLE : CHOOSING;
+        if (next == CHOOSING && phones.scan == REPAIR)
+            next = phones.n ? PAIR_FOUND : FAILED;
+        transition(next);
+        return;
+    }
+    int match = addr && !memcmp(addr, phones.target, 6);
+    int terminal = event == HCI_EVENT_DISCONNECTION_COMPLETE || event == BTSTACK_EVENT_HCI_CONNECTIONS_DELETE;
+    int selected = match && phones.state >= CONNECTING && phones.state <= STREAMING;
+    int stopping_peer = phones.state == STOPPING && !phones.stopping_inquiry && match;
+    if ((selected || stopping_peer) &&
+        (terminal || event == HCI_EVENT_CONNECTION_COMPLETE))
+        phones.hci = (uint16_t)(event << 8 | (value & 255u));
+    if (event == HCI_EVENT_USER_CONFIRMATION_REQUEST || event == HCI_EVENT_PIN_CODE_REQUEST) {
+        u8 accept = selected;
+        user_send_cmd_prepare(USER_CTRL_PAIR, 1, &accept);
+    } else if (event == HCI_EVENT_CONNECTION_COMPLETE && !value && !selected) {
+        disconnect_peer(addr);
+    } else if (selected && event == HCI_EVENT_CONNECTION_COMPLETE &&
+               value == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS) {
+        /* btstack_main frees the user connection record on a failed page,
+         * including this status, even if the controller still owns the ACL. */
+        phones.reuse_acl = 1;
+        phones.duplicate_at = core_ms();
+    } else if ((selected || stopping_peer) && (terminal ||
+                         (event == HCI_EVENT_CONNECTION_COMPLETE && value))) {
+        a2dp_sbc_encoder_init(NULL);
+        transition(phones.state == CONNECTING || phones.state == OPENING ? FAILED : IDLE);
+    }
+}
+
+static void stop_link(void)
+{
+    unsigned state = phones.state;
+    if (state == STARTING || state == STOPPING || state == UNAVAILABLE)
+        return;
+    if (state == OPENING || state == STREAMING) {
+        __emitter_send_media_toggle(phones.target, 0);
+        a2dp_sbc_encoder_init(NULL);
+    }
+    phones.stopping_inquiry = state == INQUIRY;
+    if (state == INQUIRY)
+        user_send_cmd_prepare(USER_CTRL_INQUIRY_CANCEL, 0, NULL);
+    else if (state >= CONNECTING && state <= STREAMING) {
+        if (state == CONNECTING && !connection_handler_for_address(phones.target, ACL_LINK_TYPE))
+            user_send_cmd_prepare(USER_CTRL_PAGE_CANCEL, 0, NULL);
+        disconnect_peer(phones.target);
+    }
+    transition(state == INQUIRY || state == PAIR_DRAINING || (state >= CONNECTING && state <= STREAMING) ? STOPPING : IDLE);
+}
+
+void headphone_radio_stop(void)
+{
+    phones.retry_ms = 0;
+    stop_link();
+}
+
+void headphone_radio_enable(void)
+{
+    phones.retry_ms = 2000;
+    phones.scan = RECALL;
+    if (phones.state == IDLE || phones.state == FAILED)
+        transition(phones.state);
+}
+
+static int connect_peer(const uint8_t addr[6])
+{
+    memcpy(phones.target, addr, 6);
+    phones.hci = 0;
+    phones.page_retried = phones.restored_media = 0;
+    phones.reuse_acl = connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
+    phones.duplicate_at = core_ms();
+    transition(CONNECTING);
+    if (!phones.reuse_acl && user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target))
+        transition(FAILED);
+    return phones.state == CONNECTING;
+}
+
+int headphone_radio_reconnect(void)
+{
+    if (!phones.remembered || (phones.state != IDLE && phones.state != FAILED))
+        return 0;
+    headphone_radio_enable();
+    return connect_peer(phones.last);
+}
+
+unsigned headphone_radio_hci(void) { return phones.hci; }
+
+static int begin_scan(void)
+{
+    u8 duration = 5; /* 1.28 s units */
+    phones.retry_ms = 0;
+    phones.hci = 0;
+    phones.n = phones.selected = 0;
+    transition(INQUIRY);
+    if (user_send_cmd_prepare(USER_CTRL_SEARCH_DEVICE, 1, &duration))
+        transition(FAILED);
+    return phones.state == INQUIRY;
+}
+
+int headphone_radio_pair_last(void)
+{
+    if (!phones.remembered || (phones.state != IDLE && phones.state != FAILED))
+        return 0;
+    phones.scan = REPAIR;
+    return begin_scan();
+}
+
+void headphone_radio_select(int direction, int press)
+{
+    if ((phones.state == IDLE || phones.state == FAILED) && phones.remembered && direction) {
+        phones.retry_ms = 0;
+        phones.scan = (phones.scan + (direction > 0 ? 1u : 2u)) % 3u;
+    }
+    if (phones.state == CHOOSING && direction) {
+        unsigned options = phones.n + 1u; /* last entry starts a fresh search */
+        phones.selected = (phones.selected + (direction > 0 ? 1u : options - 1)) % options;
+    }
+    if (!press)
+        return;
+    int recall = (phones.state == IDLE || phones.state == FAILED) && phones.remembered && !phones.scan;
+    if (recall) {
+        headphone_radio_reconnect();
+    } else if (phones.state == CHOOSING && phones.selected < phones.n) {
+        connect_peer(phones.devices[phones.selected].addr);
+    } else if (phones.state == IDLE || phones.state == CHOOSING || phones.state == FAILED) {
+        begin_scan();
+    } else if (phones.state != STOPPING) {
+        headphone_radio_stop();
+    }
+}
+
+static int resume_profile(unsigned state, u16 handle)
+{
+    if (!b_create_bt_new_conn(phones.target, handle))
+        return 0;
+    unsigned channels = get_device_curr_channel_state(phones.target) & SOURCE_CHANNELS;
+    if (channels == SOURCE_CHANNELS)
+        return 1;
+    if (state != CONNECTING) {
+        /* A duplicate page erased the SDK's profile bits. The previously
+         * opened stream may still be delivering packets on the same ACL. */
+        phones.restored_media = 1;
+        return 1;
+    }
+    if (channels & A2DP_SRC_CH)
+        return a2dp_send_cmd(phones.target, A2DP_PROFILE_CONNECT) == 0;
+    /* The normal outbound flow discovers Audio Sink via SDP and sets the
+     * source role before creating AVDTP. Verify the SDK's chosen slot. */
+    struct conn_info *conn = get_bt_current_conn(0);
+    if (!conn || memcmp(conn, phones.target, 6))
+        conn = get_bt_current_conn(1);
+    return conn && !memcmp(conn, phones.target, 6) && !start_connection(conn, 0);
+}
+
+void headphone_radio_service(void)
+{
+    unsigned state = phones.state;
+    if (phones.reuse_acl && state >= CONNECTING && state <= STREAMING) {
+        int handle = connection_handler_for_address(phones.target, ACL_LINK_TYPE);
+        if (handle) {
+            phones.reuse_acl = 0;
+            if (!resume_profile(state, (u16)handle)) {
+                stop_link();
+                return;
+            }
+        } else if (state == CONNECTING && core_ms() - phones.duplicate_at >= 2000u) {
+            phones.reuse_acl = 0;
+            if (phones.page_retried || user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target))
+                transition(FAILED);
+            phones.page_retried = 1;
+            return;
+        }
+    }
+    /* A2DP_SRC_CH opens at AVDTP signalling connection. A2DP_CH is set by
+     * the later media L2CAP open that emits BT_STATUS_CONN_A2DP_CH. Starting
+     * before then leaves the SDK's source marked SENDING_START without a request. */
+    unsigned ready = state >= CONNECTING && state <= STREAMING &&
+                     (get_device_curr_channel_state(phones.target) & SOURCE_CHANNELS) == SOURCE_CHANNELS;
+    if (ready)
+        phones.restored_media = 0;
+    else if (phones.restored_media && (state == OPENING || state == STREAMING))
+        ready = connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
+    uint32_t elapsed = core_ms() - phones.since;
+    if ((state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && elapsed >= phones.retry_ms) {
+        if (phones.retry_ms < 32000u)
+            phones.retry_ms *= 2u;
+        connect_peer(phones.last);
+    } else if (state == PAIR_FOUND || state == PAIR_DRAINING) {
+        int handle = connection_handler_for_address(phones.last, ACL_LINK_TYPE);
+        if (!handle) {
+            delete_link_key(&phones.last, get_remote_dev_info_index());
+            connect_peer(phones.last);
+        } else if (state == PAIR_FOUND) {
+            /* A new bond requires a fresh ACL. Never erase the key beneath
+             * an authenticated connection or start a second page to it. */
+            memcpy(phones.target, phones.last, 6);
+            transition(PAIR_DRAINING);
+            hci_disconnect_cmd((u16)handle, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+        } else if (elapsed >= 8000u) {
+            transition(FAILED);
+        }
+    } else if (state == CONNECTING && ready) {
+        phones.packets = 0;
+        __emitter_send_media_toggle(phones.target, 1);
+        phones.attempts = 1;
+        transition(OPENING);
+    } else if ((state == OPENING || state == STREAMING) && !ready) {
+        stop_link();
+    } else if (state == OPENING || state == STREAMING) {
+        unsigned packets = headphone_audio_packets();
+        /* For our single peer, the SDK only pulls another payload after
+         * L2CAP accepts the previous one. Encoder setup alone is insufficient. */
+        if (packets >= 2 && packets != phones.packets) {
+            if (state == OPENING) {
+                memcpy(phones.last, phones.target, 6);
+                phones.remembered = core_headphone_last(phones.last, 1);
+                phones.retry_ms = 2000;
+                phones.scan = RECALL;
+            }
+            phones.packets = packets;
+            transition(STREAMING);
+        } else if (state == OPENING && elapsed >= 2000u * phones.attempts &&
+                   phones.attempts < 3 && !headphone_audio_active()) {
+            /* Another toggle ignores a pending start. Requeue the targeted
+             * SDK command that the first toggle issued. */
+            user_emitter_cmd_prepare(USER_CTRL_A2DP_CMD_START, 6, phones.target);
+            phones.attempts++;
+        } else if (state == OPENING && elapsed >= 8000u) {
+            stop_link();
+        }
+    } else if ((state == CONNECTING || state == INQUIRY) && elapsed > 20000u) {
+        stop_link();
+    } else if (state == STOPPING && elapsed > 8000u) {
+        transition(FAILED);
+    }
+}
+
+const char *headphone_radio_label(void)
+{
+    if (phones.scan == REPAIR && (phones.state == IDLE || phones.state == FAILED))
+        return "RE-PAIR LAST";
+    switch (phones.state) {
+    case STARTING: return "WAIT";
+    case IDLE: return phones.remembered && !phones.scan ? "RECONNECT" : "SCAN";
+    case FAILED: return phones.remembered && !phones.scan ? "RETRY LAST" : "RETRY SCAN";
+    case UNAVAILABLE: return "UNAVAILABLE";
+    case INQUIRY: case PAIR_FOUND: case PAIR_DRAINING: return "SCANNING";
+    case CHOOSING: return phones.selected < phones.n ? phones.devices[phones.selected].label : "SCAN AGAIN";
+    case CONNECTING: return "PAIRING";
+    case OPENING: return "START AUDIO";
+    case STREAMING: return core_ms() - phones.since >= 3000u ? "AUDIO PAUSED" : "STREAMING";
+    case STOPPING: return "STOPPING";
+    default: return "RETRY";
+    }
+}

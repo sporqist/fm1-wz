@@ -4,6 +4,7 @@
 /* Effects: per-track DIST insert, then sends into three
  * shared buses (chorus, tempo delay, reverb). Mono buses, stereo dry mix; the delay's PING-PONG and the reverb's HALL
  * return stereo (their left - right in dly_side). */
+#include "audio_profile.h"
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 at 40 BPM fits */
 #define CHO_LEN 2048u
 static int16_t dly_buf[DLY_LEN] __attribute__((section(".pool")));
@@ -28,6 +29,7 @@ static struct {
     int32_t comb_lp[4];
     int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;   /* BASS+ (spk_bass) */
     uint8_t rtype;                       /* the reverb model running (G_RTYPE: 0 ROOM, 1 SPRING, (Skiff) 2 HALL) */
+    uint8_t room_started : 1, chorus_started : 1;   /* these lines have received input since they were cleared */
     uint16_t sp_w;                       /* SPRING: the loop's write index (SP_MASK) */
     int32_t sp_lp, sp_hp, sp_he, sp_size;   /* .. its loop low-pass, low cut (and its remainder), the loop
                                              * length (Q8, glides) */
@@ -281,6 +283,13 @@ static inline __attribute__((always_inline)) int32_t room_comb(int16_t *c, uint3
 static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *out, uint32_t n)
 {
     uint32_t i, k;
+    if (!fx.room_started) {                            /* an empty delay line has no phase to maintain */
+        for (i = 0; i < n && !rev_in[i]; i++)
+            ;
+        if (i == n)
+            return;
+        fx.room_started = 1;
+    }
     int32_t size = 25000 + song.g[G_RSIZE] * 50, damp = 32767 - song.g[G_RDAMP] * 200;
     for (i = 0; i < n; i++) {
         int32_t a;
@@ -532,6 +541,7 @@ static void rev_clear(void)
         rev_u.ap[i] = 0;
     for (i = 0; i < 4u; i++)
         fx.comb_lp[i] = 0;
+    fx.room_started = 0;
     for (i = 0; i < HL_NL; i++)
         hl.lp[i] = hl.le[i] = 0;
     fx.sp_lp = fx.sp_hp = fx.sp_he = 0;
@@ -596,19 +606,41 @@ static __attribute__((noinline)) void rev_side_fold(int32_t *wet, uint32_t n)
 }
 
 /* chorus: modulated short delay, 5..15 ms; one sample of in, its output */
-static inline __attribute__((always_inline)) int32_t cho_tick(int32_t in, uint32_t cinc, int32_t cdepth)
+static inline __attribute__((always_inline)) int32_t cho_tick(int32_t in, uint32_t w, uint32_t ph, int32_t cdepth)
 {
     int32_t r;
-    cho_buf[fx.cho_w & (CHO_LEN - 1u)] = (int16_t)clamp(in >> 1, -32768, 32767);
-    fx.cho_ph += cinc;
-    r = (400 << 8) + ((osc_sine(fx.cho_ph) + 32768) * cdepth >> 8);   /* Q8 delay: read between samples */
+    cho_buf[w & (CHO_LEN - 1u)] = (int16_t)clamp(in >> 1, -32768, 32767);
+    r = (400 << 8) + ((osc_sine(ph) + 32768) * cdepth >> 8);          /* Q8 delay: read between samples */
     {
         uint32_t ri = (uint32_t)r >> 8;
-        int32_t f = r & 255, c0 = cho_buf[(fx.cho_w - ri) & (CHO_LEN - 1u)];
-        int32_t c1 = cho_buf[(fx.cho_w - ri - 1u) & (CHO_LEN - 1u)];
-        fx.cho_w++;
-        return (c0 + (((c1 - c0) * f) >> 8)) << 1;
+        int32_t f = r & 255, c0 = cho_buf[(w - ri) & (CHO_LEN - 1u)];
+        int32_t c1 = cho_buf[(w - ri - 1u) & (CHO_LEN - 1u)];
+        return (c0 + (((c1 - c0) * f) >> 8)) * 2;
     }
+}
+
+static __attribute__((noinline)) void cho_block(const int32_t *in, int32_t *wet, uint32_t n)
+{
+    uint32_t i, w = fx.cho_w, ph = fx.cho_ph, cinc = LFO_INC[song.g[G_CRATE] & 127] / CTL;
+    int32_t cdepth = song.g[G_CDEPTH] * 6;
+    if (!fx.chorus_started) {
+        for (i = 0; i < n && !in[i]; i++)
+            ;
+        if (i == n) {
+            for (i = 0; i < n; i++)
+                wet[i] = 0;
+            fx.cho_w = w + n;
+            fx.cho_ph = ph + cinc * n;                 /* retain the free-running phase before the first send */
+            return;
+        }
+        fx.chorus_started = 1;
+    }
+    for (i = 0; i < n; i++, w++) {
+        ph += cinc;
+        wet[i] = cho_tick(in[i], w, ph, cdepth);
+    }
+    fx.cho_w = w;
+    fx.cho_ph = ph;
 }
 
 /* PING-PONG (G_DMODE 1): the echoes of a mono send alternate left and right, at NORMAL's longest TIME too, in
@@ -658,13 +690,9 @@ static __attribute__((noinline)) void dly_pp(const int32_t *dly_in, int32_t *wet
 /* the delay's mode changed (G_DMODE): the line is cleared, DLY_CLR samples a block (the delay silent till done; its
  * states from 0), so nothing of the other mode's echoes plays back; NORMAL runs on in fx_buses' loop */
 #define DLY_CLR 4096u
-static __attribute__((noinline)) void dly_alt(const int32_t *cho_in, const int32_t *dly_in, int32_t *wet, uint32_t n)
+static __attribute__((noinline)) void dly_alt(const int32_t *dly_in, int32_t *wet, uint32_t n)
 {
     uint32_t i, m = song.g[G_DMODE] == 1;
-    uint32_t cinc = LFO_INC[song.g[G_CRATE] & 127] / CTL;
-    int32_t cdepth = song.g[G_CDEPTH] * 6;
-    for (i = 0; i < n; i++)
-        wet[i] = cho_tick(cho_in[i], cinc, cdepth);     /* the chorus as in fx_buses' loop */
     if (m != dpp.mode) {
         dpp.mode = (uint8_t)m;
         dpp.clr = DLY_LEN;
@@ -686,26 +714,25 @@ static __attribute__((noinline)) void dly_alt(const int32_t *cho_in, const int32
 static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
                      uint32_t n)
 {
-    uint32_t i, dl = delay_samples();
-    int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
-    int32_t dmix = song.g[G_DMIX] * 258;
-    int32_t cdepth = song.g[G_CDEPTH] * 6, rt;
-    uint32_t cinc = LFO_INC[song.g[G_CRATE] & 127] / CTL;
+    uint32_t i;
+    int32_t rt;
+    cho_block(cho_in, wet, n);
     dpp.side = 0;
     if (song.g[G_DMODE] | dpp.mode | dpp.clr)
-        dly_alt(cho_in, dly_in, wet, n);                /* PING-PONG, a mode change's clearing (the chorus too) */
-    else
-        for (i = 0; i < n; i++) {
-            int32_t y = cho_tick(cho_in[i], cinc, cdepth), x;
-            /* delay with a low-passed feedback */
-            x = dly_buf[(fx.dly_w - dl) & (DLY_LEN - 1u)];
-            fx.dly_lp += mulq15(x - fx.dly_lp, col);
-            dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
-                (int16_t)clamp((dly_in[i] >> 1) + mulq15(fx.dly_lp, fb), -32768, 32767);
-            fx.dly_w++;
-            y += mulq15(x << 1, dmix);
-            wet[i] = y;
+        dly_alt(dly_in, wet, n);                       /* PING-PONG or a mode change's clearing */
+    else {
+        uint32_t dl = delay_samples(), w = fx.dly_w;
+        int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
+        int32_t dmix = song.g[G_DMIX] * 258, lp = fx.dly_lp;
+        for (i = 0; i < n; i++, w++) {
+            int32_t x = dly_buf[(w - dl) & (DLY_LEN - 1u)];
+            lp += mulq15(x - lp, col);
+            dly_buf[w & (DLY_LEN - 1u)] = (int16_t)clamp((dly_in[i] >> 1) + mulq15(lp, fb), -32768, 32767);
+            wet[i] += mulq15(x * 2, dmix);
         }
+        fx.dly_w = w;
+        fx.dly_lp = lp;
+    }
     rt = song.g[G_RTYPE] == 1 || song.g[G_RTYPE] == 2 ? song.g[G_RTYPE] : 0;   /* ((Skiff) HALL) */
     hl.side = 0;
     if (rt != fx.rtype)
@@ -721,6 +748,30 @@ static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t
 static void events_block(uint32_t n);                    /* seq.c */
 static void midi_drop(void);                             /* seq.c */
 static int32_t send_c[CTL], send_d[CTL], send_r[CTL], wet[CTL], mix_l[CTL], mix_r[CTL];
+
+/* The pre-shift covers eight loud voices. Saturation keeps a full pan gain's product in range. */
+static inline __attribute__((always_inline)) int32_t mix_level(int32_t sample, int32_t lvl)
+{
+    int32_t x = ((sample >> 2) * lvl) >> 10;
+    return x < -524287 ? -524287 : x > 524287 ? 524287 : x;
+}
+
+/* The centered track with only a delay send needs no pan multiply or other send branches. */
+static __attribute__((noinline)) int32_t mix_center(const int32_t *b, uint32_t n, int32_t lvl, int32_t d, int32_t pk)
+{
+    int32_t xmax = 0x7FFFFFFF / (d | 1);
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t x = mix_level(b[i], lvl), a = x < 0 ? -x : x;
+        if (d) {
+            int32_t xs = x < -xmax ? -xmax : x > xmax ? xmax : x;
+            send_d[i] += mulq15(xs, d);
+        }
+        pk = a > pk ? a : pk;
+        mix_l[i] += x;
+        mix_r[i] += x;
+    }
+    return pk;
+}
 /* MENU > USB AUDIO 10 CH (ui_menu.c, usb_app8.c): each track's block for USB channels 3..10. The track as the dry mix
  * gets it (mix_part's x: after the inserts, DIST, SLICER, the mutes, the COMP duck and LEVEL) before PAN, the sends
  * and the master FX, scaled as the master scales the mix (MASTER, or full with USB LEVEL FIXED): with the pans centred
@@ -776,7 +827,7 @@ static __attribute__((noinline)) void usb8_track_tap(uint32_t k, const int32_t *
     int16_t *o = usb8_tap[k];
     uint32_t i;
     for (i = 0; i < n; i++) {
-        int32_t x = clamp(((b[i] >> 2) * lvl) >> 10, -524287, 524287);   /* mix_part's x */
+        int32_t x = mix_level(b[i], lvl);
         o[i] = (int16_t)clamp(((x >> 2) * mg) >> 10, -32768, 32767);     /* as mix_block scales the bus */
     }
 }
@@ -796,8 +847,10 @@ static __attribute__((noinline)) void usb8_tap_clear(uint32_t n)
 static void mix_part(track_t *t, uint32_t n, uint32_t src)
 {
     int32_t *b = part_buf;
-    uint32_t i, is_src = (uint32_t)(t - trk) == src, snd = track_render(t, b, n);
+    uint32_t i, k = (uint32_t)(t - trk), is_src = k == src, snd = track_render(t, b, n);
+    AP_MARK(AP_VOICES + k);
     snd = trk_inserts(t, b, n, snd);                   /* RESON, then FILTER (filter.c), SRR (insert.c), before DIST */
+    AP_MARK(AP_INSERTS + k);
     if (snd)
         t->tail = (uint8_t)(16 + 48 * ins_on(t));       /* blocks of DIST / INSERT state to run out after the last voice
                                                          * (the INSERT's: 46 ms, a flanger's feedback) */
@@ -812,10 +865,7 @@ static void mix_part(track_t *t, uint32_t n, uint32_t src)
     }
     {
         int32_t lvl = LEVEL_Q12[t->p[P_LEVEL] & 127], pan = t->p[P_PAN];
-        int32_t gl = 4096 - (pan > 0 ? pan * 64 : 0), gr = 4096 + (pan < 0 ? pan * 64 : 0);
         int32_t c = t->p[P_CHOR] * 258, d = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
-        int32_t xmax = c > d ? c : d;
-        xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);   /* sends: loud chords at a high LEVEL */
         track_dist(t, b, n);
         track_insert(t, b, n);                          /* insert.c: after DIST, before the SLICER (OFF: nothing) */
         slicer_track(t, b, n);                          /* slicer.c: before the level, pan and sends */
@@ -840,25 +890,30 @@ static void mix_part(track_t *t, uint32_t n, uint32_t src)
         }
         if (mix_fade != 32767 || mix_fade_d)
             mix_fade_block(b, n);                       /* cue.c: a slot switch's fade */
-        for (i = 0; i < n; i++) {
-            int32_t x = clamp(((b[i] >> 2) * lvl) >> 10, -524287, 524287), a = x < 0 ? -x : x;   /* pre-shift: 8 loud
-                                                         * voices; the clamp: x * gl (Q12) fits (COMP makeup) */
-            int32_t xs = clamp(x, -xmax, xmax);         /* sends: mulq15 would overflow */
-            if (a > pk)
-                pk = a;
-            if (c)
-                send_c[i] += mulq15(xs, c);
-            if (d)
-                send_d[i] += mulq15(xs, d);
-            if (r)
-                send_r[i] += mulq15(xs, r);
-            mix_l[i] += (x * gl) >> 12;
-            mix_r[i] += (x * gr) >> 12;
+        if (!(pan | c | r)) {
+            pk = mix_center(b, n, lvl, d, pk);
+        } else {
+            int32_t gl = 4096 - (pan > 0 ? pan * 64 : 0), gr = 4096 + (pan < 0 ? pan * 64 : 0);
+            int32_t xmax = c > d ? c : d;
+            xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);
+            for (i = 0; i < n; i++) {
+                int32_t x = mix_level(b[i], lvl), a = x < 0 ? -x : x;
+                int32_t xs = x < -xmax ? -xmax : x > xmax ? xmax : x;
+                pk = a > pk ? a : pk;
+                if (c)
+                    send_c[i] += mulq15(xs, c);
+                if (d)
+                    send_d[i] += mulq15(xs, d);
+                if (r)
+                    send_r[i] += mulq15(xs, r);
+                mix_l[i] += (x * gl) >> 12;
+                mix_r[i] += (x * gr) >> 12;
+            }
         }
         t->peak = pk;
 #if USB10_BUILD
         if (usb10)
-            usb8_track_tap((uint32_t)(t - trk), b, lvl, n);   /* MENU > USB AUDIO 10 CH */
+            usb8_track_tap(k, b, lvl, n);                /* MENU > USB AUDIO 10 CH */
 #endif
     }
 }
@@ -929,6 +984,7 @@ static void mix_block(int32_t *out, uint32_t n)
     events_block(n);
     perf = perf_begin(n);                               /* the FX hold layer at work (perform.c) */
     drum_block_begin();
+    AP_MARK(AP_EVENTS);
     {
         uint32_t src = comp_src();
         if (src != comp_was) {                          /* another source, or OFF: a fresh detector (comp_was:
@@ -936,11 +992,15 @@ static void mix_block(int32_t *out, uint32_t n)
             comp_reset();
             comp_was = src;
         }
-        if (src < NTRK)
+        if (src < NTRK) {
             mix_part(&trk[src], n, src);                /* the source first: its block keys the others */
+            AP_MARK(AP_TRACK + src);
+        }
         for (i = 0; i < NTRK; i++)
-            if (i != src)
+            if (i != src) {
                 mix_part(&trk[i], n, src);
+                AP_MARK(AP_TRACK + i);
+            }
     }
     lfo_restore();                                      /* the knobs as set again */
     if (perf)
@@ -952,6 +1012,7 @@ static void mix_block(int32_t *out, uint32_t n)
 #endif
     if (dpp.side)
         dly_side_add(mix_l, n);                         /* the delay's PING-PONG: its left */
+    AP_MARK(AP_BUSES);
     for (i = 0; i < n; i++) {                           /* the master level */
         mix_l[i] = (clamp((mix_l[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;
         mix_r[i] = (clamp((mix_r[i] + wet[i]) >> 2, -524287, 524287) * mg) >> 10;   /* fits Q12 */
@@ -966,4 +1027,5 @@ static void mix_block(int32_t *out, uint32_t n)
         out[2u * i] = l;
         out[2u * i + 1u] = r;
     }
+    AP_MARK(AP_MASTER);
 }

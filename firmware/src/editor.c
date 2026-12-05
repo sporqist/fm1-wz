@@ -316,50 +316,16 @@ static void ed_shadow_all(void)
 /* a knob set as the device would (midi_learn.c ml_set, the MODEL knob's drum_set_model): 0, or the refusal sent */
 static int ed_set(uint32_t cmd, const ed_knob_t *x, uint32_t scope, uint32_t id, int32_t v)
 {
-    track_t *t;
     if (scope == ED_SC_GLOBAL) {
         if (id == G_BPM && song.g[G_CLOCK])
             return 0;                      /* following a clock: its tempo (the knob says CLK) */
         song.g[id] = (int16_t)v;
         return 0;
     }
-    t = &trk[x->k];
-    if (id == P_MODEL) {
-        if (v == t->p[P_MODEL])
-            return 0;
-        if (v == DM_ACID && acid_tracks(t) >= ACID_MAXTRK) {
-            ed_fail(cmd, ED_E_REFUSED, ED_D_ACID_CAP, "ACID ON 2 TRACKS");
-            return 1;
-        }
-        fm1_irq_off();
-        drum_set_model(t, (uint32_t)v);
-        motion_rebase(x->k);
-        fm1_irq_on();
-        ui.force = 1;
-        return 0;
-    }
-    if (id == P_RMODEL && v != t->p[P_RMODEL]) {
-        const char *why = reson_refused(t, t->p[P_RMODEL], v);
-        if (why) {
-            ed_fail(cmd, ED_E_REFUSED, ED_D_NONE, why);
-            return 1;
-        }
-    }
-    if ((id >= P_SLEN && id <= P_SSWING) || id == P_SRC) {
-        if (chain_busy())
-            return 0;                      /* PATTERN while a song plays: its rows' */
-    }
-    fm1_irq_off();
-    if (preset_marks(t, id) && motion_rest(x->k, id) != v)
-        preset_touch(t);                   /* presets.c: the preset edited (a SOUND knob; its FX: a user one) */
-    if ((mo.base_ok >> x->k) & 1u)
-        mo.base[x->k][id] = (int16_t)v;    /* while motion plays: the new base */
-    if (lock_held(x->k, id))
-        mo.under[x->k][id] = (int16_t)v;   /* a locked step: what the knob goes back to */
-    t->p[id] = (int16_t)v;
-    smp_set_moved(t, id);                  /* presets.c: a SET keeps its SLOT inside its samples */
-    fm1_irq_on();
-    return 0;
+    const char *why = remote_track_set(x->k, id, v);
+    if (why)
+        ed_fail(cmd, ED_E_REFUSED, id == P_MODEL ? ED_D_ACID_CAP : ED_D_NONE, why);
+    return why != 0;
 }
 
 /* ------------------------------------------------------------- commands --- */
@@ -481,7 +447,7 @@ static void ed_desc(const uint8_t *a)
     ed_v14(x.d->max);
     ed_v14(x.d->def);
     ed_str(x.d->label ? x.d->label : "");
-    ed_str(x.d->unit ? x.d->unit : "");
+    ed_str(param_unit(x.d) ? param_unit(x.d) : "");
     ed_b(x.nnames);
     ed_b(first);
     at = ed.n;
@@ -684,6 +650,12 @@ static void ed_handle(const uint8_t *f, uint32_t n, uint32_t now)
         return;                            /* (a push's seq: answered by nothing) */
     ed.rx_ms = now;                        /* any request keeps WATCH on */
     ed.seq = (uint8_t)seq;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode == WS_EDIT && ed_is_write(cmd)) {
+        ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "LEAVE SESSION");
+        return;
+    }
+#endif
     if (ed_is_write(cmd) && ed.last && ed.last_cmd == cmd && ed.last_seq == seq && ed.dup_n) {
         ed_wire(ed.dup, ed.dup_n);         /* a retry of the write just done: its reply again, not done twice */
         return;

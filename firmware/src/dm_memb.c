@@ -17,7 +17,11 @@ typedef struct {
     uint32_t blk;                                     /* dblock of the last block rendered */
 } memb_body_t;
 static memb_body_t memb_body[NTRK] __attribute__((section(".pool")));
+#if FELUCCA_HEADPHONE_AUDIO
+static memb_body_t vg_memb __attribute__((section(".bss.vg_memb"))); /* leave the controller's DMA window in .pool */
+#else
 static memb_body_t vg_memb __attribute__((section(".pool")));   /* the rendered hit's (vg_trk: dm_dsp.c) */
+#endif
 static memb_body_t *memb_of(const track_t *t) { return t == &vg_trk ? &vg_memb : &memb_body[t - trk]; }
 
 static void memb_trigger(track_t *t, dvoice_t *v)
@@ -37,7 +41,7 @@ static void memb_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     memb_body_t *B = memb_of(t);
     const int16_t *p = &t->p[P_E0];
-    int32_t y[CTL], ax[CTL], pk = 0, exc = p[6] * 258, g = B->gain, dg;
+    int32_t y[CTL], ax[CTL], pk = 0, exc = p[6] * 258, g = B->gain, dg, vel = vel_gain(v);
     int32_t acc = clamp(MEMB_ACC * v->vel * 4, 0, 65536);
     uint32_t i;
     if (n > CTL)
@@ -45,9 +49,10 @@ static void memb_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
     px_memb_block(&B->k, &B->m, qnote_inc(MEMB_NOTE + dm_tune(t)), p[3] * 516, p[2] * 516, p[1] * 516, acc, p[4] * 516,
                   p[5] * 6192);
     px_modal_run(&B->k, &B->m, y, ax, n);
-    dg = (vel_gain(v) - g) / (int32_t)n;              /* a re-strike's velocity: the ringing head follows over the block */
+    dg = (vel - g) / (int32_t)n;                      /* a re-strike's velocity: the ringing head follows over the block */
     for (i = 0; i < n; i++) {
-        int32_t s = px_m(y[i] + px_m(ax[i], exc, 15), MEMB_GAIN, 20), a = s < 0 ? -s : s;
+        int32_t stick = (int32_t)(((int64_t)ax[i] * exc) >> 15);
+        int32_t s = (int32_t)(((int64_t)(y[i] + stick) * MEMB_GAIN) >> 20), a = s < 0 ? -s : s;
         uint32_t tt = v->t + i;
         if (a > 24000) {                              /* soft knee: only peaks saturate (upstream) */
             a = 24000 + (softclip(clamp(a - 24000, 0, 1 << 20) * 2) >> 1);
@@ -55,7 +60,7 @@ static void memb_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
         }
         if (tt >= LIFE_A)
             s = tt >= LIFE_B ? 0 : (int32_t)((int64_t)s * (int32_t)(LIFE_B - tt) / (int32_t)(LIFE_B - LIFE_A));
-        g = i + 1u < n ? g + dg : vel_gain(v);
+        g = i + 1u < n ? g + dg : vel;
         s = mulq15(s, g);
         out[i] += s;
         v->last = s;

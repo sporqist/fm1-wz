@@ -59,6 +59,24 @@ void core_con_puts(const char *s)
 void core_ble_mac(uint8_t mac[6]) { bt_mac(mac); }
 int core_rf_keep_get(uint8_t rec[68]) { return bt_rf_io(rec, 0); }
 void core_rf_keep_put(const uint8_t rec[68]) { (void)bt_rf_io((uint8_t *)rec, 1); }
+#if FELUCCA_HEADPHONE_AUDIO
+int core_headphone_db(unsigned slot, void *data, unsigned len, int write)
+{
+    return bt_headphone_db(slot, data, len, write);
+}
+int core_headphone_last(uint8_t addr[6], int save)
+{
+    bt_st_load();
+    if (save && (!phone_db.has_last || memcmp(phone_db.last, addr, 6))) {
+        memcpy(phone_db.last, addr, 6);
+        phone_db.has_last = 1;
+        bt_st_save();
+    } else if (!save && phone_db.has_last) {
+        memcpy(addr, phone_db.last, 6);
+    }
+    return phone_db.has_last;
+}
+#endif
 void core_ble_midi_in(uint32_t pkt) { bt_midi_in(pkt); }
 void core_fml_rx(const uint8_t *p, uint32_t len, uint32_t t) { bt_fml_rx(p, len, t); }
 #if BLE_CONSOLE

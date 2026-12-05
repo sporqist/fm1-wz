@@ -101,28 +101,28 @@ static int32_t px_sin(uint32_t ph)
 static uint32_t px_exp2(int32_t x)
 {
     int32_t i = x >> 16;
-    int64_t f = (int64_t)(x & 0xFFFF) << 14, p = 16377;   /* Q30 */
+    int32_t f = (x & 0xFFFF) << 14, p = 16377;           /* Q30. Each polynomial sum is less than 2^31. */
     if (i < -16)
         return 0;
     if (i > 14)
         return 0xFFFFFFFFu;
-    p = 165394 + ((f * p) >> 30);
-    p = 1431680 + ((f * p) >> 30);
-    p = 10327387 + ((f * p) >> 30);
-    p = 59597083 + ((f * p) >> 30);
-    p = 257941248 + ((f * p) >> 30);
-    p = 744261118 + ((f * p) >> 30);
-    p = (1 << 30) + ((f * p) >> 30);                     /* 2^frac, Q30 */
+    p = 165394 + (int32_t)(((int64_t)f * p) >> 30);
+    p = 1431680 + (int32_t)(((int64_t)f * p) >> 30);
+    p = 10327387 + (int32_t)(((int64_t)f * p) >> 30);
+    p = 59597083 + (int32_t)(((int64_t)f * p) >> 30);
+    p = 257941248 + (int32_t)(((int64_t)f * p) >> 30);
+    p = 744261118 + (int32_t)(((int64_t)f * p) >> 30);
+    p = (1 << 30) + (int32_t)(((int64_t)f * p) >> 30);    /* 2^frac, Q30 */
     return i >= -14 ? (uint32_t)(p >> (14 - i)) : (uint32_t)(p >> 28) >> (-14 - i);
 }
 
 /* DaisySP's fasttan of ResonatorSvf: tan(pi f) ~ f (pi + f^2 (a + b f^2)); f Q32 (< 0.5), Q28 */
 static int32_t px_fasttan(uint32_t f)
 {
-    int64_t x = f >> 1, x2 = (x * x) >> 31;              /* Q31 */
-    int64_t p = 169584874 + ((935957068 * x2) >> 31);    /* a + b f^2, Q24 */
-    p = 52707179 + ((x2 * p) >> 31);                     /* pi + ..., Q24 */
-    return (int32_t)((x * p) >> 27);
+    int32_t x = (int32_t)(f >> 1), x2 = (int32_t)(((int64_t)x * x) >> 31);          /* Q31 */
+    int32_t p = 169584874 + (int32_t)(((int64_t)935957068 * x2) >> 31);           /* a + b f^2, Q24 */
+    p = 52707179 + (int32_t)(((int64_t)x2 * p) >> 31);                            /* pi + ..., Q24 */
+    return (int32_t)(((int64_t)x * p) >> 27);
 }
 
 /* atan(x), 0 <= x <= 1, Q30 in and out (odd polynomial, error ~1e-5) */
@@ -315,8 +315,8 @@ static __attribute__((noinline)) void px_memb_block(px_modal_blk_t *B, px_modal_
     int32_t b = brightness + px_m(accent >> 2, 65536 - brightness, 16);
     int32_t d = damping + px_m(accent >> 2, 65536 - damping, 16);
     int32_t ql, w[6], pm = pos + (pos >> 1), inv;
-    uint32_t i;
-    uint64_t q8, f = f0;
+    uint32_t i, q8;
+    uint64_t f = f0;
     if (M->trig)
         M->benv = 65536;
     if (M->benv) {                                       /* the bend: f 2^(bend benv / 12), benv -> 0 in ~60 ms */
@@ -325,28 +325,30 @@ static __attribute__((noinline)) void px_memb_block(px_modal_blk_t *B, px_modal_
         if (M->benv < 64)
             M->benv = 0;
     }
-    if (f > 0x40000000u)
-        f = 0x40000000u;
-    px_modal_exciter(B, M, (uint32_t)f, brightness, b, d, accent, 0);
-    q8 = px_modal_q(0, b, d, &ql);
+    uint32_t pitch = f > 0x40000000u ? 0x40000000u : (uint32_t)f;
+    if (M->trig || M->e1 || M->e2)
+        px_modal_exciter(B, M, pitch, brightness, b, d, accent, 0);
+    else
+        B->strike = B->dust_thr = 0;                    /* the low-pass is at rest */
+    q8 = (uint32_t)px_modal_q(0, b, d, &ql);              /* at full damping, Q8 is still below 2^31 */
     w[0] = 65536 - px_m(pos, 39322, 16);                 /* m = 0: 1 at the centre, 0.4 at the rim */
     w[1] = pm > 65536 ? 65536 : pm;                      /* m > 0: (1.5 pos)^m, at most 1 */
     for (i = 2; i < 6u; i++)
         w[i] = px_m(w[i - 1], w[1], 16);
     for (i = 0; i < PX_NMEMB; i++) {
         uint32_t r = PX_MEMB_IDEAL[i] + (uint32_t)px_m((int32_t)(PX_MEMB_LOADED[i] - PX_MEMB_IDEAL[i]), harm, 16);
-        uint64_t mf = (f * r) >> 16;
+        uint64_t mf = ((uint64_t)pitch * r) >> 16;
         px_svf_t c;
         if (mf >= 2143260078u)
             break;
-        px_svf_coef(&c, (uint32_t)mf, (uint32_t)(256u + ((mf * q8) >> 32)));
+        px_svf_coef(&c, (uint32_t)mf, (uint32_t)(256u + (((uint64_t)(uint32_t)mf * q8) >> 32)));
         B->m[i].g = c.g;
         B->m[i].rpg = c.rpg;
         B->m[i].gh = c.gh;
         inv = (int32_t)(((uint64_t)1 << 32) / r);
         B->m[i].a = px_m(px_m(w[PX_MEMB_M[i]] << 14, 65536 - (int32_t)(mf >> 15), 18),   /* w (1 - 2 f) / ratio^2, */
                          px_m(inv, inv, 16), 16);        /* Q28: a mode's level from the strike rises as ratio^2 */
-        q8 = (q8 * (uint32_t)ql) >> 16;
+        q8 = (uint32_t)(((uint64_t)q8 * (uint32_t)ql) >> 16);
     }
     B->n = i;
     for (; i < PX_NMODE; i++)
@@ -357,12 +359,86 @@ static __attribute__((noinline)) void px_memb_block(px_modal_blk_t *B, px_modal_
     }
 }
 
+/* Use native register-pair products on the pi32v2. Explicit 32-bit operands keep the compiler from
+ * sign-extending the fixed coefficients into pairs and reloading them inside the sample loop. */
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__) && !defined(DRUM_HOST)
+#include "fm1_dsp.h"
+static inline __attribute__((always_inline)) int32_t px_mode_mul(int32_t a, int32_t b, uint32_t shift)
+{
+    return (int32_t)(fm1_mul_s32(a, b) >> shift);
+}
+#endif
+
+#if FELUCCA_HEADPHONE_AUDIO
+__attribute__((section(".ram_text")))
+#endif
+static __attribute__((noinline)) void px_modal_modes(const px_modal_blk_t *B, px_modal_t *M,
+                                                     const int32_t *in, int32_t *out, uint32_t n)
+{
+    uint32_t nm = B->n;
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__) && !defined(DRUM_HOST)
+    /* Each mode has private state. Keep it and its coefficients in registers through the block.
+     * The per-sample sums still visit the modes in order and round only after the last mode. */
+    int64_t acc[32];
+    for (uint32_t i = 0; i < n; i++)
+        acc[i] = 0;
+    for (uint32_t k = 0; k < nm; k++) {
+        const px_mode_t c = B->m[k];
+        int32_t s1 = M->s[k][0], s2 = M->s[k][1];
+        for (uint32_t i = 0; i < n; i++) {
+            int32_t d = px_mode_mul(c.rpg, s1, 28);
+            int32_t t = px_mode_mul(c.gh, in[i] - d - s2, 30);
+            int32_t v = s1 + t;
+            s1 = v + t;
+            t = px_mode_mul(c.g, v, 28);
+            s2 = s2 + t + t;
+            acc[i] = fm1_mac_s32(acc[i], c.a, v);
+        }
+        M->s[k][0] = s1;
+        M->s[k][1] = s2;
+    }
+    for (uint32_t i = 0; i < n; i++)
+        out[i] = (int32_t)(acc[i] >> 30);
+#else
+    for (uint32_t i = 0; i < n; i++) {
+        int64_t acc = 0;
+        const px_mode_t *c = B->m;
+        int32_t (*st)[2] = M->s, xi = in[i];
+        for (uint32_t k = 0; k < nm; k++, c++, st++) {
+            int32_t s1 = (*st)[0], s2 = (*st)[1];
+            int32_t d = (int32_t)(((int64_t)c->rpg * s1) >> 28);
+            int32_t t = (int32_t)(((int64_t)c->gh * (xi - d - s2)) >> 30);
+            int32_t v = s1 + t;
+            (*st)[0] = v + t;
+            t = (int32_t)(((int64_t)c->g * v) >> 28);
+            (*st)[1] = s2 + t + t;
+            acc += (int64_t)c->a * v;
+        }
+        out[i] = (int32_t)(acc >> 30);                   /* Q28 * Q22 -> Q20 */
+    }
+#endif
+}
+
+#if FELUCCA_HEADPHONE_AUDIO
+static __attribute__((noinline)) void px_modal_run_in(const px_modal_blk_t *B, px_modal_t *M,
+                                                      const int32_t *in, int32_t *out, uint32_t n)
+{
+    /* A direct call from XIP cannot reach the RAM code region on the pi32v2. */
+    __typeof__(&px_modal_modes) volatile run = px_modal_modes;
+    run(B, M, in, out, n);
+}
+#else
+#define px_modal_run_in px_modal_modes
+#endif
+
 /* n (<= 32) samples: out[i] = the resonator (Q20), aux[i] = the exciter (Q20). The exciter first (skipped
  * once a strike has rung out), then the modes */
 static void px_modal_run(const px_modal_blk_t *B, px_modal_t *M, int32_t *out, int32_t *aux, uint32_t n)
 {
-    uint32_t i, k, nm = B->n;
+    uint32_t i;
     int32_t x[32];
+    if (!n)
+        return;
     if (n > 32u)
         n = 32u;
     for (i = 0; i < n; i++)                              /* (no else below: a cold block after the function, */
@@ -380,10 +456,11 @@ static void px_modal_run(const px_modal_blk_t *B, px_modal_t *M, int32_t *out, i
             } else if (!i && B->strike) {
                 in = (int64_t)B->strike << 8;
             }
-            t = (int32_t)((ex.gh * (in - px_m(ex.rpg, e1, 28) - e2)) >> 30);
+            int32_t feedback = (int32_t)(((int64_t)ex.rpg * e1) >> 28);
+            t = (int32_t)((ex.gh * (in - feedback - e2)) >> 30);
             bp = e1 + t;
             e1 = bp + t;
-            t = px_m(ex.g, bp, 28);
+            t = (int32_t)(((int64_t)ex.g * bp) >> 28);
             bp = e2 + t;                                 /* lp */
             e2 = bp + t;
             aux[i] = (bp >> 4) - (B->dust_thr ? B->dust_dc : 0);
@@ -396,45 +473,10 @@ static void px_modal_run(const px_modal_blk_t *B, px_modal_t *M, int32_t *out, i
         M->e2 = px_clamp(e2, -(1 << 30), 1 << 30);
         M->rng = rs;
     }
-    for (i = 0; i < n; i++) {                            /* the modes, band-pass */
-        int64_t acc = 0;
-        const px_mode_t *c = B->m;
-        int32_t (*st)[2] = M->s, xi = x[i];
-        for (k = 0; k < nm; k++, c++, st++) {
-            int32_t s1 = st[0][0], s2 = st[0][1], t, v;
-            t = px_m(c->gh, xi - px_m(c->rpg, s1, 28) - s2, 30);
-            v = s1 + t;
-            st[0][0] = v + t;
-            t = px_m(c->g, v, 28);
-            st[0][1] = s2 + t + t;
-            acc += (int64_t)c->a * v;
-        }
-        out[i] = (int32_t)(acc >> 30);                   /* Q28 * Q22 -> Q20 */
-    }
+    px_modal_run_in(B, M, x, out, n);
 }
 
 /* ------------------------------------------------- the fork's additions --- */
-/* RESON (reson.c): the modes fed by an input signal (in, Q22) instead of the exciter; out Q20 */
-static void px_modal_run_in(const px_modal_blk_t *B, px_modal_t *M, const int32_t *in, int32_t *out, uint32_t n)
-{
-    uint32_t i, k, nm = B->n;
-    for (i = 0; i < n; i++) {
-        int64_t acc = 0;
-        const px_mode_t *c = B->m;
-        int32_t (*st)[2] = M->s, xi = in[i];
-        for (k = 0; k < nm; k++, c++, st++) {
-            int32_t s1 = st[0][0], s2 = st[0][1], t, v;
-            t = px_m(c->gh, xi - px_m(c->rpg, s1, 28) - s2, 30);
-            v = s1 + t;
-            st[0][0] = v + t;
-            t = px_m(c->g, v, 28);
-            st[0][1] = s2 + t + t;
-            acc += (int64_t)c->a * v;
-        }
-        out[i] = (int32_t)(acc >> 30);
-    }
-}
-
 /* mode i's frequency over the note, Q16, as px_modal_block stretches the partials (the RESON graph) */
 static uint32_t px_modal_ratio(int32_t structure, uint32_t i)
 {
@@ -452,7 +494,7 @@ static uint32_t px_modal_ratio(int32_t structure, uint32_t i)
  * 1 + f q, q per cycle falling by ql from one mode to the next (BRIGHTNESS, STRUCTURE, damping), so mode i rings
  * T60 ql^i (Q >= 1: r = 1 / Q fits the SVF's coefficients); q from T60 = Q ln 1000 / (pi f): q = pi T60 / ln 1000 per
  * cycle. No exciter (the modes take the track's sound) */
-static __attribute__((noinline)) void px_modal_block_q(px_modal_blk_t *B, px_modal_t *M, uint32_t f0, int32_t structure,
+static __attribute__((noinline)) void px_modal_block_q(px_modal_blk_t *B, uint32_t f0, int32_t structure,
                                                        int32_t brightness, int32_t damping, uint32_t t60, int32_t pos)
 {
     int32_t stiff = px_stiff(structure), st2 = stiff, stretch = 65536, ql;
@@ -484,10 +526,4 @@ static __attribute__((noinline)) void px_modal_block_q(px_modal_blk_t *B, px_mod
         phs += (uint32_t)pos << 16;
     }
     B->n = i;
-    for (; i < PX_NMODE; i++)
-        M->s[i][0] = M->s[i][1] = 0;
-    for (i = 0; i < B->n; i++) {
-        M->s[i][0] = px_clamp(M->s[i][0], -(1 << 28), 1 << 28);
-        M->s[i][1] = px_clamp(M->s[i][1], -(1 << 28), 1 << 28);
-    }
 }
