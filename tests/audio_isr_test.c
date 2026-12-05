@@ -1,6 +1,9 @@
 /* The audio ISR (audio.c) with stub ALNK0 / TIMER4 registers: felucca_dbg.in_audio is set before anything else
  * (TIMER5 nests into the ISR from there on and must not run its owed USB / UART polls in it, main.c, upstream
  * 1.0), and the render time excludes the ticks the nested TIMER5 spent. */
+#if FELUCCA_HEADPHONE_AUDIO && !defined(FELUCCA_UAC)
+#define FELUCCA_UAC 1 /* Exercise all three output paths in the headphone build. */
+#endif
 #include "drum_host.h"
 #define FM1_AUDIO_HALF 0x80u
 #define FM1_TICKS_PER_US 24u
@@ -15,7 +18,9 @@ static uint32_t dma_blocks;
 static int32_t *dma_expected;
 static int route_tone, jack_in, play_speaker, headset_open;
 static int fm1_audio_jack_in(void) { return jack_in; }
-static int speaker_with_bt_headphones(void) { return play_speaker; }
+static unsigned saved_speaker;
+static void bt_st_load(void) { play_speaker = saved_speaker; }
+static unsigned speaker_mode(void) { return play_speaker; }
 unsigned headphone_radio_has_media(void) { return headset_open; }
 #endif
 static uint8_t fm1_audio_pending(void)
@@ -217,6 +222,25 @@ static void test_speaker_routing(void)
     check_dac_half(128, 0);
     headset_open = 0;
     check_dac_half(0, 128);
+    /* Select digital only with two non-silent halves already in flight. */
+    memset(abuf, 1, sizeof abuf);
+    play_speaker = SPEAKER_DIGITAL_ONLY;
+    mute_local_dac();
+    for (unsigned i = 0; i < 2u * HALF_WORDS; ++i) assert(!abuf[i]);
+    check_dac_half(0, 0);
+    /* Cold boot with no receiver, connect, then disconnect with a plugged jack. */
+    play_speaker = SPEAKER_MUTE_WITH_BT;
+    saved_speaker = SPEAKER_DIGITAL_ONLY;
+    dac_gain = dac_target = 128;
+    audio_init();
+    check_dac_half(0, 0);
+    headset_open = jack_in = 1;
+    for (unsigned i = 0; i <= JACK_HALVES; ++i) check_dac_half(0, 0);
+    headset_open = 0;
+    check_dac_half(0, 0);
+    jack_in = 0;
+    check_dac_half(0, 0);
+    /* Keep this mode for the subsequent end-to-end SBC encode/decode test. */
     route_tone = fx_usb_fixed = 0;
 #if FELUCCA_UAC
     usb.config = uac.alt = uac.flowing = uac.go = 0;

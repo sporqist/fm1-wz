@@ -22,8 +22,9 @@ def codebook(counts, n):
     if not counts:
         return None
     common = counts.most_common(n)
-    queue = [(freq, (byte,)) for byte, freq in common]
-    queue.append((max(1, counts.total() - sum(f for _, f in common)), (ESC,)))
+    leaves = [(freq, (byte,)) for byte, freq in common]
+    leaves.append((max(1, counts.total() - sum(f for _, f in common)), (ESC,)))
+    queue = leaves.copy()
     heapq.heapify(queue)
     lengths = Counter()
     while len(queue) > 1:
@@ -32,7 +33,16 @@ def codebook(counts, n):
         lengths.update(left + right)
         heapq.heappush(queue, (f + g, left + right))
     if max(lengths.values()) > LOOKUP_BITS:
-        return None
+        # Binary package-merge gives the minimum-cost length-limited Huffman
+        # code. Every symbol, including escape, must fit in one table lookup.
+        leaves.sort()
+        level = leaves
+        for _ in range(1, LOOKUP_BITS):
+            packages = [(fa + fb, a + b) for (fa, a), (fb, b) in zip(level[::2], level[1::2])]
+            level = sorted(leaves + packages)
+        lengths.clear()
+        for _, symbols in level[:2 * (len(leaves) - 1)]:
+            lengths.update(symbols)
     codes = {}
     code = previous = 0
     for byte, bits in sorted(lengths.items(), key=lambda item: (item[1], item[0])):
@@ -99,7 +109,7 @@ def pack(source, dest):
     candidates = []
     for blocks in stats:
         counts = sum(blocks, Counter())
-        for n in range(3, 53):
+        for n in range(1, min(len(counts) + 1, 1 << LOOKUP_BITS)):
             codes = codebook(counts, n)
             if codes and codes not in candidates:
                 candidates.append(codes)

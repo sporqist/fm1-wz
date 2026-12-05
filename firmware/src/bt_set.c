@@ -35,7 +35,7 @@ typedef struct {
     uint32_t seq;                                    /* the newer valid copy wins (wrapping) */
     uint8_t set;                                     /* bit 0 ROLE DEVICE, bits 1-2 RECONNECT (0 AUTO 1 FAST 2 SLOW),
                                                       * bit 3 MODE FM-LINK */
-    uint8_t rsv[3]; /* headphone builds: saved session role, pending host request, speaker with headphones */
+    uint8_t rsv[3]; /* headphone builds: saved session role, pending host request, local speaker mode */
     bt_st_dev_t dev[BT_NDEV];                        /* the saved devices in the user's pick order (bt_devs.c) */
     uint8_t mac[8];                                  /* this FM-1's address, [6] 0xA5 when made (bt_mac) */
     uint8_t rf[72];                                  /* the radio calibration's 68 bytes, [68] 0xA5 when kept */
@@ -158,7 +158,7 @@ static void bt_st_poll(void)
 #if FELUCCA_FLASH
     uint32_t base, copy;
     bt_st_rec_t chk;
-    if (!bt_st.dirty || !flash_ok || transport_busy())
+    if (bt_st.dirty != 1 || !flash_ok || transport_busy())
         return;
     bt_st.dirty = 0;
     copy = bt_st.cur == 0u ? 1u : 0u;                /* the other copy (none yet: A) */
@@ -176,6 +176,9 @@ static void bt_st_poll(void)
         st_prog(base, &bt_st.r, 4u) ||               /* the magic last: the commit */
         st_read(base, &chk, sizeof chk) || memcmp(&chk, &bt_st.r, sizeof chk)) {
         bt_st.fails++;
+#if FELUCCA_HEADPHONE_AUDIO
+        bt_st.dirty = 2;                             /* retry on an explicit save or the next change */
+#endif
         return;                                      /* (the other copy stays in charge) */
     }
     bt_st.cur = (uint8_t)copy;
@@ -185,9 +188,40 @@ static void bt_st_poll(void)
 enum { BT_MODE_AUTO, BT_MODE_SMC, BT_MODE_MIDI, BT_MODE_LINK };   /* LINK: FM-Link only, no MIDI either way */
 enum { BT_RATE_AUTO, BT_RATE_FAST, BT_RATE_SLOW };   /* RECONNECT: a host link's rest after a drop (bt_set_slow) */
 #if FELUCCA_HEADPHONE_AUDIO
-/* The radio starts after the store has loaded. The mixer can read this
- * byte in an interrupt without touching flash or initializing the store. */
-static int speaker_with_bt_headphones(void) { return bt_st.r.rsv[2] == 1; }
+#include "ble/headphone_audio.h"
+static void mute_local_dac(void);
+
+/* Loaded before DMA starts. The audio IRQ only reads the local mode. */
+static unsigned speaker_mode(void)
+{
+    unsigned mode = bt_st.r.rsv[2];
+    return mode <= SPEAKER_DIGITAL_ONLY ? mode : SPEAKER_MUTE_WITH_BT;
+}
+
+static void speaker_set_mode(unsigned mode)
+{
+    if (mode == speaker_mode()) return;
+    bt_st.r.rsv[2] = (uint8_t)mode;
+    if (mode == SPEAKER_DIGITAL_ONLY)
+        mute_local_dac();
+    bt_st_save();
+}
+
+static int speaker_save_digital_only(void)
+{
+#if FELUCCA_FLASH
+    if (transport_busy() || !flash_ok) return 0;
+    bt_st_load();
+    speaker_set_mode(SPEAKER_DIGITAL_ONLY);
+    /* A failed background save leaves the selected mode in RAM. An explicit
+     * save retries it, including when the same mode is already selected. */
+    if (bt_st.dirty == 2) bt_st_save();
+    bt_st_poll();
+    return !bt_st.dirty && bt_st.cur < 2;
+#else
+    return 0;
+#endif
+}
 #endif
 
 typedef struct { uint8_t mode, autostart, role, rate; } bt_set_t;   /* role: 1 DEVICE */

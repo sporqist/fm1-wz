@@ -13,6 +13,8 @@ void headphone_radio_select(int direction, int press);
 int headphone_radio_reconnect(void);
 int headphone_radio_pair_last(void);
 unsigned headphone_radio_hci(void); /* Selected peer's event << 8 | status/reason. */
+enum { HEADPHONE_RSSI_UNAVAILABLE = -127 };
+int headphone_radio_rssi(void); /* Selected Classic ACL's RSSI, or HEADPHONE_RSSI_UNAVAILABLE. */
 const char *headphone_radio_label(void);
 int core_headphone_last(uint8_t addr[6], int save);
 #endif

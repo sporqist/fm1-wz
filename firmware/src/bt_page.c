@@ -443,11 +443,7 @@ static void bt_page_input(uint32_t pressed)
             bt_say("TURN BLUETOOTH ON");
         break;
     case BTR_SPEAKER:
-        k = bt_step((uint32_t)speaker_with_bt_headphones(), s, ok, 1);
-        if (k != (unsigned)speaker_with_bt_headphones()) {
-            bt_st.r.rsv[2] = (uint8_t)k;
-            bt_st_save();
-        }
+        speaker_set_mode(bt_step(speaker_mode(), s, ok, SPEAKER_DIGITAL_ONLY));
         break;
 #endif
     case BTR_SESSION:
@@ -649,6 +645,7 @@ static void bt_page_draw(void)
 #if FELUCCA_HEADPHONE_AUDIO
     static const char *const SKEYS[] = {"K1<", "LEAVE", "OCT+", "OPEN", "OCT-", "BACK"};
     static const char *const PKEYS[] = {"K1", "PICK", "OCT+", "OK", "OCT-", "BACK"};
+    static const char *const SPEAKER_NAMES[] = {"MUTE WITH BT", "PLAY WITH BT", "DIGITAL ONLY"};
 #endif
     char st[40], err[24], lb[24], t[8];
     const char *title = "BLUETOOTH", *e, *const *keys = KEYS;
@@ -710,7 +707,7 @@ static void bt_page_draw(void)
 #if FELUCCA_HEADPHONE_AUDIO
     const char *phones = btp.on ? headphone_radio_label() : "OFF";
     h = bt_hash(h ^ (uint32_t)song.g[G_CLOCK], phones, str_len(phones));
-    h ^= (uint32_t)speaker_with_bt_headphones() << 9;
+    h ^= speaker_mode() << 9;
 #endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
     for (i = 0; btp.add && i < btp.an; i++) {
@@ -795,7 +792,7 @@ static void bt_page_draw(void)
                                   : i == BTR_RATE ? BT_RATE_N[set.rate % 3u]
 #if FELUCCA_HEADPHONE_AUDIO
                                   : i == BTR_PHONES ? phones
-                                  : i == BTR_SPEAKER ? (speaker_with_bt_headphones() ? "PLAY WITH BT" : "MUTE WITH BT")
+                                  : i == BTR_SPEAKER ? SPEAKER_NAMES[speaker_mode()]
 #endif
                                   : ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "OFF";
                     uint16_t pen = sel ? C_BG : C_INK;

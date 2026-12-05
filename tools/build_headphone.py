@@ -22,7 +22,7 @@ import gen_tables
 import pack_factory_samples
 
 
-EDITION = "WZ13"
+EDITION = "WZ14"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",

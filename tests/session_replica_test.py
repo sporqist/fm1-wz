@@ -189,6 +189,10 @@ def home_navigation(folder, libraries):
     assert guest.panel_menu() == 4
     host.device_button(PLAY)
     until(lambda: host.playing() and guest.playing())
+    for dev in (host, guest):
+        writes = dev.flash_ops()
+        assert not dev.device_save_digital_only() and dev.flash_ops() == writes
+        assert dev.device_speaker_mode() == 0
     monitor = True
 
     guest.device_button(HOME)
@@ -261,6 +265,17 @@ def home_navigation(folder, libraries):
 
 def usb_radio_start(folder, lib):
     source = device(folder, lib, "requested-host")
+    assert command(source, "solo play") != "OK"  # attached peer
+    source.device_link(0)
+    assert command(source, "play") != "OK"
+    assert command(source, "solo play") == "OK"
+    source.device_tick(20)
+    assert source.playing() and command(source, "close") != "OK"
+    assert command(source, "solo stop") == "OK"
+    source.device_tick(20)
+    assert not source.playing()
+    assert command(source, "host") == "OK"
+    assert command(source, "close") == "OK" and "waiting 0" in command(source, "info")
     assert command(source, "host") == "OK"
     flash = FLASH()
     source.device_flash(flash)
@@ -622,14 +637,26 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
     else:
         second.replica_test_patch(47)
     first.replica_test_patch(22)
-    assert not first.device_speaker_with_headphones() and not second.device_speaker_with_headphones()
+    assert first.device_speaker_mode() == second.device_speaker_mode() == 0
     select_row(first, b"SPEAKER", 12)
     first.device_button(OK)
-    assert first.device_speaker_with_headphones() and not second.device_speaker_with_headphones()
+    assert first.device_speaker_mode() == 1 and second.device_speaker_mode() == 0
     first.device_turn(K1, -1)
-    assert not first.device_speaker_with_headphones()
+    assert first.device_speaker_mode() == 0
     first.device_turn(K1, 1)
-    assert first.device_speaker_with_headphones()
+    assert first.device_speaker_mode() == 1
+    first.device_button(OK)
+    assert first.device_speaker_mode() == 2
+    first.device_button(OK)
+    assert first.device_speaker_mode() == 0
+    first.device_button(OK)
+    second.fail_flash()
+    assert not second.device_save_digital_only()
+    second.allow_flash()
+    assert second.device_save_digital_only()
+    writes = second.flash_ops()
+    assert second.device_save_digital_only() and second.flash_ops() == writes
+    assert first.device_speaker_mode() == 1 and second.device_speaker_mode() == 2
     select_row(first, b"SESSION", 12)
     bonds = [(C.c_uint8 * 32)(*[seed+i for i in range(32)]) for seed in (12, 72)]
     for dev, bond in zip((first, second), bonds):
@@ -752,10 +779,11 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
         flash = FLASH()
         dev.device_flash(flash)
         reboot = device(folder, libs[k], f"reboot-{k}", follower=bool(k), saved=flash)
+        assert reboot.device_speaker_mode() == k + 1
         reboot.device_enable_radio()
         assert bool(reboot.device_joins()) == (k == 0)
         assert reboot.device_radio_role() == k
-        assert bool(reboot.device_speaker_with_headphones()) == (k == 0)
+        assert reboot.device_speaker_mode() == k + 1
         read = (C.c_uint8 * 32)()
         assert reboot.device_bond(0, read, 0) == 32 and bytes(read) == bytes(bond)
     print("Both booted devices swapped roles through MENU, retained separate headset bonds and restored their own tracks.")

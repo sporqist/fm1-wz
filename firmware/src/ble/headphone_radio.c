@@ -18,6 +18,8 @@ extern u16 get_device_curr_channel_state(u8 *addr);
  * missing handle is zero. conn_info starts with the peer's six-byte address. */
 struct conn_info;
 extern int connection_handler_for_address(const u8 *addr, u8 type);
+/* Pinned lmp.c: signed radio reading, with -127 when there is no matching link. */
+extern int8_t bredr_get_rssi_for_address(const u8 *addr);
 extern void hci_disconnect_cmd(u16 handle, u8 reason);
 extern u8 b_create_bt_new_conn(u8 *addr, u16 handle);
 extern struct conn_info *get_bt_current_conn(u8 type);
@@ -212,6 +214,14 @@ int headphone_radio_reconnect(void)
 }
 
 unsigned headphone_radio_hci(void) { return phones.hci; }
+
+int headphone_radio_rssi(void)
+{
+    unsigned state = phones.state;
+    if (state < CONNECTING || state > STREAMING || !connection_handler_for_address(phones.target, ACL_LINK_TYPE))
+        return HEADPHONE_RSSI_UNAVAILABLE;
+    return bredr_get_rssi_for_address(phones.target);
+}
 
 static int begin_scan(void)
 {

@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ13 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ14 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz13/Wanderzirkus-FM1-WZ13.fwsc
+python tools/fm1_install.py build/headphone-session-wz14/Wanderzirkus-FM1-WZ14.fwsc
 ```
 
-WZ13 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ14 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -50,9 +50,15 @@ On a stopped FM-1, the USB serial console accepts `session host` to share its cu
 
 Each FM-1 pairs with its own headphones. Each unit generates its own 44.1 kHz stereo mix of the shared session and sends it to the headset or speaker paired with that unit. With SESSION off, each headset plays its own FM-1’s local project.
 
-On WZ13 open **MENU → BLUETOOTH → SPEAKER**. **MUTE WITH BT** is the default. The onboard speaker fades out when the Bluetooth headset’s media connection opens, and **MASTER** continues to adjust the music in the headset. The headset also has its own volume control. On Pixel Buds Pro, swipe forward on either bud to raise it. [Google’s earbud controls](https://support.google.com/googlepixelbuds/answer/7560934)
+On each FM-1, open **MENU → BLUETOOTH → SPEAKER**. Turn **K1** to choose a route or press **OCT+** to cycle through them.
 
-Turn **K1** right for **PLAY WITH BT** to hear both the speaker and the headset. Turn **K1** left for **MUTE WITH BT**, or press **OCT+** to switch. Each FM-1 remembers its choice locally. During playback the change takes effect immediately and is written to flash when the transport stops. The speaker returns to the current **MASTER** level when the headset disconnects. Plugging in wired headphones routes the analogue output to the jack.
+| Speaker setting | What you hear |
+| --- | --- |
+| **DIGITAL ONLY** | Bluetooth headphones and stereo USB audio. The built-in speaker and wired jack stay silent, including during pairing, after a headset disconnects and when you turn up MASTER. |
+| **MUTE WITH BT** (default) | The speaker fades out when the headset media connection opens and returns at the current MASTER level after a disconnect. Plugging in wired headphones enables the jack. |
+| **PLAY WITH BT** | Bluetooth and the local analogue output play together. Plugging in wired headphones sends the local audio to the jack. |
+
+The choice is local to each FM-1 and takes effect immediately. Stop playback once to save it for the next power-on. **MASTER** controls the digital mix. The headset also has its own volume. On Pixel Buds Pro, swipe forward on either bud to raise it. [Google’s earbud controls](https://support.google.com/googlepixelbuds/answer/7560934)
 
 1. Before opening the shared session, turn on **HOME → BLUETOOTH** on each unit. Put the first headset in pairing mode. On its FM-1, select **HEADPHONES → SCAN** and press **OCT+**. Turn **K1** to choose its name or Bluetooth address, then press **OCT+** to connect.
 2. Repeat on the other FM-1 with the second headset. Each **HEADPHONES** row shows **START AUDIO** while opening the stream and **STREAMING** once the radio has requested consecutive SBC audio packets. If packets pause on an established connection, **AUDIO PAUSED** appears. The connection stays available to resume. Each unit’s **MASTER** controls its headset level. Pairing one at a time helps identify two sets of the same model.
@@ -95,7 +101,7 @@ Use Variations to cue one of eight variations or Projects to cue a slot. During 
 
 The leader resolves edits against the value the follower saw. If that field changes first, the follower displays **CHANGED** and fetches its new value. Turn the knob again to edit from there. Generated Grids steps, protected song operations and a leader confirmation can display **READ ONLY**. Loading a project on the follower can discard edits on the leader. The follower asks for confirmation on its own screen.
 
-To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **SESSION** row. USB sample uploads, firmware installation and hardware calibration use each unit’s local controls. The leader owns project storage. WZ13 renders audio independently on both devices.
+To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **SESSION** row. USB sample uploads, firmware installation and hardware calibration use each unit’s local controls. The leader owns project storage. The firmware renders audio independently on both devices.
 
 ## Verification
 
@@ -105,7 +111,7 @@ Both FM-1s booted the same WZ13 image. The guest joined the host’s slot A in 9
 
 The host sent 8,882 Bluetooth audio packets to Pixel Buds in 180.2 seconds with zero source frames lost. It recovered from 16 full encoder-queue checks. In a separate minute with USB idle, all 2,667,008 new stereo frames reached the packetizer. WZ12 had dropped 1,664 source frames in 89.2 seconds on the same project. WZ13’s controller payload decoded to nonzero 44.1 kHz stereo audio, and all 512 frames sampled from the host’s muted speaker output were silent. The guest used its local speaker route. These runs verified the transmitter. Simultaneous playback into two physical headsets and acoustic latency remain unmeasured.
 
-A moving-listener test with Pixel Buds produced audible dropouts. The source counters above come from stationary runs. The position and signal conditions at the time of the walking dropouts have yet to be captured.
+A later WZ13 walk test produced audible dropouts. The transmitter discarded about 32 seconds of source audio over 120 seconds while its encoded queue stayed full during stalls. A separate 40-second run after reconnecting at arm’s reach lost about 9 seconds. Both units kept playing the shared project during these observations.
 
 ### Display and audio-render costs
 
@@ -121,7 +127,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ13 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ14 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -131,7 +137,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ13 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ14 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package --audio-profile

@@ -3,6 +3,9 @@
 #define FM1_HEADPHONE_AUDIO_H
 #include <stdint.h>
 
+/* Values stored in this unit's Bluetooth settings record. */
+enum { SPEAKER_MUTE_WITH_BT, SPEAKER_PLAY_WITH_BT, SPEAKER_DIGITAL_ONLY };
+
 /* Q15 stereo after this FM-1's master fader, before its DAC conversion. */
 void headphone_audio_tap(const int32_t *stereo, unsigned frames);
 void headphone_audio_service(void);

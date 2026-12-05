@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+static const char session_help[] = "session info | host | browse | peers | join PEER_ID | close | [solo] play | [solo] stop\r\n";
+
 static void con_peer_id(char id[13], const uint8_t addr[6])
 {
     char *end = id;
@@ -29,10 +31,26 @@ static void con_session(const char *p)
         con_puts("radio_error "); con_puts(ble_ui_err(&code)); con_puts("\r\n");
         return;
     }
+    if (con_word(&p, "close")) {
+        if (*p || bt_session_busy(0)) {
+            con_puts("STOP AND CLOSE SESSION FIRST\r\n");
+            return;
+        }
+        bt_session_cancel_wait();
+        if (ws.mode) {
+            ws_mode(WS_OFF);
+            song.seq_mode = 0;
+            ui.force = 1;
+        }
+        con_puts("OK\r\n");
+        return;
+    }
+    int solo = con_word(&p, "solo");
     int play = con_word(&p, "play");
     if (play || con_word(&p, "stop")) {
-        if (*p || ws.mode != WS_SHARE || safe_start ||
-            (play && (!ws_live() || !live.active || fm1_ms-live.heard >= 1500u || UI_RESTORING() || ui.confirm))) {
+        int ready = solo ? ws.mode == WS_OFF && !ws_live() && song.g[G_CLOCK] == 0 :
+                    ws.mode == WS_SHARE && (!play || (ws_live() && live.active && fm1_ms-live.heard < 1500u));
+        if (*p || !ready || safe_start || (play && (UI_RESTORING() || ui.confirm))) {
             con_puts("NEED READY HOST\r\n");
             return;
         }
@@ -43,6 +61,7 @@ static void con_session(const char *p)
         con_puts("OK\r\n");
         return;
     }
+    if (solo) { con_puts("INVALID ARGUMENT\r\n"); return; }
     int browse = con_word(&p, "browse");
     int host = !browse && con_word(&p, "host");
     int join = !host && !browse && con_word(&p, "join");
@@ -97,7 +116,7 @@ static void con_session(const char *p)
         }
     }
     if (!browse && !host && !join) {
-        con_puts("session info | host | browse | peers | join PEER_ID | play | stop\r\n");
+        con_puts(session_help);
         return;
     }
     if (*p) { con_puts("INVALID ARGUMENT\r\n"); return; }

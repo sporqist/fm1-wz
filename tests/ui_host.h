@@ -80,6 +80,9 @@ static void fm1_wdt_feed(void) {}
 static uint32_t host_scans;                          /* the boot's polled scans (tests: SEQ held = fm1_in.buttons) */
 static void fm1_input_scan(void) { host_scans++; }
 #define SCOPE_N 512u
+#if FELUCCA_HEADPHONE_AUDIO
+static void mute_local_dac(void) {}  /* audio_isr_test checks the physical-DAC buffer. */
+#endif
 static int16_t scope_buf[SCOPE_N];
 static uint32_t scope_w;
 static struct { uint32_t stage, page, home, ui_frames; } felucca_dbg;

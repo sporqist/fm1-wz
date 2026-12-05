@@ -156,6 +156,10 @@ def selftest():
         assert source_errors("x") == [], "an allowed new HAL file flagged"
         globals()["git"] = lambda *a: "M\tfirmware/hal/fm1_ble_hal.h\n"
         assert source_errors("x") == [], "a changed Bluetooth-only HAL file flagged"
+        for status in ("A", "M"):
+            globals()["git"] = lambda *a, s=status: f"{s}\tfirmware/hal/fm1_dsp.h\nM\tfirmware/hal/fm1_flash.h\n"
+            assert source_errors("x") == ["update path source firmware/hal/fm1_flash.h differs from x (M)"], (
+                "the DSP header exception affected the flash header")
         globals()["git"] = lambda *a: "M\tfirmware/hal/fm1_flash.h\n"
         assert len(source_errors("x")) == 1, "a changed HAL file of the update path not caught"
         globals()["git"] = lambda *a: "M\tfirmware/src/ota.c\nA\tfirmware/hal/fm1_new.h\n"
@@ -270,16 +274,15 @@ def selftest():
     print("check_update_path: selftest ok")
 
 
-# gate 2a: the update path's sources are the last release's (spec amendment 8). Modified or deleted files fail;
-# added files only as listed (the BLE build's new HAL header and context switch: spec amendment 2). Those listed files
-# may also change (status M): they are the Bluetooth build's own (app-only, the loader and the plain build never
-# include them), copied from the reference (felucca-ble ble-kit, docs/ble/PORTING.md layer 1)
+# gate 2a: the update path's sources are the last release's (spec amendment 8). Only the listed app HAL files
+# may be added or modified. The BLE header and context switch are app-only (spec amendment 2), and fm1_dsp.h
+# provides the multiply and accumulate instructions used by phys_dsp.c.
 SOURCES = ["firmware/src/usb.c", "firmware/src/usb_app.c", "firmware/src/ota.c", "firmware/src/storage.c",
            "firmware/src/libc.c", "firmware/hal", "firmware/loader",
            # the main loop, the start-up and the memory map (frozen): gate 2b links the same core object twice, so a
            # change here would otherwise reach a BLE device build unseen (review 1b, I3)
            "firmware/src/main.c", "firmware/crt0.S", "firmware/app.ld"]
-NEW_OK = {"firmware/hal/fm1_ble_hal.h", "firmware/hal/fm1_ctx.h", "firmware/hal/fm1_ctx.S"}
+NEW_OK = {"firmware/hal/fm1_ble_hal.h", "firmware/hal/fm1_ctx.h", "firmware/hal/fm1_ctx.S", "firmware/hal/fm1_dsp.h"}
 # the one recorded change to main.c a release may not have yet (user decision 2026-10-12, frozen-base-8, spec
 # 2026-10-11-fixes §12): the key backlight's hook, this exact line right after fm1_timer5_irq's fm1_input_tick(), and
 # nothing else. Once a release has it, main.c must equal that release's again (a second hook line fails).

@@ -327,7 +327,8 @@ static void con_exec(const char *p)
     if (con_word(&p, "help") || con_word(&p, "?")) {
         con_puts("status  dbg  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
 #if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
-        con_puts("session info | host | browse | peers | join PEER_ID | play | stop\r\n");
+        con_puts(session_help);
+        con_puts("phones [digital-only | signal | stop | reconnect | pair]\r\n");
 #endif
 #if !FELUCCA_COMPACT_DIAGNOSTICS
         con_puts("bench yes\r\n");
@@ -346,10 +347,15 @@ static void con_exec(const char *p)
             con_kv("packets", headphone_audio_packets());
             con_kv("master_q12", song.master_q12);
             con_kx("last_hci", headphone_radio_hci());
-            con_kv("speaker_with_bt", speaker_with_bt_headphones());
+            con_kv("speaker_with_bt", speaker_mode() == SPEAKER_PLAY_WITH_BT);
+            con_kv("speaker_mode", speaker_mode());
             con_kv("local_dac_muted", dac_gain == 0);
             con_kv("wired", jack_halves == JACK_HALVES);
-        } else if (con_word(&p, "stop") && !*p && btp.on) {
+        } else if (con_word(&p, "digital-only") && !*p)
+            con_puts(speaker_save_digital_only() ? "OK\r\n" : "NOT SAVED: STOP AND RETRY\r\n");
+        else if (con_word(&p, "signal") && !*p)
+            con_kv("rssi", headphone_radio_rssi());
+        else if (con_word(&p, "stop") && !*p && btp.on) {
             headphone_radio_stop();
             con_puts("OK\r\n");
         } else if (con_word(&p, "reconnect") && !*p && !safe_start && btp.on && headphone_radio_reconnect())

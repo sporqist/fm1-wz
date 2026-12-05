@@ -16,7 +16,8 @@
 #endif
 #include "ble/headphone_audio.h"
 #include "ble/headphone_radio.h"
-static int speaker_with_bt_headphones(void);
+static void bt_st_load(void);
+static unsigned speaker_mode(void);
 static volatile int dac_gain = 1 << OUT_SHIFT; /* Current render gain, also reported by the console. */
 static int dac_target = 1 << OUT_SHIFT;
 enum { JACK_HALVES = (FS * 150u / 1000u + HALF_FRAMES - 1u) / HALF_FRAMES };
@@ -30,12 +31,25 @@ static void update_dac_route(void)
         jack_halves = 0;
     else if (jack_halves < JACK_HALVES)
         jack_halves++;
-    dac_target = jack_halves == JACK_HALVES || !headphone_radio_has_media() || speaker_with_bt_headphones()
+    unsigned mode = speaker_mode();
+    dac_target = mode != SPEAKER_DIGITAL_ONLY &&
+                 (mode == SPEAKER_PLAY_WITH_BT || jack_halves == JACK_HALVES || !headphone_radio_has_media())
                  ? 1 << OUT_SHIFT : 0;
 }
 #endif
 
 static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
+#if FELUCCA_HEADPHONE_AUDIO
+static void mute_local_dac(void)
+{
+    /* A settings-sector erase can hold off rendering while DMA continues.
+     * Clear both already-rendered halves before the mode can be saved. */
+    fm1_irq_off();
+    dac_gain = dac_target = 0;
+    memset(abuf, 0, sizeof abuf);
+    fm1_irq_on();
+}
+#endif
 
 /* diagnostics, kept across resets and UBOOT entry: read with `fm1t memr` */
 #define DBG_MAGIC 0x44424731u                       /* "DBG1" */
@@ -239,6 +253,10 @@ static void audio_init(void)                   /* hal/fm1_audio.h */
     watchdog_capture_boot();
 #endif
     dsp_lut_init();
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_st_load();
+    dac_gain = dac_target = speaker_mode() == SPEAKER_DIGITAL_ONLY ? 0 : 1 << OUT_SHIFT;
+#endif
     for (i = 0; i < 2u * HALF_WORDS; i++)
         abuf[i] = 0;
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);

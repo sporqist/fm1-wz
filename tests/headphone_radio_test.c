@@ -15,6 +15,7 @@ static u8 a[6] = {1,2,3,4,5,6}, b[6] = {2,3,4,5,6,7};
 static u32 now, channel_a, channel, media, ncmd, closes, packets, encoder, retries;
 static u16 acl_a, acl_b, disconnected_handle;
 static unsigned sdk_conn_b, pages, discoveries, media_connects, disconnects;
+static int8_t rssi_b = -62;
 static USER_CMD_TYPE last;
 static u8 arg[6];
 static u8 last_addr[6], have_last;
@@ -57,6 +58,11 @@ int connection_handler_for_address(const u8 *addr, u8 type)
         return acl_a;
     assert(!memcmp(addr, b, 6));
     return acl_b;
+}
+int8_t bredr_get_rssi_for_address(const u8 *addr)
+{
+    assert(!memcmp(addr, b, 6) && acl_b);
+    return rssi_b;
 }
 u8 b_create_bt_new_conn(u8 *addr, u16 handle)
 {
@@ -336,6 +342,7 @@ int main(void)
     assert(report && !ncmd);
     headphone_radio_event(BT_EVENT_FROM_CON, BT_STATUS_INIT_OK, NULL, 0);
     assert(!strcmp(headphone_radio_label(), "SCAN"));
+    assert(headphone_radio_rssi() == HEADPHONE_RSSI_UNAVAILABLE);
     assert(!headphone_radio_reconnect() && last == USER_CTRL_WRITE_CONN_DISABLE);
     assert(!headphone_radio_pair_last() && !headphone_radio_hci());
     headphone_radio_select(0, 1);
@@ -352,11 +359,15 @@ int main(void)
     assert(!strcmp(headphone_radio_label(), "Phones B"));
     headphone_radio_select(0, 1);
     assert(last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, b, 6));
+    acl_a = PEER_A_HANDLE;
+    assert(headphone_radio_rssi() == HEADPHONE_RSSI_UNAVAILABLE);
+    acl_a = 0;
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_USER_CONFIRMATION_REQUEST, a, 0);
     assert(last == USER_CTRL_PAIR && !arg[0]);
     /* A page can lose the race to an incoming ACL from the selected peer.
      * The SDK reports 0x0b for the redundant page while the ACL stays live. */
     acl_b = PEER_B_HANDLE;
+    assert(headphone_radio_rssi() == -62);
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_USER_CONFIRMATION_REQUEST, b, 0);
     assert(arg[0]);
     unsigned commands = ncmd;
@@ -400,6 +411,10 @@ int main(void)
     assert(sdk_conn_b && !strcmp(headphone_radio_label(), "STREAMING") && closes == closed && media);
     assert(discoveries == 1 && !media_connects);
     acl_a = PEER_A_HANDLE;
+    assert(headphone_radio_rssi() == -62);
+    rssi_b = HEADPHONE_RSSI_UNAVAILABLE;
+    assert(headphone_radio_rssi() == HEADPHONE_RSSI_UNAVAILABLE);
+    rssi_b = -62;
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, a, 0);
     assert(disconnects == 1 && disconnected_handle == PEER_A_HANDLE && ncmd == commands);
     acl_a = 0;
@@ -408,6 +423,7 @@ int main(void)
     assert(!strcmp(headphone_radio_label(), "STREAMING") && media && closes == closed);
     headphone_radio_select(0, 1);
     assert(!media && closes == closed + 1 && disconnects == 2 && disconnected_handle == PEER_B_HANDLE);
+    assert(headphone_radio_rssi() == HEADPHONE_RSSI_UNAVAILABLE);
     acl_b = 0;
     sdk_conn_b = 0;
     channel = 0;

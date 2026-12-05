@@ -64,6 +64,9 @@ void device_init(int follower, const uint8_t *saved)
         memset(hflash, 0xff, sizeof hflash);
     ui_host_init();
     persist_boot();
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_st_load(); /* audio_init loads the unit's local route before DMA. */
+#endif
     project_boot();
     fm1_ms = 1000;
     song.g[G_CLOCK] = follower ? CLK_LINK : 0;
@@ -210,7 +213,8 @@ const char *guest_value(void) { return ws.menu.value; }
 
 #if FELUCCA_HEADPHONE_AUDIO
 void device_enable_radio(void) { btp.on = 0; bt_page_on(); }
-int device_speaker_with_headphones(void) { return speaker_with_bt_headphones(); }
+int device_speaker_mode(void) { return speaker_mode(); }
+int device_save_digital_only(void) { return speaker_save_digital_only(); }
 int device_joins(void) { return song.g[G_CLOCK] == CLK_LINK; }
 int device_model(unsigned k) { return trk[k].p[P_MODEL]; }
 

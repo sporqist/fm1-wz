@@ -39,6 +39,7 @@ void headphone_radio_enable(void) {}
 int headphone_radio_reconnect(void) { return 0; }
 int headphone_radio_pair_last(void) { return 0; }
 unsigned headphone_radio_hci(void) { return 0; }
+int headphone_radio_rssi(void) { return HEADPHONE_RSSI_UNAVAILABLE; }
 void headphone_radio_select(int direction, int press) { (void)direction; (void)press; }
 const char *headphone_radio_label(void) { return "OFF"; }
 #endif
