@@ -26,6 +26,7 @@ int ble_ui_conn_name(char out[24]) { (void)out; return 0; }
 void ble_ui_role(int device) { (void)device; }
 uint32_t ble_ui_role_now(void) { return 0; }
 #if FELUCCA_HEADPHONE_AUDIO
+int ble_fml_peer(uint8_t id[7]) { (void)id; return 0; }
 #include "headphone_audio.h"
 unsigned ble_watchdog_task(void) { return 0; }
 #include "headphone_radio.h"

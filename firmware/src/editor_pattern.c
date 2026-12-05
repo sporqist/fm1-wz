@@ -161,17 +161,19 @@ static int edp_names(uint32_t cmd, const uint8_t *a)
     ed_b(first);
     room = ed_room() - 1u;                       /* (the list's count) */
     for (n = 0, i = first; i < tot; i++, n++) {
-        uint32_t need = 2u + 1u + str_len(PRE_FACTORY[PRE_BANK_START[b] + i].name) + 1u;
+        uint32_t need = 2u + 1u + preset_factory_name_len(PRE_BANK_START[b] + i) + 1u;
         if (need > room)
             break;
         room -= need;
     }
     ed_b(n);
     for (i = first; n; i++, n--) {
-        const preset_t *p = &PRE_FACTORY[PRE_BANK_START[b] + i];
-        ed_u14(PRE_BANK_START[b] + i);
-        ed_b(p->model);
-        ed_str(p->name);
+        uint32_t id = PRE_BANK_START[b] + i;
+        preset_t p;
+        preset_get(id, &p);
+        ed_u14(id);
+        ed_b(p.model);
+        ed_str(p.name);
     }
     ed_send();
     return 1;

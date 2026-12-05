@@ -47,6 +47,7 @@ int device_bond(unsigned slot, uint8_t bytes[32], int write)
 #endif
 
 int device_radio_role(void) { return bs_role; }
+void ble_service(void) {}  /* Test air events are injected before each service pass. */
 
 void device_link(int up)
 {
@@ -298,6 +299,81 @@ unsigned device_radio_poll(unsigned ms)
     bt_autostart();
     return bs.starts;
 }
+
+void device_restore_identity(const uint8_t *addr)
+{
+    bt_st_load();
+    memcpy(bt_st.r.mac, addr, 6);
+    bt_st.r.mac[6] = 0xa5;
+    bt_st_save();
+    bt_st_poll();
+}
+
+void device_restore_remember(const uint8_t *id)
+{
+    bt_dev_t peer = {.type = id[6], .kind = BT_KIND_FM1, .name = "Felucca FM-1"};
+    memcpy(peer.addr, id, 6);
+    bt_devs_add(&peer);
+    bt_st_poll();
+}
+
+int device_restore_save(unsigned slot)
+{
+    project_save_go(slot);
+    return !strcmp(ui.msg, "SAVED");
+}
+
+void device_restore_link(const uint8_t *addr, unsigned type)
+{
+    ble_ui_slot_t *slot = &bh.slot[BT_KIND_FM1];
+    memset(slot, 0, sizeof *slot);
+    memset(bs_fml_peer, 0, sizeof bs_fml_peer);
+    if (addr) {
+        memcpy(bs_fml_peer, addr, 6);
+        bs_fml_peer[6] = (uint8_t)type;
+        if (!ble_ui_role_now()) {
+            memcpy(slot->addr, addr, 6);
+            slot->type = (uint8_t)type;
+            slot->st = BLE_LS_UP;
+        }
+    }
+    if (!!addr != conn_up)
+        device_link(addr != NULL);
+}
+
+void device_restore_advertisements(const uint8_t *identities, unsigned n)
+{
+    bs.ndev = n;
+    for (unsigned i = 0; i < n; ++i) {
+        ble_ui_dev_t *ad = &bs.dev[i];
+        memcpy(ad->addr, identities + 7 * i, 6);
+        ad->type = identities[7 * i + 6];
+        ad->seen_ms = fm1_ms;
+        str_cpy(ad->name, "Felucca FM-1", sizeof ad->name);
+    }
+}
+
+int device_restore_target(const uint8_t *id)
+{
+    return bh.tgt_type[BT_KIND_FM1] == id[6] && !memcmp(bh.tgt[BT_KIND_FM1], id, 6);
+}
+
+unsigned device_restore_starts(void) { return bs.starts; }
+void device_restore_boot(void)
+{
+    device_restore_link(NULL, 0);
+    device_radio_boot(1, 0, 0);
+    ui.menu = 0;
+}
+
+void device_restore_service(void)
+{
+    bt_autostart();
+    bt_service();
+    if (bs.state == BLE_ST_STARTING)
+        bs.state = BLE_ST_IDLE;
+}
+
 void device_known_peer(void)
 {
     bt_dev_t peer = {{1,2,3,4,5,6}, 1, BT_KIND_FM1, "Felucca FM-1"};
@@ -306,6 +382,8 @@ void device_known_peer(void)
     memcpy(slot->addr, peer.addr, 6);
     slot->st = BLE_LS_UP;
     slot->type = peer.type;
+    memcpy(bs_fml_peer, peer.addr, 6);
+    bs_fml_peer[6] = peer.type;
 }
 void replica_test_time(unsigned stamp, unsigned local_offset)
 {

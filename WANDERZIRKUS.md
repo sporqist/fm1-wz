@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ14 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ15 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz14/Wanderzirkus-FM1-WZ14.fwsc
+python tools/fm1_install.py build/headphone-session-wz15/Wanderzirkus-FM1-WZ15.fwsc
 ```
 
-WZ14 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ15 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -39,6 +39,12 @@ The track number, mixer level and active steps share a colour for each of the ei
 2. On either FM-1, tap **HOME** in the shared editor to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. The follower sends changes to the host for confirmation.
 3. Hold **HOME** for the usual device menu. To open the shared editor while connected, choose **BLUETOOTH → SESSION** and press **OCT+**. For example, press **EDIT**, select track 4 with **ALGO**, select a parameter with **SELECT** and adjust it with **K1**. The other player can keep working on another track.
 4. To save the result to the host, stop playback. In the shared editor, press **SAVE**, choose slot A–D with **K2**, select **SAVE SLOT** or **OVERWRITE**, and press **OCT+** twice. The host can also use its regular project menu.
+
+### Reconnect a saved session
+
+The first time you share, wait for **LOCAL MIX** on both units with playback stopped. Each FM-1 saves its role and the identity of the other instrument. After a normal power-on, they start Bluetooth and restore the host’s current project as soon as the saved peer is available. You can switch them on in either order. The guest reloads its own working project if the link goes away and fetches the shared project when it returns. Each unit keeps its own headset and speaker setting.
+
+If the host is already playing when the guest comes back, the guest can show **NEXT PLAY**. Stop and start on the host for both engines to enter together. To leave deliberately, turn **K1** left on the Bluetooth **SESSION** row, even if the other unit is away. Leaving takes effect immediately. Stop playback to save the change before switching off. A safe-start or crash-recovery boot keeps the existing radio-start safeguards.
 
 ## Set up a session over USB
 
@@ -107,17 +113,21 @@ To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **S
 
 ### Hardware playback and sync
 
+On WZ15, we switched the guest off while the slot A host remained powered. The host observed the link loss. On power-up the guest rejoined automatically, and both units reported ready about 14 seconds into the guest’s boot. All eight tracks and their shared settings matched after rejoin. Both units retained **DIGITAL ONLY** and played at 140 BPM. The two-device simulator also covers the reverse boot order, a different peer nearby and deliberately leaving a saved session.
+
 Both FM-1s booted the same WZ13 image. The guest joined the host’s slot A in 9.3 seconds. Both USB editors returned matching sounds, steps, timing and parameter locks across all eight tracks. At 140 BPM, their sequencers were within 0.14 ms of each other during an eight-second timing check (median 0.07 ms). Headsets add their own playback delay.
 
 The host sent 8,882 Bluetooth audio packets to Pixel Buds in 180.2 seconds with zero source frames lost. It recovered from 16 full encoder-queue checks. In a separate minute with USB idle, all 2,667,008 new stereo frames reached the packetizer. WZ12 had dropped 1,664 source frames in 89.2 seconds on the same project. WZ13’s controller payload decoded to nonzero 44.1 kHz stereo audio, and all 512 frames sampled from the host’s muted speaker output were silent. The guest used its local speaker route. These runs verified the transmitter. Simultaneous playback into two physical headsets and acoustic latency remain unmeasured.
 
 A later WZ13 walk test produced audible dropouts. The transmitter discarded about 32 seconds of source audio over 120 seconds while its encoded queue stayed full during stalls. A separate 40-second run after reconnecting at arm’s reach lost about 9 seconds. Both units kept playing the shared project during these observations.
 
+On WZ14, the same Pixel Buds and host played slot A at 140 BPM in two 48-second tests. The host discarded 1,322,496 Bluetooth source frames (30.0 seconds) with FM-Link disconnected and 1,273,856 frames (28.9 seconds) in the shared session. Stereo USB carried music in both tests. Both analogue buffers sampled silent. The shared sequencers advanced the same number of steps. A separate 12-second test with no digital receiver confirmed a running mix and silent analogue buffers.
+
 ### Display and audio-render costs
 
 In a 15.9-second WZ13 sample during shared playback, the guest averaged 56 UI frames/s. The median sampled audio-render load was 69% of the buffer deadline. Three of 2,748 audio buffers crossed a DMA boundary during rendering, and the overload protection requested voice shedding 29 times. A separate 2,048-buffer profile put the longest render at 5.625 ms against a 5.805 ms budget. In that project, track 5 and track 1 inserts had the highest average cost among the measured stages.
 
-The display regression compares partial updates with a full repaint pixel by pixel. A K909 knob turn on the first SOUND page now transfers an average of 3,630 pixels per frame, down from 32,192. An update of the TRACKS playhead averages 118 pixels, or 261 with all eight meters moving. The HOME oscilloscope can still transfer 28,496 pixels in one frame, around 38 ms on the 12 MHz display bus before software overhead.
+The display regression compares partial updates with a full repaint pixel by pixel. A K909 knob turn on the first SOUND page now transfers an average of 3,630 pixels per frame, down from 32,192. An update of the TRACKS playhead averages 118 pixels, or 261 with all eight meters moving. WZ14 could transfer 28,496 pixels in one HOME frame. WZ15 considers a new scope trace every available UI frame and redraws only the strips that changed. In a moving-wave regression, the scope itself transferred an average of 6,231 pixels per update and a maximum of 10,816, compared with 26,880 for a full scope repaint. A stationary trace transferred zero pixels. Each incremental frame matched a full redraw in the NEON and Wanderzirkus themes.
 
 ### Regression tests
 
@@ -127,7 +137,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ14 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ15 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -137,7 +147,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ14 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ15 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package --audio-profile

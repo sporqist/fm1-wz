@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+ * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), HÃ¼gelton Instruments
  * Drum machine fork: 2026 DEADACTIVE */
 /* Drum UI drawing in the Machinedrum style (spec docs/superpowers/specs/2026-10-19-md-ui-design.md): the top bar,
  * the knob cells, the graphs, the popups, the trig strip and the breadcrumb; two colours (C_BG, C_INK) */
@@ -186,7 +186,7 @@ static int32_t batt_shown(void)
     return batt_level();
 }
 
-/* the top bar's mode (spec §7): "STEP REC 05" (step record, the cursor's step), else KEYS and its lowest key's note
+/* the top bar's mode (spec Â§7): "STEP REC 05" (step record, the cursor's step), else KEYS and its lowest key's note
  * ("KEYS F3"); 0 (b "") when neither */
 static int head_mode(char *b)
 {
@@ -238,7 +238,7 @@ static int head_mode(char *b)
     return 1;
 }
 
-/* the CPU icon (spec 2026-10-11 §10): on for 2 s after an overload shed (audio.c song.sheds) */
+/* the CPU icon (spec 2026-10-11 Â§10): on for 2 s after an overload shed (audio.c song.sheds) */
 static uint32_t cpu_alert(void)
 {
     if (song.sheds != ui.sheds) {
@@ -269,7 +269,7 @@ static void draw_bt_icon(int32_t cx, uint32_t k)       /* the rune in BG lines, 
 static int ws_native_grid(unsigned track, unsigned bank, unsigned *count, unsigned *mask);
 static unsigned ws_native_slot(void);
 #endif
-/* the top bar (spec 2026-10-19-md-ui §5): an ink bar; in BG the state glyph (stop, play, REC armed elsewhere: an
+/* the top bar (spec 2026-10-19-md-ui Â§5): an ink bar; in BG the state glyph (stop, play, REC armed elsewhere: an
  * outlined circle, the selected track armed: solid), BPM, FX (a PERFORM knob effect on), the mode or the song's row,
  * T<n>, the CPU chip (steady for 2 s after an overload), USB, battery. Messages are a popup (draw_msg). */
 static void draw_head(void)
@@ -278,7 +278,7 @@ static void draw_head(void)
     uint32_t k;
     int32_t x, lvl;
     uint32_t rec = (song.rec >> song.sel) & 1u ? 2u : song.rec != 0u, cpu = cpu_alert();
-    uint32_t pfx = (perf_k[0] | perf_k[1] | perf_k[2]) != 0;   /* PERFORM's knob effects on (spec §7; DEPTH acts only
+    uint32_t pfx = (perf_k[0] | perf_k[1] | perf_k[2]) != 0;   /* PERFORM's knob effects on (spec Â§7; DEPTH acts only
                                                                  * with a held black key) */
     uint32_t blink = cpu;                             /* steady for its 2 s (cpu_alert) */
     uint32_t sig = (uint32_t)song.playing * 3u + rec * 5u + song.sel * 13131u + (uint32_t)song.g[G_BPM] * 101u +
@@ -379,7 +379,7 @@ static void draw_frame(void)
     lcd_fill(0, Y_GRAPH - 1, 240, 1, C_INK);
 }
 
-/* a knob cell (spec 2026-10-19-md-ui §5, §6), 59 x 43 at x c*60+1: the label centred over a dotted rule; a
+/* a knob cell (spec 2026-10-19-md-ui Â§5, Â§6), 59 x 43 at x c*60+1: the label centred over a dotted rule; a
  * continuous parameter (ratio 0..1000): the MD knob, its LFO's live value (mod) a hollow dot outside it, the value
  * right of it; a discrete one (ratio < 0): its text centred, no knob. st CV_HOT: touched (the value inverted, and
  * the breadcrumb shows it whole: ui.focus_*); CV_DIM: inactive (the value dithered). At most 4 glyphs of the value. */
@@ -450,7 +450,7 @@ static uint32_t steps_hash(const track_t *t)
     return h ^ n * 7919u;
 }
 
-/* ACID's SOUND graph (spec §7): the filter's response at CUTOF / RESO (24 dB / octave, the RESO peak at the cutoff:
+/* ACID's SOUND graph (spec Â§7): the filter's response at CUTOF / RESO (24 dB / octave, the RESO peak at the cutoff:
  * an approximation, as FILTER's), ENVMD's reach a dotted AMB line, 30 Hz .. 16 kHz across x 100..235 (15 px an
  * octave), +12 .. -32 dB (1 px a dB, 0 dB at y ACID_GY); under it the note's shape over 1 s (136 px): the amp gate
  * (DIM: GATE of a step at the tempo now) and the filter envelope falling over DECAY (HI) */
@@ -856,7 +856,7 @@ static void graph_grid(const track_t *t, uint16_t c)
     }
 }
 
-/* STEP page, a gated model's track (ACID; spec §7, after upstream Felucca's graph_roll): a piano roll of the bank's
+/* STEP page, a gated model's track (ACID; spec Â§7, after upstream Felucca's graph_roll): a piano roll of the bank's
  * 16 steps. PR_ROWS semitone rows of PR_RH px, the highest on top; the C rows named on the left (C4 = NOTE 60) and
  * closed by a DIM line, beside a keyboard strip (the key sounding on this track: its row WHITE); step lines LINE, the
  * beats DIM. A note is a 9 px bar on its row (ACC: WHITE, the row's full height; else HI, 2 px), a RATCH step's in its
@@ -1172,44 +1172,44 @@ static void graph_slicer(const track_t *t, uint16_t c)
     }
 }
 
-/* oscilloscope of the output, triggered on a rising zero crossing: a 1 px wave round cy (+- amp), a dotted zero
- * line */
-static void graph_scope(int32_t cy, int32_t amp, int fresh)   /* fresh: a new snapshot (else the one shown again) */
+/* Between snapshots the first 236 entries hold the displayed Y coordinates.
+ * Convert the new snapshot in place, reading ahead of each destination. */
+enum { SCOPE_LEFT = 2, SCOPE_WIDTH = 236, SCOPE_CY = 62 };
+static int16_t scope_trace[SCOPE_N];
+
+static void scope_capture(void)
 {
-    static int16_t snap[SCOPE_N];
-    uint32_t w = scope_w, i, trig = 0;
-    int32_t py = cy, x, peak = 0;
-    if (fresh)
-        for (i = 0; i < SCOPE_N; i++)
-            snap[i] = scope_buf[(w + i) & (SCOPE_N - 1u)];
-    for (i = 0; i < SCOPE_N; i++) {
-        if (snap[i] > peak)
-            peak = snap[i];
-        else if (-snap[i] > peak)
-            peak = -snap[i];
-    }
-    cv_wz_background(132, 8);
-    if (neon_theme())
-        for (int32_t y = cy - 48; y <= cy + 48; y += 16)
-            for (int32_t col = 8; col < 238; col += 16)
-                cv_pset(col, y, NEON_ACCENTS.edge);
-    if (peak < 1500)
-        peak = 1500;
-    for (i = 1; i < SCOPE_N - 240u; i++)
-        if (snap[i - 1] < 0 && snap[i] >= 0) {
+    uint32_t w = scope_w, trig = 0;
+    int peak = 1500;
+    for (unsigned i = 0; i < SCOPE_N; ++i) {
+        int sample = scope_buf[(w + i) & (SCOPE_N - 1u)];
+        scope_trace[i] = (int16_t)sample;
+        if (sample > peak) peak = sample;
+        if (-sample > peak) peak = -sample;
+        if (!trig && i && i < SCOPE_N - 240u && scope_trace[i-1] < 0 && sample >= 0)
             trig = i;
-            break;
-        }
-    uint16_t trace = panel_cyan();
-    cv_hdot(2, 237, cy, neon_theme() ? NEON_ACCENTS.edge : C_INK);
-    for (x = 2; x < 238; x++) {
-        int32_t y = cy - snap[trig + (uint32_t)x] * amp / peak;   /* auto-scaled */
-        if (x > 2)
-            cv_line(x - 1, py, x, y, trace);
-        py = y;
     }
+    for (unsigned i = 0; i < SCOPE_WIDTH; ++i)
+        scope_trace[i] = (int16_t)(SCOPE_CY - scope_trace[trig + SCOPE_LEFT + i] * 46 / peak);
 }
 
+static void graph_scope(void)
+{
+    cv_oy = 0;
+    cv_wz_background(132, 8);
+    if (neon_theme())
+        for (int32_t y = SCOPE_CY - 48; y <= SCOPE_CY + 48; y += 16)
+            for (int32_t col = 8; col < 238; col += 16)
+                cv_pset(col, y, NEON_ACCENTS.edge);
+    if (cv_wy <= SCOPE_CY && (int)cv_h + cv_wy > SCOPE_CY)
+        cv_hdot(clamp((cv_wx + 1) & ~1, 2, 238), clamp(cv_wx + (int)cv_w - 1, 1, 237),
+                SCOPE_CY, neon_theme() ? NEON_ACCENTS.edge : C_INK);
+    uint16_t trace = panel_cyan();
+    int first = clamp(cv_wx - SCOPE_LEFT, 1, SCOPE_WIDTH);
+    int end = clamp(cv_wx + (int)cv_w - SCOPE_LEFT + 1, first, SCOPE_WIDTH);
+    for (int i = first; i < end; ++i)
+        cv_line(SCOPE_LEFT+i-1, scope_trace[i-1], SCOPE_LEFT+i, scope_trace[i], trace);
+}
 
 /* Keep the counters of a label clear where it crosses a two-tone watermark. */
 static void wz_label(int x, int y, int scale, const char *s, uint16_t pen)
@@ -1219,7 +1219,7 @@ static void wz_label(int x, int y, int scale, const char *s, uint16_t pen)
     md_text(x, y, &MD_F3, scale, s, pen);
 }
 
-/* a list row (spec 2026-10-19-md-ui §8): l from x0 + 4, r right-aligned at x1 - 4; sel: an ink bar 14 px from y - 2,
+/* a list row (spec 2026-10-19-md-ui Â§8): l from x0 + 4, r right-aligned at x1 - 4; sel: an ink bar 14 px from y - 2,
  * the text in BG */
 static void list_row(int32_t x0, int32_t x1, int32_t y, const char *l, const char *r, int sel)
 {
@@ -1932,7 +1932,7 @@ static uint32_t graph_signature(void)
     if (ui.hot_t && settings.zoom)
         h = str_hash(str_hash(str_hash(h ^ 0x5555u, ui.focus_v), ui.focus_l), ui.focus_u);
     if (ui.home)
-        return h ^ (ui.frame / 2u);                  /* scope: redraw every other frame */
+        return h ^ ui.frame;                         /* a fresh trace on each available UI frame */
     h ^= (uint32_t)pg->graph * 131u + song.sel * 7777u + ui.bank * 104729u;
     for (i = 0; i < P_COUNT; i++)
         h = (h ^ (uint32_t)t->p[i]) * 16777619u;
@@ -2050,7 +2050,7 @@ static void graph_perf(void)
         cv_blit(0, Y_GRAPH);
     }
 }
-/* the MUTE screen (spec §5, GLO held): the 8 tracks as boxes, two rows of 4 (screen y MU_Y.., a 240 x 124 canvas) */
+/* the MUTE screen (spec Â§5, GLO held): the 8 tracks as boxes, two rows of 4 (screen y MU_Y.., a 240 x 124 canvas) */
 #define MU_Y 22u
 #define MU_BW 55u
 #define MU_BH 40u
@@ -2294,12 +2294,12 @@ static void song_columns(void)
     draw_column(3, "LOOP", c->loop ? "ON" : "OFF", "", HOT(3u), -1);
 }
 
-/* HOME's scope (y 69..180) in the canvas or a window of it: the tab, the wave (fresh: a new snapshot), ZOOM */
-static void scope_paint(int fresh)
+/* HOME's scope (y 69..180) in the canvas or a window of it: the tab, the captured trace, ZOOM */
+static void scope_paint(void)
 {
     cv_oy = 0;
     cv_tab(1, 0, "SCOPE", panel_pink(), C_BG);
-    graph_scope(62, 46, fresh);
+    graph_scope();
     if (ui.hot_t && settings.zoom) {                   /* ZOOM: the touched value large, under the tab */
         int32_t x;
         cv_popup(4, 16, 150, 50, "", C_INK, C_BG);
@@ -2309,6 +2309,47 @@ static void scope_paint(int fresh)
     }
     cv_rect(0, 0, 1, 112, C_INK);
     cv_rect(239, 0, 1, 112, C_INK);
+}
+
+/* Redraw the union of the old and new trace in each strip. A segment
+ * crossing the strip boundary can paint either of its endpoint columns. */
+static void draw_scope(uint32_t sig, int fresh)
+{
+    static uint8_t had_zoom;
+    uint8_t before[SCOPE_WIDTH];
+    unsigned zoom = ui.hot_t && settings.zoom;
+    int partial = fresh && !ui.force && !rg.nex && !rg.dmg.w && !had_zoom && !zoom;
+    if (partial)
+        for (unsigned x = 0; x < SCOPE_WIDTH; ++x)
+            before[x] = (uint8_t)scope_trace[x];
+    if (fresh) scope_capture();
+    if (partial) {
+        ui.graph_sig = sig;
+        rg_region(0, 69, 240, 112);
+        for (int x = 0; x < SCOPE_WIDTH; x += 16) {
+            int end = clamp(x+16, 0, SCOPE_WIDTH);
+            int lo = 112, hi = 0, changed = 0;
+            for (int i = x ? x-1 : 0; i < SCOPE_WIDTH && i <= end; ++i) {
+                int old_y = before[i], new_y = scope_trace[i];
+                changed |= old_y != new_y;
+                if (old_y < lo) lo = old_y;
+                if (new_y < lo) lo = new_y;
+                if (old_y > hi) hi = old_y;
+                if (new_y > hi) hi = new_y;
+            }
+            if (changed)
+                rg_add(SCOPE_LEFT+x, lo, end-x, hi-lo+1);
+        }
+    } else {
+        rg_plan(&ui.graph_sig, sig, 0, 69, 240, 112);
+    }
+    had_zoom = (uint8_t)zoom;
+    for (unsigned i = 0; i < rg.n; ++i) {
+        rg_win(i, 69, C_BG);
+        if (partial) graph_scope(); /* trace windows lie below the tab and inside the frame */
+        else scope_paint();
+        cv_blit(0, 69);
+    }
 }
 
 /* the page's graph in the canvas or a window of it, with ZOOM and the frame's edges; 1: something in the band above
@@ -2491,11 +2532,7 @@ static void draw_graph(void)
         sig = ui.graph_sig;
     whole = ui.force || sig != ui.graph_sig;
     if (ui.home) {                                    /* HOME: the scope under the strip, y 69..180 */
-        for (n = rg_plan(&ui.graph_sig, sig, 0, 69, 240, 112), i = 0; i < n; i++) {
-            rg_win(i, 69, C_BG);
-            scope_paint(whole && !i);                 /* (one snapshot for all its windows) */
-            cv_blit(0, 69);
-        }
+        draw_scope(sig, whole);
         return;
     }
     n = rg_plan(&ui.graph_sig, sig, 0, Y_GRAPH, 240, H_GRAPH);
@@ -2522,7 +2559,7 @@ static void draw_graph(void)
     }
 }
 
-/* the footer's note (spec §7): step record's cursor step, else the step held on the grid, in the steps the roll and
+/* the footer's note (spec Â§7): step record's cursor step, else the step held on the grid, in the steps the roll and
  * the grid show (a song's row while a song runs): "C#3", + " ACC" " SLD"; a TIE the note it holds (pr_src) "C#3 TIE",
  * after a rest "TIE"; 0 (b "") when neither, or the step is empty */
 static int foot_note(char *b)
@@ -2558,7 +2595,7 @@ static int foot_note(char *b)
     return 1;
 }
 
-/* the trig strip (spec 2026-10-19-md-ui §5): a dotted rule, the bank's 16 steps (accent solid, a trig outline +
+/* the trig strip (spec 2026-10-19-md-ui Â§5): a dotted rule, the bank's 16 steps (accent solid, a trig outline +
  * dither, none an outline; the playhead an outline 2 px out) | the breadcrumb: T<n>>model>page left, the page number
  * right; a held / cursor step's note at x 120 (the number then hidden); MIDI LEARN's line across it */
 static struct {
@@ -2765,7 +2802,7 @@ static void popup_tab(int32_t x, int32_t y, int32_t w, const char *title)
     cv_blit((uint32_t)(x + w / 2 - tw / 2), (uint32_t)(y - 6));
 }
 
-/* TEMPO (spec 2026-10-19-md-ui §7): while the BPM is being changed (ui.bpm_t), a popup with the BPM in the MD's tempo
+/* TEMPO (spec 2026-10-19-md-ui Â§7): while the BPM is being changed (ui.bpm_t), a popup with the BPM in the MD's tempo
  * digits at 3x (as messages: drawn when it changes, or uncovered; gone, what it covered draws again). x 30..209, y
  * 70..166 (the tab over the box) */
 #define TEMPO_RC 30, 70, 180, 97
@@ -2786,7 +2823,7 @@ static int draw_tempo(void)                          /* 1: drawn */
     return 1;
 }
 
-/* a confirm (spec §7): a popup over the page, the question's first word its title, OCT- NO / OCT+ YES as keycaps */
+/* a confirm (spec Â§7): a popup over the page, the question's first word its title, OCT- NO / OCT+ YES as keycaps */
 static void draw_confirm(const char *q, const char *q2)
 {
     char verb[12];
@@ -2855,7 +2892,7 @@ static void draw_home_lev(int again)
     cv_blit(63, Y_KNOB);
 }
 
-/* HOME (spec 2026-10-19-md-ui §9), y 17..68 under the top bar: the MD main screen's strip. The 4 bar boxes (fix 6:
+/* HOME (spec 2026-10-19-md-ui Â§9), y 17..68 under the top bar: the MD main screen's strip. The 4 bar boxes (fix 6:
  * the bar of a 4-bar cycle, home_bar), the project box (inverted: slot, name), the mode line | LEV (the track's level) |
  * the model's first four sound knobs (rings r 7, the values under them; enums as text) | a rule at y 68. Drawn whole
  * on ui.force; else in parts: the left block, a knob's cell (its label, value, touched), a knob's ring alone (its LFO's

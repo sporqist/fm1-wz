@@ -35,6 +35,49 @@ def models():
     return set(re.findall(r"DM_(\w+)_DEF", m.group(1)))
 
 
+def array(name, ctype, values):
+    out = [f"static const {ctype} {name}[] = {{"]
+    for i in range(0, len(values), 16):
+        out.append("    " + ", ".join(map(str, values[i:i + 16])) + ",")
+    return out + ["};"]
+
+
+def compact_presets(presets):
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if any(c not in alphabet for p in presets for c in p["name"]):
+        alphabet += "0123456789 "
+    width = (len(alphabet) - 1).bit_length()
+    defaults, offsets, data = {}, [], []
+    uid_runs = []
+    previous_uid = 0
+    for i, p in enumerate(presets):
+        if i % 4 == 0:
+            offsets.append(len(data))
+        if not i or p["uid"] != previous_uid + 1:
+            uid_runs.append([p["uid"], i + 1])
+        uid_runs[-1][1] = i + 1
+        previous_uid = p["uid"]
+        default = defaults.setdefault(p["model"], p["k"])
+        mask = sum((value != ref) << j for j, (value, ref) in enumerate(zip(p["k"], default)))
+        changed = [value & 255 for j, value in enumerate(p["k"]) if mask & (1 << j)]
+        name = p["name"]
+        bits = sum(alphabet.index(c) << (j * width) for j, c in enumerate(name))
+        packed_name = bits.to_bytes((len(name) * width + 7) // 8, "little")
+        data.extend([len(name) << 4 | len(changed), mask, *changed, *packed_name])
+    if len(data) > 65535:
+        raise ValueError("factory preset offsets exceed 16 bits")
+    out = ["#if PRESET_PACKED", f"#define PRE_NAME_BITS {width}u",
+           "/* One offset per four records. Each record holds the name length and knob count,",
+           " * a changed-knob mask, the changed values, and the packed name. */"]
+    out += array("PRE_PACKED_OFFSET", "uint16_t", offsets)
+    out += array("PRE_PACKED_MODEL", "uint8_t", ["DM_" + p["model"] for p in presets])
+    out += array("PRE_PACKED_DATA", "uint8_t", data)
+    out += ["/* The first UID and exclusive preset index in each consecutive UID run. */",
+            "static const uint16_t PRE_UID_RUNS[][2] = {"]
+    out += [f"    {{{uid}, {stop}}}," for uid, stop in uid_runs]
+    return out + ["};", "#endif"]
+
+
 def header(banks):
     known = models()
     names, uids = set(), set()
@@ -45,10 +88,11 @@ def header(banks):
            " * the banks' order (MACHINEDRUM, MODERN, CLASSIC); a preset's id is its index here (then the 96 user slots).",
            " * PRE_UID: each one's stable key (append-only, tools/gen_presets.py): what a project stores (project.c).",
            " * A voice's first preset is its default sound (drum_set_model; = its DM_*_DEF knobs). Included once, by presets.c */",
+           "#if !PRESET_PACKED || defined(PRESET_TEST_ORACLE)",
            "static const preset_t PRE_FACTORY[] = {"]
     if [b["bank"] for b in banks] != BANKS:
         raise SystemExit(f"gen_presets: banks must be {BANKS}")
-    start, n, uid = [], 0, []
+    start, n, uid, presets = [], 0, [], []
     for b in banks:
         start.append(n)
         out.append(f"    /* {TITLE[b['bank']]}: {len(b['presets'])} */")
@@ -66,17 +110,17 @@ def header(banks):
             names.add(nm)
             uids.add(u)
             uid.append(u)
+            presets.append(p)
             out.append(f"    {{DM_{mo}, {{{', '.join(str(v) for v in k)}}}, \"{nm}\"}},")
             n += 1
     out += ["};",
-            "#define PRE_NFACT ((uint32_t)(sizeof PRE_FACTORY / sizeof PRE_FACTORY[0]))",
-            f"typedef char pre_nfact_is[PRE_NFACT == {n}u ? 1 : -1];",
             "/* each factory preset's uid (the same order): a project's reference (append-only: never reused) */",
             "static const uint16_t PRE_UID[] = {"]
     for i in range(0, len(uid), 16):
         out.append("    " + ", ".join(str(u) for u in uid[i:i + 16]) + ",")
-    out += ["};",
-            "typedef char pre_uid_n[sizeof PRE_UID / sizeof PRE_UID[0] == PRE_NFACT ? 1 : -1];",
+    out += ["};", "#endif", f"#define PRE_NFACT {n}u"]
+    out += compact_presets(presets)
+    out += [
             "/* each bank's first id; PRE_BANK_START[PB_N]: the end of the user bank */",
             f"static const uint16_t PRE_BANK_START[PB_N + 1] = {{{start[0]}, {start[1]}, {start[2]}, PRE_NFACT, "
             "PRE_NFACT + PRE_NUSER};",
@@ -91,7 +135,7 @@ def main():
             raise SystemExit("gen_presets: firmware/src/preset_bank.h differs from tools/presets.json "
                              "(run tools/gen_presets.py)")
         return
-    OUT.write_text(text)
+    OUT.write_text(text, newline="\n")
 
 
 if __name__ == "__main__":

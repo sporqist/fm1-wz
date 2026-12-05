@@ -351,6 +351,9 @@ static uint8_t disc_slot;                           /* the slot whose discovery 
 static uint32_t console_scan_until;                 /* the console's `ble scan`: one window */
 #endif
 static uint8_t peer[6];                             /* the device role: the host's address, for the page */
+#if FELUCCA_HEADPHONE_AUDIO
+static uint8_t peer_type;
+#endif
 static uint32_t deadline_ms;
 static const char *err_text = "";                   /* the last error (ble_err) */
 static uint32_t err_code;
@@ -444,12 +447,25 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
             break;
         h = (uint16_t)(packet[4] | packet[5] << 8);
         if (packet[6]) {                           /* the device role: a host connected */
+#if FELUCCA_HEADPHONE_AUDIO
+            if (!packet[3] && role_now && st == BLE_ADVERTISING && !core_session_accept(packet + 8, packet[7])) {
+                /* The connection stopped advertising. Keep its handle until
+                 * DISCONNECTION_COMPLETE returns us to IDLE; ATT stays closed. */
+                con_handle = h;
+                st = BLE_CONNECTING;
+                ble_op_disconnect(h);
+                break;
+            }
+#endif
             if (!packet[3] && (!role_now || st != BLE_ADVERTISING))
                 ble_op_disconnect(h);              /* (not waiting for a host: not wanted) */
             if (packet[3] || !role_now || st != BLE_ADVERTISING)
                 break;
             con_handle = h;
             memcpy(peer, &packet[8], 6);
+#if FELUCCA_HEADPHONE_AUDIO
+            peer_type = packet[7];
+#endif
             ble_midi_reset(&bm);
             ble_op_multi_att_send_conn_handle(con_handle, 0, 0);   /* (index 0, the server's) */
             multi_att_set_ccc_config(con_handle, BLE_GATT_MIDI_CCC, 0);   /* notifications off until this host */
@@ -462,7 +478,7 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
         for (i = 0; i < 2; i++)                    /* the slot connecting or cancelling (one at a time), by the address
                                                     * it asked */
             if ((hs.s[i].st == HS_CONNECTING || hs.s[i].st == HS_CANCELLING) &&
-                (packet[3] || !memcmp(&packet[8], sl[i].addr, 6)))
+                (packet[3] || (packet[7] == sl[i].type && !memcmp(&packet[8], sl[i].addr, 6))))
                 break;
         if (i == 2) {
             if (!packet[3])
@@ -723,6 +739,15 @@ int ble_fml_send(const uint8_t *p, uint32_t len)
     return 1;
 }
 int ble_fml_ready(void) { return role_now ? ble_linked() : hs.s[1].st == HS_UP; }   /* a link FM-Link may go on */
+#if FELUCCA_HEADPHONE_AUDIO
+int ble_fml_peer(uint8_t id[7])
+{
+    if (!ble_fml_ready()) return 0;
+    memcpy(id, role_now ? peer : sl[1].addr, 6);
+    id[6] = role_now ? peer_type : sl[1].type;
+    return 1;
+}
+#endif
 
 /* ---- reconnecting and the Bluetooth page's entry points (ble_core.h ble_ui_*; the core's main loop). None of
  * them starts the stack: the page calls ble_user_start (gate 3). ---- */
@@ -819,7 +844,7 @@ static void ble_host(void)                         /* ble_service, the host role
         if (sl[i].fail && s->listed && seen != sl[i].fail_seen)
             sl[i].fail = 0;                        /* seen again since it failed */
         s->tried = sl[i].fail;
-        s->mismatch = s->st != HS_IDLE && (!s->target || memcmp(sl[i].addr, sl[i].tgt, 6));
+        s->mismatch = s->st != HS_IDLE && (!s->target || sl[i].type != sl[i].tgt_type || memcmp(sl[i].addr, sl[i].tgt, 6));
     }
     act = ble_host_step(&hs, now, &i);
     switch (act) {

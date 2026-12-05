@@ -97,6 +97,10 @@ uint32_t ble_midi_room(void);                          /* the queue's free entri
  * 1 = sent, 0 = not linked to an FM-1 or no room now */
 int ble_fml_send(const uint8_t *p, uint32_t len);
 int ble_fml_ready(void);                               /* a link FM-Link may go on (the FM1 slot, or the device role's) */
+#if FELUCCA_HEADPHONE_AUDIO
+int ble_fml_peer(uint8_t id[7]); /* six address bytes, in controller order, then BLE address type */
+int core_session_accept(const uint8_t addr[6], unsigned type);
+#endif
 /* the Bluetooth page and the saved devices (main loop only). None of these starts the stack: the page's BLUETOOTH ON
  * calls ble_user_start (gate 3). States = ble_central.c's. The host role holds two links, a slot each: CTRL (a
  * controller: BLE-MIDI, MODE) and FM1 (another FM-1: FM-Link only); each is driven to the target the core sets

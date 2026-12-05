@@ -19,6 +19,9 @@ typedef struct { uint8_t model; int8_t k[8]; char name[9]; } preset_t;
 enum { PB_MD, PB_MODERN, PB_CLASSIC, PB_USER, PB_N };   /* (the order shown; MODERN before CLASSIC since fix 8: a
                                                           * project's reference is a uid, never an id or a bank) */
 static const char *const N_PBANK[PB_N] = {"MACHINEDRUM", "MODERN", "CLASSIC", "USER"};
+#ifndef PRESET_PACKED
+#define PRESET_PACKED FELUCCA_HEADPHONE_AUDIO
+#endif
 #include "preset_bank.h"
 #define PRE_NID (PRE_NFACT + PRE_NUSER)                 /* ids 0 .. PRE_NID - 1 */
 #define ACID_MAXTRK 2u                                  /* ACID is the model of 2 tracks at most (CPU), by user decision */
@@ -150,13 +153,73 @@ static const int8_t *upr_fx(uint32_t id)
     return upr.s[id - PRE_NFACT].f;
 }
 
+static uint32_t preset_factory_model(uint32_t id)
+{
+#if PRESET_PACKED
+    return PRE_PACKED_MODEL[id];
+#else
+    return PRE_FACTORY[id].model;
+#endif
+}
+
+#if PRESET_PACKED
+static const uint8_t *preset_packed_record(uint32_t id)
+{
+    const uint8_t *p = PRE_PACKED_DATA + PRE_PACKED_OFFSET[id / 4u];
+    for (unsigned n = id % 4u; n; n--)
+        p += 2u + (*p & 15u) + ((*p >> 4) * PRE_NAME_BITS + 7u) / 8u;
+    return p;
+}
+
+static void preset_factory_unpack(uint32_t id, preset_t *out)
+{
+    const uint8_t *p = preset_packed_record(id);
+    unsigned len = *p++ >> 4, mask = *p++;
+    out->model = (uint8_t)preset_factory_model(id);
+    const param_desc_t *edit = DMODELS[out->model].edit;
+    for (unsigned i = 0; i < 8u; i++, mask >>= 1)
+        out->k[i] = mask & 1u ? (int8_t)*p++ : (int8_t)edit[i].def;
+
+    unsigned word = 0, bits = 0, i = 0;
+    for (; i < len; i++) {
+        if (bits < PRE_NAME_BITS) {
+            word |= (unsigned)*p++ << bits;
+            bits += 8u;
+        }
+        unsigned code = word & ((1u << PRE_NAME_BITS) - 1u);
+#if PRE_NAME_BITS == 6u
+        out->name[i] = code < 26u ? 'A' + code : code < 36u ? '0' + code - 26u : ' ';
+#else
+        out->name[i] = 'A' + code;
+#endif
+        word >>= PRE_NAME_BITS;
+        bits -= PRE_NAME_BITS;
+    }
+    for (; i < sizeof out->name; i++)
+        out->name[i] = 0;
+}
+#endif
+
+static uint32_t preset_factory_name_len(uint32_t id)
+{
+#if PRESET_PACKED
+    return *preset_packed_record(id) >> 4;
+#else
+    return str_len(PRE_FACTORY[id].name);
+#endif
+}
+
 /* preset id -> *out; 1, or 0 for an empty user slot or a bad id */
 static int preset_get(uint32_t id, preset_t *out)
 {
     uint32_t i;
     const upr_slot_t *s;
     if (id < PRE_NFACT) {
+#if PRESET_PACKED
+        preset_factory_unpack(id, out);
+#else
         *out = PRE_FACTORY[id];
+#endif
         return 1;
     }
     if (id >= PRE_NID)
@@ -223,8 +286,40 @@ static uint32_t preset_rec_dec_in(uint32_t rec, const uint16_t *uid, uint32_t nf
             return i;
     return PRE_NONE;
 }
-static uint32_t preset_rec_enc(uint32_t id) { return preset_rec_enc_in(id, PRE_UID, PRE_NFACT); }
-static uint32_t preset_rec_dec(uint32_t rec) { return preset_rec_dec_in(rec, PRE_UID, PRE_NFACT); }
+static uint32_t preset_rec_enc(uint32_t id)
+{
+#if PRESET_PACKED
+    uint32_t first = 0;
+    for (unsigned i = 0; i < sizeof PRE_UID_RUNS / sizeof PRE_UID_RUNS[0]; i++) {
+        uint32_t end = PRE_UID_RUNS[i][1];
+        if (id < end)
+            return PRE_UID_RUNS[i][0] + id - first;
+        first = end;
+    }
+    return id - PRE_NFACT < PRE_NUSER ? PRE_REC_USER | (id - PRE_NFACT) : PRE_NONE;
+#else
+    return preset_rec_enc_in(id, PRE_UID, PRE_NFACT);
+#endif
+}
+
+static uint32_t preset_rec_dec(uint32_t rec)
+{
+#if PRESET_PACKED
+    if (rec & PRE_REC_USER)
+        return preset_rec_dec_in(rec, 0, PRE_NFACT);
+    uint32_t first = 0;
+    for (unsigned i = 0; i < sizeof PRE_UID_RUNS / sizeof PRE_UID_RUNS[0]; i++) {
+        uint32_t end = PRE_UID_RUNS[i][1];
+        uint32_t offset = rec - PRE_UID_RUNS[i][0];
+        if (offset < end - first)
+            return first + offset;
+        first = end;
+    }
+    return PRE_NONE;
+#else
+    return preset_rec_dec_in(rec, PRE_UID, PRE_NFACT);
+#endif
+}
 
 static uint32_t preset_bank_of(uint32_t id)            /* PB_*, PB_N for a bad id */
 {
@@ -239,7 +334,7 @@ static uint32_t preset_first_of(uint32_t model)        /* the voice's first fact
 {
     uint32_t id;
     for (id = 0; id < PRE_NFACT; id++)
-        if (PRE_FACTORY[id].model == model)
+        if (preset_factory_model(id) == model)
             return id;
     return PRE_NONE;
 }

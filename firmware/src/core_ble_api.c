@@ -60,6 +60,10 @@ void core_ble_mac(uint8_t mac[6]) { bt_mac(mac); }
 int core_rf_keep_get(uint8_t rec[68]) { return bt_rf_io(rec, 0); }
 void core_rf_keep_put(const uint8_t rec[68]) { (void)bt_rf_io((uint8_t *)rec, 1); }
 #if FELUCCA_HEADPHONE_AUDIO
+int core_session_accept(const uint8_t addr[6], unsigned type)
+{
+    return bt_st.r.rsv[1] != BT_SESSION_REMEMBERED || bt_session_matches(addr, type);
+}
 int core_headphone_db(unsigned slot, void *data, unsigned len, int write)
 {
     return bt_headphone_db(slot, data, len, write);

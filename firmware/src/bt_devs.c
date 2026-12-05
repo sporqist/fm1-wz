@@ -52,7 +52,10 @@ static void bt_devs_put(const bt_dev_t *l, uint32_t n)   /* the list written bac
     bt_st_load();
     for (i = 0; i < BT_NDEV; i++) {
         bt_st_dev_t *r = &bt_st.r.dev[i];
+        /* Preserve the reserved byte even if this slot becomes empty. */
+        uint8_t reserved = r->rsv;
         memset(r, 0, sizeof *r);
+        r->rsv = reserved;
         if (i < n) {
             memcpy(r->addr, l[i].addr, 6);
             r->flags = (uint8_t)(0x80u | (l[i].type & 1u) | (l[i].kind & 1u) << 1);
@@ -74,11 +77,25 @@ static int bt_devs_get(uint32_t i, bt_dev_t *d)
     *d = l[i];
     return 1;
 }
+#if FELUCCA_HEADPHONE_AUDIO
+static void bt_session_cancel_wait(void);
+static void bt_session_pick(const bt_dev_t *d, int forget)
+{
+    if (bt_st.r.rsv[1] == BT_SESSION_REMEMBERED && d->kind == BT_KIND_FM1 &&
+        bt_session_matches(d->addr, d->type) == forget) {
+        bt_session_cancel_wait();
+        if (ws.mode) ws_mode(WS_OFF);
+    }
+}
+#endif
 static void bt_devs_add(const bt_dev_t *d)         /* to the top; the same address replaced; full: the least recently
                                                      * picked of its kind goes, else the last */
 {
     bt_dev_t l[BT_NDEV + 1u];
     uint32_t n = bt_devs_all(l + 1), i, k;
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_session_pick(d, 0);
+#endif
     l[0] = *d;
     l[0].name[16] = 0;
     for (i = 1, k = 1; i <= n; i++)
@@ -101,6 +118,9 @@ static void bt_devs_forget(uint32_t i)
     uint32_t n = bt_devs_all(l), k;
     if (i >= n)
         return;
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_session_pick(&l[i], 1);
+#endif
     for (k = i; k + 1u < n; k++)
         l[k] = l[k + 1u];
     bt_devs_put(l, n - 1u);
@@ -179,6 +199,15 @@ static void bt_devs_name(bt_dev_t *l, uint32_t n)
 /* the main loop (core_ble_api.c bt_service): each link's target, the background scan wanted */
 static void bt_devs_frame(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (bt_st.r.rsv[1] == BT_SESSION_REMEMBERED && bt_st.r.rsv[0] == 2) {
+        uint8_t id[7];
+        bt_session_peer(id, 0);
+        ble_ui_slot_target(BT_KIND_FM1, id, id[6]);
+        ble_ui_scan_want(bt_dv.page ? 2 : 0);
+        return;
+    }
+#endif
     static const uint8_t Z[6];
     bt_dev_t l[BT_NDEV];
     uint8_t around[BT_NDEV];

@@ -936,7 +936,7 @@ static void project_save(uint32_t slot)
  * another voice by now: shown as none, presets.c preset_of) */
 static uint32_t preset_ref(uint32_t id, uint32_t m)
 {
-    if (id >= PRE_NID || (id < PRE_NFACT && PRE_FACTORY[id].model != m))
+    if (id >= PRE_NID || (id < PRE_NFACT && preset_factory_model(id) != m))
         return PRE_NONE;
     return id;
 }

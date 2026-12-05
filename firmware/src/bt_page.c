@@ -245,12 +245,13 @@ static uint8_t bt_auto_done;                        /* the 5 s point passed (.bs
 static uint8_t bt_boot_clean;                       /* bt_service's first pass: BT_BOOT_CLEAN (bootguard is cleared at
                                                      * 30 s) */
 #if FELUCCA_HEADPHONE_AUDIO
-/* USB provisioning uses the menu's role and radio paths. A pending Host
- * survives the one-cable swap. Only a fresh explicit request arms it. */
-static uint8_t bt_usb_wake, bt_join_wait, bt_browsing, bt_join_addr[6];
+/* A pending USB Host survives a cable swap. A manual Join choice accepts a
+ * first offer in this boot; later boots require a confirmed peer identity. */
+enum { BT_JOIN_NONE, BT_JOIN_SELECTED, BT_JOIN_OFFER };
+static uint8_t bt_usb_wake, bt_join_wait, bt_join_addr[7];
 static void bt_session_cancel_wait(void)
 {
-    bt_browsing = bt_join_wait = bt_usb_wake = 0;
+    bt_join_wait = bt_usb_wake = 0;
     bt_st_load();
     if (bt_st.r.rsv[1]) {
         bt_st.r.rsv[1] = 0;
@@ -266,6 +267,7 @@ static void bt_session_role(int join)
     bt_devs_page(join);
     btp.top = 0;
     bt_st_load();
+    bt_join_wait = join ? BT_JOIN_OFFER : BT_JOIN_NONE;
     if (bt_st.r.rsv[0] != 1 + join) {
         bt_st.r.rsv[0] = (uint8_t)(1 + join);
         bt_st_save();
@@ -323,14 +325,31 @@ static void bt_session_open(int editor)
 
 static void bt_session_pending(void)
 {
-    if (!btp.on || ws.mode || !ws_live())
+    unsigned intent = bt_st.r.rsv[1];
+    if (!btp.on || (ws.mode && intent == BT_SESSION_REMEMBERED) || !ws_live()) return;
+    uint8_t id[7];
+    if (ws.mode) {
+        /* Commit only after the pair has actually shared the project. An
+         * interrupted initial USB Host request remains pending. */
+        if ((ws.mode == WS_EDIT ? replica.ready : live.active) && ble_fml_peer(id)) {
+            bt_session_peer(id, 1);
+            bt_st.r.rsv[0] = ws.mode == WS_EDIT ? 2 : 1;
+            bt_st.r.rsv[1] = BT_SESSION_REMEMBERED;
+            bt_st_save();
+        }
         return;
-    if (bt_offer == BT_OFFER && song.g[G_CLOCK] == CLK_LINK && !ble_ui_role_now() && !bt_session_busy(1) &&
-        (bt_join_wait ? bt_slot_on(BT_KIND_FM1, bt_join_addr) : !bt_browsing && bt_st.r.rsv[0] == 2)) {
+    }
+    int remembered = intent == BT_SESSION_REMEMBERED;
+    if (remembered && (!ble_fml_peer(id) || !bt_session_matches(id, id[6]))) return;
+    if (song.g[G_CLOCK] == CLK_LINK && !ble_ui_role_now() && !bt_session_busy(1) &&
+        (bt_offer == BT_OFFER || (remembered && bt_offer == BT_OFFER_USED)) &&
+        (remembered || bt_join_wait == BT_JOIN_OFFER ||
+         (bt_join_wait == BT_JOIN_SELECTED && ble_fml_peer(id) && !memcmp(id, bt_join_addr, sizeof id)))) {
         bt_session_open(ui.menu == 4u);
-    } else if (bt_st.r.rsv[1] == 1 && song.g[G_CLOCK] != CLK_LINK && ble_ui_role_now() && !bt_session_busy(0)) {
+    } else if (song.g[G_CLOCK] != CLK_LINK && ble_ui_role_now() &&
+               ((intent == BT_SESSION_HOST_PENDING && !bt_session_busy(0)) ||
+                (remembered && !safe_start && !UI_RESTORING() && !ui.confirm))) {
         bt_session_open(0);
-        bt_session_cancel_wait();
     }
 }
 #endif
@@ -346,7 +365,7 @@ __attribute__((noinline)) static void bt_autostart(void)
 #if FELUCCA_HEADPHONE_AUDIO
     user_request = bt_usb_wake;
     bt_usb_wake = 0;
-    s.autostart |= user_request || bt_st.r.rsv[1] == 1;
+    s.autostart |= user_request || bt_st.r.rsv[1] == BT_SESSION_HOST_PENDING || bt_st.r.rsv[1] == BT_SESSION_REMEMBERED;
 #endif
     if (!s.autostart || safe_start || btp.on || ble_ui_state() != BLE_ST_OFF || (fm1_in.buttons & both) == both)
         return;
@@ -448,7 +467,7 @@ static void bt_page_input(uint32_t pressed)
 #endif
     case BTR_SESSION:
 #if FELUCCA_HEADPHONE_AUDIO
-        if (s < 0 && ws.mode) {
+        if (s < 0 && (ws.mode || bt_st.r.rsv[1] || bt_join_wait)) {
             bt_session_cancel_wait();
             ws_mode(WS_OFF);
             song.seq_mode = 0;

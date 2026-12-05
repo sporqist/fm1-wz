@@ -1,6 +1,6 @@
 # FM-1 WZ · Wanderzirkus edition of Hortator
 
-Install the same **WZ14** firmware on two M-VAVE FM-1s to share an eight-track project. Choose **Host** on one and **Join** on the other. Each player can browse a different track or menu. FM-Link carries project data, missing samples and timed edits. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker. For silent local outputs, choose **MENU → BLUETOOTH → SPEAKER → DIGITAL ONLY** on each unit. The NEON and Wanderzirkus themes colour-code all eight tracks. [WZ14 setup, build and test results](WANDERZIRKUS.md)
+Install the same **WZ15** firmware on two M-VAVE FM-1s to share an eight-track project. Choose **Host** on one and **Join** on the other. Once saved, the pair restores its session when both units are available again. Each player can browse a different track or menu. FM-Link carries project data, missing samples and timed edits. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker. For silent local outputs, choose **MENU → BLUETOOTH → SPEAKER → DIGITAL ONLY** on each unit. The NEON and Wanderzirkus themes colour-code all eight tracks. [WZ15 setup, build and test results](WANDERZIRKUS.md)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -8,7 +8,7 @@ Install the same **WZ14** firmware on two M-VAVE FM-1s to share an eight-track p
 compressor, LFOs, resonators and live effects, all on the FM-1's own keys, knobs and screen. By DEADACTIVE, built
 on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita.
 
-The links below point to the upstream Hortator simulator, manual and tools. The WZ14 build and install instructions are in the [Wanderzirkus guide](WANDERZIRKUS.md#install-on-each-unit).
+The links below point to the upstream Hortator simulator, manual and tools. The WZ15 build and install instructions are in the [Wanderzirkus guide](WANDERZIRKUS.md#install-on-each-unit).
 
 On a Roman galley, the *hortator* beat the drum that kept the rowers in time. Felucca is a Nile sailing boat; this
 is its drummer.

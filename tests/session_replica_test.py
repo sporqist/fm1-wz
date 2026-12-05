@@ -298,6 +298,178 @@ def usb_radio_start(folder, lib):
     assert command(guarded, "host") == "OK" and guarded.device_radio_poll(6000) == 0
     print("Explicit USB host and browse started the radio after an unclean boot; unattended restart, safe start and update-key guards passed.", flush=True)
 
+def automatic_session_restore(folder, libs):
+    # Random-static BLE address bytes followed by the on-air address type.
+    identities = (bytes.fromhex('C102030405C601'), bytes.fromhex('C20708090ACB01'))
+    host_id = identities[0]
+    host_name = host_id[:6][::-1].hex().upper()
+    neighbor = bytes.fromhex('C30C0D0E0FCC01')
+    other_type = host_id[:6] + b'\x00'
+    seeds = (47, 22)
+    bonds = [(C.c_uint8 * 32)(*((71 * i + n) % 256 for n in range(32))) for i in (1, 2)]
+
+    def flash_of(dev):
+        saved = FLASH()
+        dev.device_flash(saved)
+        return saved
+
+    def tracks(dev):
+        return [dev.device_track_hash(k) for k in range(8)]
+
+    def check_bond(dev, i):
+        read = (C.c_uint8 * 32)()
+        assert dev.device_bond(0, read, 0) == 32 and bytes(read) == bytes(bonds[i])
+        assert dev.device_speaker_mode() == 2
+
+    class Air:
+        def __init__(self):
+            self.units = [None, None]
+            self.born = [0, 0]
+            self.stamp = 0
+            self.linked = False
+            self.link_available = True
+            self.clock_only_link = False
+            self.spoof_peer_type = False
+            self.ids = list(identities)
+            self.pcm = (C.c_int32 * 64)()
+
+        def boot(self, i, name, saved=None):
+            unit = device(folder, libs[i], name, saved=saved)
+            unit.device_restore_boot()
+            self.units[i] = unit
+            self.born[i] = self.stamp
+            return unit
+
+        def pump(self, blocks):
+            for _ in range(blocks):
+                self.stamp += 32 * 544
+                host, guest = self.units
+                for i, unit in enumerate(self.units):
+                    if unit is None:
+                        continue
+                    unit.replica_test_time(self.stamp - self.born[i], 120000 * i)
+                    unit.replica_test_render(self.pcm, 32)
+                    other = self.units[1 - i]
+                    nearby = [neighbor]
+                    if self.spoof_peer_type:
+                        nearby.append(other_type)
+                    if other is not None and other.device_restore_starts() and other.device_radio_role() == 1:
+                        nearby.append(self.ids[1 - i])
+                    unit.device_restore_advertisements(b''.join(nearby), len(nearby))
+                    unit.device_restore_service()
+                if self.link_available and host is not None and guest is not None and not self.linked:
+                    compatible = (host.device_radio_role(), guest.device_radio_role()) == (1, 0)
+                    selected = host.device_restore_starts() and guest.device_restore_starts() and guest.device_restore_target(host_id)
+                    if compatible and (self.clock_only_link or selected):
+                        host.device_restore_link(self.ids[1], self.ids[1][6])
+                        guest.device_restore_link(self.ids[0], self.ids[0][6])
+                        self.linked = True
+                for src, dst in ((host, guest), (guest, host)):
+                    if src is None:
+                        continue
+                    packet = take(src)
+                    if packet and self.linked:
+                        dst.device_rx(packet, len(packet))
+
+        def until(self, ready):
+            for _ in range(1875):
+                self.pump(24)
+                if ready():
+                    return
+            raise AssertionError(('automatic session timeout', [command(d, 'info') for d in self.units if d is not None]))
+
+    def shared_ready(host, guest):
+        return (host.mode(), guest.mode()) == (1, 2) and host.replica_test_live() and guest.replica_test_ready()
+
+    source = Air()
+    host, guest = [source.boot(i, f'restore-source-{i}') for i in range(2)]
+    for i, unit in enumerate((host, guest)):
+        unit.device_restore_identity(identities[i][:6])
+        unit.replica_test_patch(seeds[i])
+        assert unit.device_restore_save(i)
+        assert unit.device_bond(0, bonds[i], 1) == 32 and unit.device_save_digital_only()
+    guest.device_restore_remember(neighbor)
+    assert command(host, 'host') == command(guest, 'browse') == 'OK'
+    source.until(lambda: host.device_restore_starts() and guest.device_restore_starts())
+    source.pump(24)
+    assert host_name in command(guest, 'peers')
+    assert command(guest, 'join ' + host_name) == 'OK'
+    source.until(lambda: shared_ready(host, guest))
+    assert tracks(guest) == tracks(host)
+    source.pump(24)  # Both main loops have committed the learned pairing.
+    saved = [flash_of(unit) for unit in (host, guest)]
+
+    # Even an existing clock-only link can carry a valid offer from another instrument.
+    foreign = Air()
+    foreign.clock_only_link = True
+    foreign.ids[0] = neighbor
+    outsider = foreign.boot(0, 'restore-foreign-host', saved[0])
+    outsider.device_restore_identity(neighbor[:6])
+    newcomer = foreign.boot(1, 'restore-foreign-guest', saved[1])
+    foreign.until(lambda: outsider.mode() == 1)
+    foreign.pump(4000)
+    assert foreign.linked and newcomer.mode() == 0 and not newcomer.replica_test_ready()
+    assert newcomer.slot() == 1 and newcomer.knob(0) == seeds[1]
+    print('A different FM-1 offering a session over an existing FM-Link did not replace the remembered host.', flush=True)
+
+    for first in (0, 1):
+        air = Air()
+        air.spoof_peer_type = True
+        alone = air.boot(first, f'restore-order-{first}-first', saved[first])
+        assert alone.slot() == first and alone.knob(0) == seeds[first]
+        local = tracks(alone)
+        air.pump(12000)  # Beyond the normal clean-boot Bluetooth start delay.
+        assert alone.device_restore_starts() == 1 and not alone.mode() and not alone.playing()
+        assert tracks(alone) == local
+        if first == 1:
+            assert not alone.device_restore_target(neighbor), 'remembered other FM-1 replaced the exact host'
+            assert not alone.device_restore_target(other_type), 'address type was dropped from host identity'
+        second = 1 - first
+        later = air.boot(second, f'restore-order-{first}-later', saved[second])
+        assert later.slot() == second and later.knob(0) == seeds[second]
+        host, guest = air.units
+        personal = tracks(guest)
+        air.until(lambda: shared_ready(host, guest))
+        assert not host.playing() and not guest.playing(), 'restore started transport'
+        assert tracks(guest) == tracks(host) and tracks(host) != personal
+        for i, unit in enumerate((host, guest)):
+            check_bond(unit, i)
+        print(f'{"Host" if first == 0 else "Guest"}-first boot restored the paired Slot A session when its peer returned.', flush=True)
+
+        if first == 1:
+            air.linked = air.link_available = False
+            for unit in (host, guest):
+                unit.device_restore_link(None, 0)
+            air.until(lambda: host.mode() == guest.mode() == 0)
+            assert tracks(guest) == personal
+            air.link_available = True
+            air.until(lambda: shared_ready(host, guest))
+            assert tracks(guest) == tracks(host) and not host.playing() and not guest.playing()
+            print('A dropped link restored the guest project until the exact host returned.', flush=True)
+
+        # Cancel each side independently while the other endpoint still remembers the pair.
+        cancelled = 1 - first
+        if cancelled == 1:
+            leave_session(guest)
+            assert guest.mode() == 0 and tracks(guest) == personal
+        else:
+            assert command(host, 'close') == 'OK' and host.mode() == 0
+        air.pump(3000)
+        assert air.units[cancelled].mode() == 0, 'cancellation re-opened on the existing link'
+        cancel_flash = flash_of(air.units[cancelled])
+
+        reboot = Air()
+        reboot.clock_only_link = True  # A manually enabled clock-only link may still connect.
+        for i in (0, 1):
+            unit = reboot.boot(i, f'restore-cancel-{cancelled}-{i}', cancel_flash if i == cancelled else saved[i])
+            unit.device_enable_radio()
+            check_bond(unit, i)
+        reboot.pump(12000)
+        assert reboot.linked and reboot.units[cancelled].mode() == 0
+        assert reboot.units[cancelled].slot() == cancelled and reboot.units[cancelled].knob(0) == seeds[cancelled]
+        print(f'Explicit {"guest leave" if cancelled else "host close"} stayed off after reboot and clock-only reconnect.', flush=True)
+
+
 def running_offer(folder, libs):
     host, guest = (device(folder, lib, f"late-{k}") for k, lib in enumerate(libs))
     choose(host, False)
@@ -796,10 +968,14 @@ if __name__ == "__main__":
     parser.add_argument("--project-backup", type=Path)
     parser.add_argument("--tracks-preview", type=Path, help="save an image of both joined TRACKS screens")
     parser.add_argument("--wire-delay-ms", type=int, default=0, help="one-way delay for the backed-up slot test")
+    parser.add_argument("--restore-only", action="store_true", help="run the automatic-session-restore regression only")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         libs = compile_pair(folder)
+        automatic_session_restore(folder, libs)
+        if args.restore_only:
+            raise SystemExit(0)
         usb_radio_start(folder, libs[0])
         native_knob_conflict(folder, libs)
         home_navigation(folder, libs)

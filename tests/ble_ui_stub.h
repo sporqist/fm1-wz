@@ -68,6 +68,15 @@ static int bs_role = -1;                             /* the last ble_ui_role (-1
 void ble_ui_role(int device) { bs_role = device; }
 uint32_t ble_ui_role_now(void) { return bs_role > 0; }
 int ble_fml_ready(void) { return conn_up; }          /* (a link up: the test's) */
+static uint8_t bs_fml_peer[7];
+int ble_fml_peer(uint8_t id[7])
+{
+    static const uint8_t zero[6];
+    if (!conn_up || !memcmp(bs_fml_peer, zero, sizeof zero))
+        return 0;
+    memcpy(id, bs_fml_peer, sizeof bs_fml_peer);
+    return 1;
+}
 void ble_user_start(void)
 {
     bs.starts++;

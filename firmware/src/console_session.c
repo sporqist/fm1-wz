@@ -21,7 +21,7 @@ static void con_session(const char *p)
         con_puts("id "); con_puts(id); con_puts("\r\n");
         con_kv("radio", ble_ui_state());
         con_kv("advertiser", ble_ui_role_now());
-        con_kv("waiting", bt_st.r.rsv[1] == 1 || bt_join_wait);
+        con_kv("waiting", !ws.mode && (bt_st.r.rsv[1] || bt_join_wait));
         con_kv("fm_link", ws_live());
         con_kv("clock_ok", bt_fml.off_ok);
         con_kv("step", trk[0].seq_idx);
@@ -42,6 +42,7 @@ static void con_session(const char *p)
             song.seq_mode = 0;
             ui.force = 1;
         }
+        bt_st_poll();
         con_puts("OK\r\n");
         return;
     }
@@ -104,6 +105,7 @@ static void con_session(const char *p)
                 memcpy(peer.addr, seen.addr, 6);
                 if (i || !linked) bt_devs_add(&peer);
                 memcpy(bt_join_addr, seen.addr, 6);
+                bt_join_addr[6] = seen.type;
                 found = 1;
                 break;
             }
@@ -123,11 +125,10 @@ static void con_session(const char *p)
     bt_session_cancel_wait();
     bt_session_role(!host);
     if (host) {
-        bt_st.r.rsv[1] = 1;
+        bt_st.r.rsv[1] = BT_SESSION_HOST_PENDING;
         bt_st_save();
     }
-    bt_join_wait = join;
-    bt_browsing = browse;
+    bt_join_wait = join ? BT_JOIN_SELECTED : BT_JOIN_NONE;
     if (join && bt_offer == BT_OFFER_USED) bt_offer = BT_OFFER;
     bt_auto_done = 0;
     bt_usb_wake = 1;

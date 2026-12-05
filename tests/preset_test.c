@@ -7,6 +7,8 @@
  * while playing, a power cut, MIDI LEARN's map untouched, an older "UPR1" bank of 128 moved into 96), no default choke
  * (a MODEL change or a load never touches CHOKE), the project's reference (FDRD, FDRC converted) and the edited mark. */
 #define FELUCCA_FLASH 1
+#define PRESET_PACKED 1
+#define PRESET_TEST_ORACLE 1
 #include <stdint.h>
 static uint8_t hflash[0x100000];
 #define SMP_USER_XIP(k) ((const uint8_t *)hflash + 0xA0000u + (k) * 0x14000u)
@@ -118,6 +120,21 @@ static uint32_t bank_of_model(uint32_t m)
 {
     return m >= DM_KTRX ? (uint32_t)PB_MD : m <= DM_CLAVE ? (uint32_t)PB_CLASSIC : (uint32_t)PB_MODERN;
 }
+
+static void test_packed_factory_oracle(void)
+{
+    int ok = 1;
+    for (uint32_t id = 0; id < PRE_NFACT; id++) {
+        preset_t p;
+        ok &= preset_get(id, &p) && !memcmp(&p, &PRE_FACTORY[id], sizeof p) &&
+              preset_factory_model(id) == PRE_FACTORY[id].model &&
+              preset_factory_name_len(id) == strlen(PRE_FACTORY[id].name) && preset_rec_enc(id) == PRE_UID[id];
+    }
+    for (uint32_t uid = 0; uid < PRE_REC_USER; uid++)
+        ok &= preset_rec_dec(uid) == preset_rec_dec_in(uid, PRE_UID, PRE_NFACT);
+    check("packed factory records and every stable UID match the original tables", ok);
+}
+
 static void test_defaults_are_first_presets(void)
 {
     uint32_t m, i, j, ok = 1, n[NMODELS] = {0};
@@ -983,6 +1000,7 @@ static void test_migrate_overflow(void)
 
 int main(void)
 {
+    test_packed_factory_oracle();
     test_defaults_are_first_presets();
     test_load_sets_voice_only();
     test_model_change_keeps_choke();

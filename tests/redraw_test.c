@@ -464,12 +464,50 @@ static void lock_icon_partial(void)
     check("the padlock: an ENV tap sends no full repaint (the top bar, the keys' strip)", ui.env == 1u && e.full == 0u);
 }
 
+static void scope_updates(void)
+{
+    start(1, 0);
+    for (unsigned theme = 0; theme < 2; ++theme) {
+        theme_set(THEME_TAG | (theme ? THEME_NEON : THEME_WANDERZIRKUS));
+        ui.force = 1;
+        draw_scope(1, 1);
+        ui.force = 0;
+        st_t s = {0};
+        for (unsigned wave = 0; wave < 30; ++wave) {
+            for (unsigned i = 0; i < SCOPE_N; ++i) {
+                int tri = (int)((i + wave * 5u) % 80u);
+                scope_buf[i] = wave < 28 ? (int16_t)(600 * ((tri < 40 ? tri : 80 - tri) - 20)) : 0;
+            }
+            if (wave % 3 == 0) scope_buf[17] = -32768;
+            scope_w = wave * 13u;
+            unsigned px = host_blit_px;
+            ui.force = 0;
+            draw_scope(wave + 2, 1);
+            add(&s, (fr_t){host_blit_px - px, 0});
+            memcpy(fb_inc, fb, sizeof fb);
+            ui.force = 1;
+            draw_scope(wave + 2, 1);
+            if (memcmp(fb_inc, fb, sizeof fb)) {
+                check("HOME scope incremental trace matches a full redraw", 0);
+                break;
+            }
+        }
+        ui.force = 0;
+        unsigned px = host_blit_px;
+        draw_scope(33, 1);
+        check("HOME stationary scope transfers zero pixels", px == host_blit_px);
+        report("HOME moving scope, incremental frames", &s);
+        check("HOME moving scope averages below 9,000 pixels", s.sum < s.n * 9000u);
+    }
+}
+
 int main(void)
 {
     st_t s;
     uint32_t i;
     fr_t f;
 
+    scope_updates();
     lock_turn_partial();
     sound_plot_partial();
     lock_icon_partial();

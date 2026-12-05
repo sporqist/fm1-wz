@@ -137,6 +137,23 @@ static void bt_st_load(void)
 static void bt_st_save(void) { bt_st.dirty = 1; }   /* written by bt_st_poll (main loop, stopped) */
 
 #if FELUCCA_HEADPHONE_AUDIO
+enum { BT_SESSION_NONE, BT_SESSION_HOST_PENDING, BT_SESSION_REMEMBERED };
+/* The seven reserved device bytes belong to the store, independent of the
+ * list order. They are covered by its existing CRC and magic-last commit. */
+static void bt_session_peer(uint8_t id[7], int save)
+{
+    for (unsigned i = 0; i < 7; ++i) {
+        if (save) bt_st.r.dev[i].rsv = id[i];
+        else id[i] = bt_st.r.dev[i].rsv;
+    }
+}
+static int bt_session_matches(const uint8_t addr[6], unsigned type)
+{
+    uint8_t saved[7];
+    bt_session_peer(saved, 0);
+    return type == saved[6] && !memcmp(addr, saved, 6);
+}
+
 static int bt_headphone_db(unsigned slot, void *data, unsigned len, int write)
 {
     if (!data || slot >= sizeof phone_db.record / sizeof phone_db.record[0] || len > sizeof phone_db.record[0])
