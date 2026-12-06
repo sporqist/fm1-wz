@@ -7,7 +7,7 @@ from pathlib import Path
 
 BLOCK = 64
 ESC = 256
-LOOKUP_BITS = 7
+LOOKUP_BITS = 9
 
 
 def residuals(block):
@@ -34,7 +34,8 @@ def codebook(counts, n):
         heapq.heappush(queue, (f + g, left + right))
     if max(lengths.values()) > LOOKUP_BITS:
         # Binary package-merge gives the minimum-cost length-limited Huffman
-        # code. Every symbol, including escape, must fit in one table lookup.
+        # code. Every symbol, including escape, must fit in a 16-bit window
+        # even when its first bit is the last bit of the leading byte.
         leaves.sort()
         level = leaves
         for _ in range(1, LOOKUP_BITS):
@@ -93,6 +94,31 @@ def array(data):
     return "\n".join("    " + ",".join(map(str, data[i:i+32])) + "," for i in range(0, len(data), 32))
 
 
+def table_size(codes):
+    # Eight uint16 thresholds, nine byte biases, escape rank, symbol offset
+    # and the variable-sized alphabet. Include the escape placeholder.
+    return 28 + len(codes)
+
+
+def canonical_table(codes, base):
+    # Canonical ordering makes every width a contiguous interval. The
+    # boundary is the first 9-bit lookahead belonging to a longer code.
+    limits, biases, alphabet = [], [], []
+    end = 0
+    for width in range(1, LOOKUP_BITS + 1):
+        start = end << 1
+        biases.append((len(alphabet) - start) & 255)
+        group = sorted((code, symbol) for symbol, (code, bits) in codes.items() if bits == width)
+        end = start + len(group)
+        assert [code for code, _ in group] == list(range(start, end))
+        limits.append(end << (LOOKUP_BITS - width))
+        alphabet.extend(symbol for _, symbol in group)
+    assert limits[-1] == 512 and len(alphabet) <= 256 and base <= 65535
+    row = "{{%s},{%s},%d,%d}" % (",".join(map(str, limits[:-1])), ",".join(map(str, biases)),
+                                  alphabet.index(ESC), base)
+    return row, [byte & 255 for byte in alphabet]
+
+
 def pack(source, dest):
     text = Path(source).read_text()
     match = re.search(r"static const uint8_t SMP_DATA\[\d+\] = \{(.*?)\};", text, re.S)
@@ -107,12 +133,16 @@ def pack(source, dest):
     stats = [[Counter(residuals(data[i:i+BLOCK].ljust(BLOCK, b"\0"))) for i in range(0, len(data), BLOCK)]
              for data in samples]
     candidates = []
-    for blocks in stats:
+    for blocks in [*stats, [b for zone in stats for b in zone]]:
         counts = sum(blocks, Counter())
-        for n in range(1, min(len(counts) + 1, 1 << LOOKUP_BITS)):
+        # Sampling alphabet sizes keeps the build bounded even for noisier
+        # samples with nearly all 256 possible byte values.
+        for n in (4, 8, 12, 16, 24, 32, 40, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 255):
             codes = codebook(counts, n)
             if codes and codes not in candidates:
                 candidates.append(codes)
+            if n >= len(counts):
+                break
     # Select shared tables by net flash savings, including block directories and decode tables.
     best = list(map(len, samples))
     choices = [None] * len(samples)
@@ -127,9 +157,9 @@ def pack(source, dest):
         models.append((codes, costs))
     selected = []
     while models:
-        gain, index = max((sum(max(0, old-new) for old, new in zip(best, costs)), i)
-                          for i, (_, costs) in enumerate(models))
-        if gain <= 2 * (1 << LOOKUP_BITS):
+        gain, index = max((sum(max(0, old-new) for old, new in zip(best, costs)) - table_size(codes), i)
+                          for i, (codes, costs) in enumerate(models))
+        if gain <= 0:
             break
         codes, costs = models.pop(index)
         for i, cost in enumerate(costs):
@@ -153,20 +183,20 @@ def pack(source, dest):
     if not selected:
         Path(dest).write_text(text)
         return
-    tables = []
+    tables, symbols = [], []
     for codes in selected:
-        table = [0] * (1 << LOOKUP_BITS)
-        for byte, (code, width) in codes.items():
-            first = code << (LOOKUP_BITS - width)
-            for i in range(first, first + (1 << (LOOKUP_BITS - width))):
-                table[i] = (byte & 255) | ((width | (128 if byte == ESC else 0)) << 8)
-        tables.extend(table)
+        entry, alphabet = canonical_table(codes, len(symbols))
+        tables.append(entry)
+        symbols.extend(alphabet)
     new_zones = re.sub(row, lambda m: "{" + str(positions[int(m[2])]) + m[3], zones[1])
     text = text[:zones.start(1)] + new_zones + text[zones.end(1):]
-    header = (f"#define SMP_PACKED_START {packed_start}u\nstatic const uint16_t SMP_CODES[] = {{\n{array(tables)}\n}};\n"
+    header = (f"#define SMP_PACKED_START {packed_start}u\n"
+              "typedef struct { uint16_t limit[8]; uint8_t bias[9], escape; uint16_t base; } smp_code_t;\n"
+              "static const smp_code_t SMP_CODES[] = {\n" + ",\n".join(tables) + "\n};\n"
+              f"static const uint8_t SMP_SYMBOLS[] = {{\n{array(symbols)}\n}};\n"
               f"static const uint8_t SMP_DATA[{len(payload)}] = {{\n{array(payload)}\n}};")
     Path(dest).write_text(text[:match.start()] + header + text[match.end():])
-    print(f"Factory ADPCM: {len(original)} bytes into {len(payload) + 2 * len(tables)} bytes with {len(selected)} tables")
+    print(f"Factory ADPCM: {len(original)} bytes into {len(payload) + sum(map(table_size, selected))} bytes with {len(selected)} tables")
 
 
 if __name__ == "__main__":

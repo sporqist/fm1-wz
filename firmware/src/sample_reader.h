@@ -20,16 +20,23 @@ static void smp_reader_init(smp_reader_t *r, const uint8_t *base)
 }
 #define SMP_READER(d, base) smp_reader_t d##_reader, *d = &d##_reader; smp_reader_init(d, base)
 
-static void smp_unpack(const uint8_t *p, const uint16_t *table, uint8_t out[64])
+static void smp_unpack(const uint8_t *p, const smp_code_t *table, uint8_t out[64])
 {
     unsigned bit = 0, prev = 0;
     for (unsigned i = 0; i < 64; i++) {
-        unsigned index = ((p[0] << 8 | p[1]) >> (9 - bit)) & 127;
-        unsigned word = table[index], value = word & 255u, width = word >> 8;
-        bit += width & 127;
+        /* At most nine bits, even with seven bits already consumed. Find
+         * the canonical width from the cumulative ends of widths 1..8. */
+        unsigned index = ((p[0] << 8 | p[1]) >> (7 - bit)) & 511;
+        unsigned k = index >= table->limit[3] ? 4 : 0;
+        k += index >= table->limit[k + 1] ? 2 : 0;
+        k += index >= table->limit[k];
+        k += index >= table->limit[7];
+        unsigned rank = (uint8_t)((index >> (8 - k)) + table->bias[k]);
+        unsigned value = SMP_SYMBOLS[table->base + rank];
+        bit += k + 1;
         p += bit >> 3;
         bit &= 7;
-        if (width & 128) {
+        if (rank == table->escape) {
             value = ((p[0] << 8 | p[1]) >> (8 - bit)) & 255;
             p++;
         }
@@ -53,7 +60,7 @@ static __attribute__((noinline)) const uint8_t *smp_block(smp_reader_t *r, unsig
     if (r->used < 3)
         r->used++;
     r->cache[slot].block = block;
-    smp_unpack(r->base + start, SMP_CODES + 128u * r->base[0], r->cache[slot].data);
+    smp_unpack(r->base + start, SMP_CODES + r->base[0], r->cache[slot].data);
     return r->cache[slot].data;
 }
 
