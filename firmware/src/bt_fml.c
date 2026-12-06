@@ -73,13 +73,17 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
     if (ws.mode == WS_EDIT && (!replica.ready || !bt_fml.off_ok || !bt_fml.l_valid ||
         !fml_linked(&bt_fml, BT_FML_HEARD))) {
         transport_req = song.playing ? 2 : 0;
-        bt_fml.playing = bt_fml.pending = 0;
+        bt_fml.playing = bt_fml.pending = replica.warming = replica.resume = 0;
         return;
+    }
+    if (ws.mode == WS_EDIT && replica.resume) {
+        rp_resume_position();
+        replica.resume = 0;
     }
     if (ws.mode == WS_EDIT && bt_fml.l_playing && !song.playing && !bt_fml.l_fresh) {
         transport_req = 0;
         bt_fml.pending = 0;
-        return; /* A late join waits for beat one; probability starts from the same seed. */
+        return; /* Wait for a verified position, never restart the host. */
     }
     if (ws.mode == WS_EDIT) session_quiet = 0;
     if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER && live.epoch && fm1_ms - live.heard < 1500u) {
@@ -100,6 +104,12 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
     transport_req = (uint8_t)fml_block(&bt_fml, BT_FML_HEARD, n, bpm, bt_fml.ext ? beat_samples() : (uint32_t)FS * 60u / bpm,
                                        song.playing, transport_req, seq_n);
 #if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode == WS_EDIT && replica.warming) {
+        if (transport_req || !bt_fml.playing ||
+            (!bt_fml.catchup && ((bt_fml.beats ^ bt_fml.last_beats) & FML_BAR)))
+            replica.warming = 0;
+        session_quiet = replica.warming || transport_req == 2;
+    }
     if (ws.mode == WS_EDIT && transport_req == 1 && bt_fml.joined_beats) {
         bt_fml.playing = bt_fml.pending = 0;
         session_quiet = 1;

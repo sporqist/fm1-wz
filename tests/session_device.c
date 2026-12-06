@@ -598,6 +598,13 @@ void replica_test_pad(int down) { fm1_in.notes = down ? 1u << KEY_TRK_KEY[1] : 0
 int replica_test_live(void) { return live.active; }
 int replica_test_voices(void) { return (int)dvage; }
 unsigned replica_test_step(void) { return trk[0].seq_cnt; }
+int rejoin_warming(void) { return replica.warming; }
+unsigned rejoin_end(void) { return bt_fml.beats; }
+unsigned rejoin_pos(void) { return trk[0].seq_pos; }
+unsigned rejoin_repeat(void) { return chain.left; }
+unsigned rejoin_rng(unsigned k) { return trk[k].rng; }
+unsigned rejoin_step(unsigned k) { return trk[k].seq_cnt; }
+unsigned rejoin_part(void) { return RP_PARTS; }
 unsigned replica_test_beats(void) { return bt_fml.last_beats; }
 unsigned replica_test_rng(void) { return trk[5].rng; }
 unsigned replica_test_offset(void) { return (unsigned)bt_fml.off; }

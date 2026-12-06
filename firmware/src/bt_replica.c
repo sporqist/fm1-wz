@@ -13,7 +13,21 @@ typedef struct {
     step_t step[NSTEP];
 } rp_track_t;
 typedef struct { int16_t g[G_COUNT]; uint8_t solo, fill; chain_config_t arrangement; } rp_global_t;
+/* RP_PARTS itself is a transient, checked position object. It never enters
+ * a project, the manifest or the per-part hash array. Both ends use WZ26. */
+typedef struct {
+    uint32_t beats, rem, at;
+    uint16_t b24, cue24;
+    uint8_t run, row, left, bpm;
+    __typeof__(gclk) clock;
+    __typeof__(grids) grid;
+    struct { uint32_t pos, count, rng; uint8_t idx, rem, parity, mic, early; } track[NTRK];
+    /* A running song binds timing and models at PLAY. The working slot
+     * can subsequently change while its steps remain referenced in place. */
+    struct { int16_t timing[NTRK][4]; uint8_t model[NTRK]; } src[4];
+} rp_position_t;
 typedef union {
+    rp_position_t position;
     cue_stage_t stage;
     project_t project;
     rp_track_t track;
@@ -27,7 +41,7 @@ static struct {
     uint8_t part, fetching, valid, ready, blocked, dest, song_start;
     uint32_t peer_seen, manifest, cue_serial, cue_scheduled, cue_armed;
     uint8_t cue_kind, cue_loaded, edited_while_receiving;
-    volatile uint8_t want_start, release_start;
+    volatile uint8_t want_start, release_start, resume, warming;
 } replica;
 
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record);
@@ -35,6 +49,7 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
 
 static unsigned rp_size(unsigned part)
 {
+    if (part == RP_PARTS) return sizeof(rp_position_t);
     if (part < NTRK) return sizeof(rp_track_t);
     if (part == RP_STAGE) return sizeof(cue_stage_t);
     if (part >= RP_PROJECT && part < RP_BANK) return sizeof(project_t);
@@ -176,12 +191,18 @@ static const char *ws_local_label(void)
     if (replica.blocked == 3) return "SAMPLE CHECK FAILED";
     if (replica.blocked) return "NEED FREE SAMPLE SLOT";
     if (replica.ready && !bt_fml.off_ok) return "SYNCING CLOCK";
-    if (replica.ready && bt_fml.l_playing && !song.playing && !bt_fml.l_fresh) return "NEXT PLAY";
+    if (replica.warming || (replica.ready && bt_fml.l_playing && !song.playing)) return "NEXT BAR";
     return replica.ready ? "LOCAL MIX" : "SYNCING";
 }
 
 static void rp_next(void)
 {
+    if (replica.part == RP_PARTS) {
+        replica.part = RP_SAMPLE;
+        replica.offset = replica.fetching = 0;
+        ++replica.cookie;
+        return;
+    }
     rp_home.hash[replica.part] = replica.hash;
     rp_home.known |= 1u << replica.part;
     if (replica.part == RP_STAGE) replica.cue_loaded |= 1;
@@ -191,6 +212,9 @@ static void rp_next(void)
     if (!replica.ready) replica.ready = rp_home.known == (1u << RP_PARTS) - 1u;
     if (replica.ready && replica.cue_loaded == 3)
         replica.manifest = proj_hash(rp_home.hash, sizeof rp_home.hash) ^ replica.cue_serial;
+    if (replica.part == RP_SAMPLE && replica.ready && bt_fml.off_ok && bt_fml.l_playing &&
+        !song.playing && !bt_fml.l_fresh && !replica.cue_serial)
+        replica.part = RP_PARTS;
     replica.fetching = replica.blocked = 0;
     replica.offset = 0;
     /* Once ready, leave room for clocks, live edits and transport between
@@ -200,6 +224,9 @@ static void rp_next(void)
 
 static void rp_join_frame(void)
 {
+    if (replica.resume) return; /* the audio IRQ owns rp_buf until it consumes the snapshot */
+    if (replica.part == RP_PARTS && (!bt_fml.l_playing || song.playing || fm1_ms - replica.peer_seen > 2000u))
+        rp_next();
     if (replica.peer_seen && fm1_ms - replica.peer_seen > 4500u) {
         ws_mode(WS_OFF);
         return;
@@ -502,6 +529,86 @@ static int rp_song_arm(void)
     return 1;
 }
 
+/* Take one block-consistent snapshot. The ordinary replica protocol handles
+ * retries, out-of-order fragments, the checksum and a fresh request cookie. */
+static void rp_capture_position(void)
+{
+    rp_position_t *s = &rp_buf.position;
+    memset(s, 0, sizeof *s);
+    fm1_irq_off();
+    s->at = bt_fml_heard + CTL * FML_TPS;
+    s->beats = bt_fml.beats;
+    s->rem = bt_fml.rem;
+    s->run = bt_fml.run;
+    s->bpm = song.g[G_BPM];
+    s->clock = gclk;
+    s->grid = grids;
+    s->cue24 = cue.b24;
+    if (chain.running) {
+        s->row = chain.row;
+        s->left = chain.left;
+        s->b24 = chain.b24;
+        for (unsigned i = 0; i < 4; ++i) {
+            memcpy(s->src[i].timing, chain.src[i].timing, sizeof s->src[i].timing);
+            memcpy(s->src[i].model, chain.src[i].model, sizeof s->src[i].model);
+        }
+    }
+    for (unsigned k = 0; k < NTRK; ++k) {
+        track_t *t = &trk[k];
+        s->track[k] = (__typeof__(s->track[k])){t->seq_pos, t->seq_cnt, t->rng,
+            t->seq_idx, t->seq_rem, t->seq_par, t->mic, t->mic_idx};
+    }
+    fm1_irq_on();
+    replica.length = sizeof *s;
+    replica.hash = proj_hash(s, sizeof *s);
+}
+
+static void rp_resume_position(void)
+{
+    const rp_position_t *s = &rp_buf.position;
+    if ((uint32_t)(bt_fml_heard + (uint32_t)bt_fml.off - s->at) > 3000u * FML_MS ||
+        !bt_fml.l_playing || song.playing || s->run != bt_fml.l_run || s->bpm != song.g[G_BPM] ||
+        s->grid.step >= 32 || s->clock.pos >= 65536 || s->rem >= beat_samples()) return;
+    for (unsigned k = 0; k < NTRK; ++k)
+        if (s->track[k].idx >= NSTEP || s->track[k].pos > 2000000u) return;
+    if (s->left && (s->row >= chain.cfg.count || s->left > chain.cfg.row[s->row].repeat || !rp_song_arm())) return;
+    if (s->left)
+        for (unsigned i = 0; i < 4; ++i)
+            for (unsigned k = 0; k < NTRK; ++k) {
+                chain.src[i].model[k] = (uint8_t)knob_in(&TP[P_MODEL], s->src[i].model[k]);
+                for (unsigned j = 0; j < 4; ++j)
+                    chain.src[i].timing[k][j] = (int16_t)knob_in(&TP[CHAIN_TIMING[j]], s->src[i].timing[k][j]);
+            }
+    seq_start();
+    if (s->left) {
+        chain.row = s->row;
+        chain.b24 = s->b24;
+        chain_apply(0);
+        chain.left = s->left;
+    }
+    cue.b24 = s->cue24;
+    gclk = s->clock;
+    grids = s->grid;
+    for (unsigned k = 0; k < NTRK; ++k) {
+        track_t *t = &trk[k];
+        t->seq_pos = s->track[k].pos;
+        t->seq_cnt = s->track[k].count;
+        t->rng = s->track[k].rng;
+        t->seq_idx = s->track[k].idx;
+        t->seq_rem = s->track[k].rem;
+        t->seq_par = s->track[k].parity;
+        t->mic = s->track[k].mic;
+        t->mic_idx = s->track[k].early;
+    }
+    bt_fml.beats = s->beats;
+    bt_fml.rem = s->rem;
+    bt_fml.run = s->run;
+    bt_fml.pending = 0;
+    bt_fml.render_end = s->at - (uint32_t)bt_fml.off;
+    bt_fml.catchup = 2;
+    bt_fml.playing = replica.warming = 1;
+}
+
 static unsigned rp_sparse_read(const uint8_t *p, unsigned n, uint8_t *dst)
 {
     unsigned count = p[9], mask = p[10] | (unsigned)p[11] << 8, at = 12;
@@ -586,7 +693,7 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
             rp_next();
             return;
         } else if (replica.length != rp_size(part)) return;
-        if ((part < RP_SAMPLE || part >= RP_PROJECT) && (rp_home.known & (1u << part)) && rp_home.hash[part] == replica.hash) {
+        if (part != RP_PARTS && (part < RP_SAMPLE || part >= RP_PROJECT) && (rp_home.known & (1u << part)) && rp_home.hash[part] == replica.hash) {
             rp_next();
             return;
         }
@@ -642,6 +749,11 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         if (replica.edited_while_receiving || proj_hash(&rp_buf, replica.length) != replica.hash || (part == RP_LOCKS && !lk_valid(&rp_buf.locks, 0))) {
             replica.offset = replica.fetching = 0;
             ++replica.cookie;
+            return;
+        }
+        if (part == RP_PARTS) {
+            rp_next();
+            replica.resume = 1;
             return;
         }
         if (part == RP_STAGE) {
@@ -739,7 +851,13 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         replica.part = (uint8_t)part;
         replica.cookie = cookie;
         replica.valid = fml_rd32(p+6) == RP_WIDE_QUERY ? 2 : 1;
-        rp_prepare(part);
+        if (part == RP_PARTS) {
+            if (song.playing && !bt_fml.pending && !cue.q_slot && !cue.q_var &&
+                rp_manifest() == fml_rd32(p+16)) {
+                rp_capture_position();
+                replica.valid = 2;
+            } else replica.hash = replica.length = 0;
+        } else rp_prepare(part);
         fml_wr32(out+6, replica.hash);
         fml_wr32(out+10, replica.length);
         out[14] = RP_VERSION;
@@ -778,7 +896,7 @@ static void replica_rx(const uint8_t *p, unsigned n)
         live_receive(p, n);
         return;
     }
-    if (n < 6 || !ws_live() || p[1] >= RP_PARTS) return;
+    if (n < 6 || !ws_live() || p[1] > RP_PARTS) return;
     unsigned part = p[1];
     uint32_t cookie = fml_rd32(p + 2);
     if (ws.mode == WS_EDIT) rp_join_rx(p, n, part, cookie);
@@ -849,7 +967,7 @@ static int session_cue_apply(void)
 
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record)
 {
-    if (ws.mode == WS_EDIT && replica.fetching && replica.part < RP_SAMPLE)
+    if (ws.mode == WS_EDIT && replica.fetching && (replica.part < RP_SAMPLE || replica.part == RP_PARTS))
         replica.edited_while_receiving = 1;
     if (action == LIVE_STEP && id < NSTEP) {
         step_t step;

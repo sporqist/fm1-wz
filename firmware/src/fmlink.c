@@ -327,6 +327,12 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
             if (f->shared && f->l_run != f->run) {
                 req = 2;                            /* a new host run even if its STOP packet was lost */
                 f->playing = f->pending = f->catchup = 0;
+            } else if (f->shared && f->catchup == 2) {
+                /* The snapshot is anchored at the end of a rendered block.
+                 * Catch up in samples, without rounding a Q16 beat twice. */
+                c = (int32_t)(t - f->render_end) / (int32_t)FML_TPS;
+                t = f->render_end;
+                if (c <= (int32_t)n && c >= -(int32_t)n) f->catchup = 0;
             } else if (f->shared) {
                 c = fml_shared_correction(f, t, n, err);
             } else

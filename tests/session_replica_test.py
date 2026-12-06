@@ -535,6 +535,8 @@ def automatic_session_restore(folder, libs):
                 check_bond(unit, i)
             print("Silent ATT recovery reacquired the clock, eight tracks and original headset bonds.")
         if first == 1:
+            host.replica_test_start()
+            air.until(lambda: host.playing() and guest.playing())
             air.linked = air.link_available = False
             for unit in (host, guest):
                 unit.device_restore_link(None, 0)
@@ -542,7 +544,11 @@ def automatic_session_restore(folder, libs):
             assert tracks(guest) == personal
             air.link_available = True
             air.until(lambda: shared_ready(host, guest))
-            assert tracks(guest) == tracks(host) and not host.playing() and not guest.playing()
+            assert tracks(guest) == tracks(host) and host.playing()
+            air.until(lambda: guest.playing() and not guest.replica_test_quiet())
+            assert host.playing() and (host.rejoin_end() & 0x3ffff) < 4096
+            host.replica_test_stop()
+            air.until(lambda: not host.playing() and not guest.playing())
             print('A dropped link restored the guest project until the exact host returned.', flush=True)
 
         # Cancel each side independently while the other endpoint still remembers the pair.
@@ -1022,6 +1028,28 @@ def running_offer(folder, libs):
     assert command(guest, "join 060504030201") == "OK"
     pump(50)
     assert guest.mode() == 2 and guest.replica_test_quiet() and not guest.playing()
+    for _ in range(32000):
+        pump(1)
+        assert host.playing()
+        if guest.playing() and not guest.replica_test_quiet():
+            assert (host.rejoin_end() & 0x3ffff) < 256, (host.rejoin_end(), guest.rejoin_end())
+            assert host.replica_test_step() == guest.replica_test_step()
+            break
+    else:
+        raise AssertionError(("pattern rejoin", guest.rejoin_warming(), host.rejoin_end(), guest.rejoin_end()))
+    leave_session(guest)
+    pump(7000)
+    assert command(guest, "browse") == "OK"
+    assert command(guest, "join 060504030201") == "OK"
+    for _ in range(32000):
+        pump(1)
+        if guest.rejoin_warming():
+            break
+    assert guest.rejoin_warming() and guest.replica_test_quiet()
+    host.replica_test_stop()
+    pump(6000)
+    assert not host.playing() and not guest.playing() and not guest.rejoin_warming()
+    print("A host stop during silent catch-up cancelled entry.")
     print("A running clock-only follower joined a shared offer by menu role and by saved peer ID; a pending confirmation deferred entry.", flush=True)
 
 
@@ -1050,7 +1078,7 @@ def run(folder, libraries, reverse):
     stamp = 24000000
     count = 0
     on_air = set()
-    corrupted = False
+    corrupted = damaged_position = False
     dropped_start = False
 
     def clock():
@@ -1058,7 +1086,7 @@ def run(folder, libraries, reverse):
         follower.replica_test_time(stamp, 120000)
 
     def wire():
-        nonlocal count, corrupted, dropped_start
+        nonlocal count, corrupted, dropped_start, damaged_position
         for dev in devices:
             dev.replica_test_wire()
         for src, dst in ((follower, leader), (leader, follower)):
@@ -1070,6 +1098,10 @@ def run(folder, libraries, reverse):
                     dropped_start = True
                     continue
                 if count % 37:
+                    if (not damaged_position and src is leader and data[0] == 0xb3 and
+                            data[1] == follower.rejoin_part() and len(data) > 12):
+                        data = data[:-1] + bytes([data[-1] ^ 1])
+                        damaged_position = True
                     if (not corrupted and src is leader and data[0] == 0xb3 and data[1] == 10 and
                         len(data) > 12 and (int.from_bytes(data[6:9], "little") & 0x3fffff) >= 512):
                         data = data[:-1] + bytes([data[-1] ^ 1])
@@ -1194,19 +1226,38 @@ def run(folder, libraries, reverse):
     leader.device_open_session_row()
     leader.device_button(OK)
     follower.device_button(OK)
-    until(lambda: leader.replica_test_live() and follower.replica_test_ready())
-    assert leader.playing(), ("song ended while resyncing",leader.rows(),leader.replica_test_row())
-    for _ in range(400):
+    # Keep rendering both devices during the transfer, including duplicate and
+    # lost packets. The host must never stop or restart its looping song.
+    prior = leader.rejoin_end()
+    entry = None
+    for block in range(140000):
         stamp += frames * 544
         clock()
         leader.replica_test_render(a, frames)
         follower.replica_test_render(b, frames)
         wire()
-    assert leader.playing() and not follower.playing() and follower.replica_test_quiet(), (
-        "mid-song rejoin", leader.playing(), follower.playing(), follower.replica_test_quiet(),
-        leader.mode(), follower.mode(), follower.replica_test_ready(), follower.replica_test_clock(),
-        follower.replica_test_timeline())
-    print("A mid-song rejoin restored the personal patch on disconnect and waited silently for the next shared start.")
+        end = leader.rejoin_end()
+        assert leader.playing() and 0 < end - prior < 512, ("host interrupted", block, prior, end)
+        prior = end
+        if not follower.playing() or follower.replica_test_quiet():
+            assert entry is None
+            continue
+        if entry is None:
+            entry = block
+            assert (end & 0x3ffff) < 256, ("off bar", end, follower.rejoin_end())
+        assert leader.replica_test_row() == follower.replica_test_row(), ("row", block, end)
+        assert leader.rejoin_repeat() == follower.rejoin_repeat()
+        assert all(leader.rejoin_step(k) == follower.rejoin_step(k) and
+                   leader.rejoin_rng(k) == follower.rejoin_rng(k) for k in range(8)), (
+            block, end, follower.rejoin_end(), leader.rejoin_pos(), follower.rejoin_pos(), follower.replica_test_offset(),
+            [(k, leader.rejoin_step(k), follower.rejoin_step(k), leader.rejoin_rng(k), follower.rejoin_rng(k)) for k in range(8)])
+        if block - entry >= 6000:
+            break
+    else:
+        raise AssertionError(("song rejoin", follower.rejoin_warming(), leader.rejoin_end(), follower.rejoin_end(),
+                              leader.mode(), follower.mode(), follower.replica_test_blocked()))
+    assert damaged_position
+    print("Mid-song re-entry on the bar matched all step counters, repeats and probability states.")
     leave_session(follower)
     assert follower.knob(5) == 27
     print("Independent stereo engines matched 262144 frames, including probability steps; edit and exit passed")
