@@ -366,7 +366,8 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
                 t->p[id] = (int16_t)v;
                 motion_capture(t, id);
             }
-            ui.force = 1;
+            if (!mix_mode()) /* TRACKS invalidates level, mute and length per row. */
+                ui.force = 1;
             return WS_OK;
         }
 #endif

@@ -16,6 +16,13 @@
 #include "fmlink.c"
 static fml_t bt_fml;
 #if FELUCCA_HEADPHONE_AUDIO
+/* Light the first half of each quarter note, independent of track divisions. */
+static int bt_play_pulse(void)
+{
+    return bt_fml.playing ? !(bt_fml.beats & 0x8000u) : !(trk[0].seq_cnt & 2u);
+}
+#endif
+#if FELUCCA_HEADPHONE_AUDIO
 /* A shared host appends its song flag to STATE. Consume an offer once so
  * leaving the guest panel keeps the clock-only link until the next offer. */
 enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };

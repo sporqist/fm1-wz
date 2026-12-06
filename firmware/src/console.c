@@ -346,6 +346,7 @@ static void con_exec(const char *p)
             con_puts(headphone_radio_label()); con_puts("\r\n");
             con_kv("packets", headphone_audio_packets());
             con_kv("master_q12", song.master_q12);
+            con_kv("bt_vol", headphone_radio_volume(0));
             con_kx("last_hci", headphone_radio_hci());
             con_kv("speaker_with_bt", speaker_mode() == SPEAKER_PLAY_WITH_BT);
             con_kv("speaker_mode", speaker_mode());

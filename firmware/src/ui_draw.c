@@ -1359,6 +1359,12 @@ static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint
 static void draw_mix(void)
 {
     uint32_t c, i;
+    /* Latch the eight cursors before any SPI transfer or Bluetooth yield. */
+    uint16_t cursor[NTRK];
+    fm1_irq_off();
+    for (c = 0; c < NTRK; c++)
+        cursor[c] = (uint16_t)view_idx(&trk[c]);
+    fm1_irq_on();
     if (ui.force)
         for (c = 0; c < NTRK; c++)
             mx.meter[c] = 0;
@@ -1383,7 +1389,8 @@ static void draw_mix(void)
         if (m < mx.meter[c] - 1)
             m = mx.meter[c] - 1;
         mx.meter[c] = (uint8_t)(m < 0 ? 0 : m);
-        bank = song.playing ? (view_idx(t) % len) / 16u : sel ? ui.bank : 0u;
+        vi = cursor[c];
+        bank = song.playing ? (vi % len) / 16u : sel ? ui.bank : 0u;
 #if FELUCCA_HEADPHONE_AUDIO
         if (sel && ws_guest_active())
             bank = ui.bank;
@@ -1396,7 +1403,6 @@ static void draw_mix(void)
             gates = peer_gates;
         }
 #endif
-        vi = view_idx(t);
         ph = song.playing && vi >= bank * 16u && vi < bank * 16u + count ? vi - bank * 16u + 1u : 0u;
         lv = mute ? 0u : lvl + 1u;
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;

@@ -25,6 +25,10 @@ extern u8 b_create_bt_new_conn(u8 *addr, u16 handle);
 extern struct conn_info *get_bt_current_conn(u8 type);
 extern int start_connection(struct conn_info *conn, u16 uuid);
 extern int a2dp_send_cmd(u8 *addr, int cmd);
+/* Pinned avctp.c emitter opid (distinct from the user command enum).
+ * SetAbsoluteVolume reads its byte synchronously via the registered getter. */
+extern int avctp_try_send(const u8 *addr, int opid, int param);
+enum { AVCTP_SET_VOLUME = 116 };
 enum { ACL_LINK_TYPE = 1, SOURCE_CHANNELS = A2DP_SRC_CH | A2DP_CH, A2DP_PROFILE_CONNECT = 50 };
 /* Pinned remote_device_db.c, same targeted call as delete_last_device_from_vm(). */
 extern void delete_link_key(u8 (*addr)[6], u8 database);
@@ -40,6 +44,30 @@ static struct {
     uint32_t since, packets;
     uint32_t duplicate_at;
 } phones;
+
+static int8_t remote_volume;
+static int volume_current(void) { return remote_volume < 0 ? 0 : remote_volume; }
+
+/* SDK weak callback for EVENT_VOLUME_CHANGED. Only one Classic peer. */
+void emitter_rx_vol_change(u8 value)
+{
+    if (phones.state >= CONNECTING && phones.state <= STREAMING && value <= 127)
+        remote_volume = (int8_t)value;
+}
+
+int headphone_radio_volume(int direction)
+{
+    if (phones.state != STREAMING || !(get_device_curr_channel_state(phones.target) & AVCTP_CH))
+        return -2;
+    if (direction) {
+        int previous = remote_volume;
+        int next = volume_current() + (direction > 0 ? 4 : -4);
+        remote_volume = next < 0 ? 0 : next > 127 ? 127 : next;
+        if (avctp_try_send(phones.target, AVCTP_SET_VOLUME, 0))
+            remote_volume = previous;
+    }
+    return remote_volume;
+}
 
 unsigned headphone_radio_has_media(void)
 {
@@ -105,6 +133,7 @@ static u8 inquiry_result(char *name, u8 len, u8 *addr, u32 dev_class, char rssi)
 
 void headphone_radio_init(void)
 {
+    music_vol_change_handle_register(NULL, volume_current);
     __set_simple_pair_flag(1);
     __set_simple_pair_param(3, 0, 2);
     /* avctp_user.h declares a void callback. The pinned SDK stores this
@@ -194,6 +223,7 @@ void headphone_radio_enable(void)
 
 static int connect_peer(const uint8_t addr[6])
 {
+    remote_volume = -1;
     memcpy(phones.target, addr, 6);
     phones.hci = 0;
     phones.page_retried = phones.restored_media = 0;

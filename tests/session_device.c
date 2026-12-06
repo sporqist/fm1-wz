@@ -39,6 +39,9 @@ void headphone_radio_stop(void) {}
 void headphone_radio_enable(void) {}
 void headphone_radio_select(int dir, int press) { (void)dir; (void)press; }
 const char *headphone_radio_label(void) { return "SCAN"; }
+static int volume_turns;
+int device_volume_turns(void) { return volume_turns; }
+int headphone_radio_volume(int direction) { volume_turns += direction; return 32; }
 int device_bond(unsigned slot, uint8_t bytes[32], int write)
 {
     int n = bt_headphone_db(slot, bytes, 32, write);

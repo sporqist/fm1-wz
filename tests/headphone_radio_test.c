@@ -20,6 +20,20 @@ static USER_CMD_TYPE last;
 static u8 arg[6];
 static u8 last_addr[6], have_last;
 static unsigned cleared;
+static int (*current_volume)(void);
+static int sent_volume, sends, send_error;
+void music_vol_change_handle_register(void (*changed)(int), int (*current)(void))
+{
+    assert(!changed && current);
+    current_volume = current;
+}
+int avctp_try_send(const u8 *addr, int opid, int param)
+{
+    assert(!memcmp(addr, b, 6) && opid == 116 && !param);
+    sent_volume = current_volume();
+    sends++;
+    return send_error;
+}
 u8 get_remote_dev_info_index(void) { return 1; }
 void delete_link_key(u8 (*addr)[6], u8 database)
 {
@@ -400,6 +414,19 @@ int main(void)
     packets++;
     headphone_radio_service();
     assert(!strcmp(headphone_radio_label(), "STREAMING"));
+    assert(headphone_radio_volume(1) == -2 && !sends);
+    channel |= AVCTP_CH;
+    assert(headphone_radio_volume(0) == -1 && !sends);
+    assert(headphone_radio_volume(1) == 4 && sent_volume == 4 && sends == 1);
+    emitter_rx_vol_change(126);
+    assert(headphone_radio_volume(0) == 126 && sends == 1);
+    assert(headphone_radio_volume(1) == 127 && sent_volume == 127);
+    emitter_rx_vol_change(2);
+    assert(headphone_radio_volume(-1) == 0 && sent_volume == 0);
+    send_error = -1000;
+    assert(headphone_radio_volume(1) == 0);
+    send_error = 0;
+    channel &= ~AVCTP_CH;
     /* A late duplicate clears the address record's channel mask even though
      * the live ACL and SDK media queue can still deliver packets. */
     sdk_conn_b = 0;

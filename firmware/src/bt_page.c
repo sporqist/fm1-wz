@@ -22,12 +22,12 @@
 #endif
 enum { BTR_ON, BTR_AUTO, BTR_ROLE, BTR_MODE, BTR_RATE, BTR_SESSION,
 #if FELUCCA_HEADPHONE_AUDIO
-       BTR_PHONES, BTR_SPEAKER, BTR_RECOVER,
+       BTR_PHONES, BTR_VOLUME, BTR_SPEAKER, BTR_RECOVER,
 #endif
        BT_SET_ROWS };
 static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE", "MODE", "RECONNECT", "SESSION",
 #if FELUCCA_HEADPHONE_AUDIO
-       "HEADPHONES", "SPEAKER", "RECOVERY",
+       "HEADPHONES", "BT VOL", "SPEAKER", "RECOVERY",
 #endif
 };
 #define BT_SHOW 8u                                  /* the ADD list's lines (the scan keeps 12) */
@@ -471,6 +471,10 @@ static void bt_page_input(uint32_t pressed)
         else if (ok)
             bt_say("TURN BLUETOOTH ON");
         break;
+    case BTR_VOLUME:
+        if (btp.on && s)
+            headphone_radio_volume(s);
+        break;
     case BTR_SPEAKER:
         speaker_set_mode(bt_step(speaker_mode(), s, ok, SPEAKER_DIGITAL_ONLY));
         break;
@@ -735,6 +739,10 @@ static void bt_page_draw(void)
     h = bt_hash(h, ds, n);
 #if FELUCCA_HEADPHONE_AUDIO
     const char *phones = btp.on ? headphone_radio_label() : "OFF";
+    int vol = btp.on ? headphone_radio_volume(0) : -2;
+    if (vol >= 0)
+        fmt_int(t, vol);
+    h ^= (uint32_t)(vol + 2) << 16;
     h = bt_hash(h ^ (uint32_t)song.g[G_CLOCK], phones, str_len(phones));
     h ^= speaker_mode() << 9;
 #endif
@@ -821,6 +829,7 @@ static void bt_page_draw(void)
                                   : i == BTR_RATE ? BT_RATE_N[set.rate % 3u]
 #if FELUCCA_HEADPHONE_AUDIO
                                   : i == BTR_PHONES ? phones
+                                  : i == BTR_VOLUME ? (vol == -2 ? "N/A" : vol < 0 ? "K1 SET" : t)
                                   : i == BTR_SPEAKER ? SPEAKER_NAMES[speaker_mode()]
                                   : i == BTR_RECOVER ? "TO SLOT"
 #endif

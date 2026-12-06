@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ16 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ17 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz16/Wanderzirkus-FM1-WZ16.fwsc
+python tools/fm1_install.py build/headphone-session-wz17/Wanderzirkus-FM1-WZ17.fwsc
 ```
 
-WZ16 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ17 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -72,7 +72,9 @@ On each FM-1, open **MENU → BLUETOOTH → SPEAKER**. Turn **K1** to choose a r
 | **MUTE WITH BT** (default) | The speaker fades out when the headset media connection opens and returns at the current MASTER level after a disconnect. Plugging in wired headphones enables the jack. |
 | **PLAY WITH BT** | Bluetooth and the local analogue output play together. Plugging in wired headphones sends the local audio to the jack. |
 
-The choice is local to each FM-1 and takes effect immediately. Stop playback once to save it for the next power-on. **MASTER** controls the digital mix. The headset also has its own volume. On Pixel Buds Pro, swipe forward on either bud to raise it. [Google’s earbud controls](https://support.google.com/googlepixelbuds/answer/7560934)
+The choice is local to each FM-1 and takes effect immediately. Stop playback once to save it for the next power-on. **MASTER** controls the digital mix.
+
+For the headset's own volume, choose **MENU → BLUETOOTH → BT VOL** while streaming. Turn **K1** on that FM-1. This sends an AVRCP absolute volume request only to its local headset. Each turn changes the request by four on a 0–127 scale. Start low. **K1 SET** means the headset hasn't reported a level, so the first clockwise turn requests 4. **N/A** means no active remote control channel. The displayed value is the latest request or headset report. Some headsets ignore absolute volume even with the channel open. Reconnecting never reapplies an old level automatically.
 
 1. Before opening the shared session, turn on **HOME → BLUETOOTH** on each unit. Put the first headset in pairing mode. On its FM-1, select **HEADPHONES → SCAN** and press **OCT+**. Turn **K1** to choose its name or Bluetooth address, then press **OCT+** to connect.
 2. Repeat on the other FM-1 with the second headset. Each **HEADPHONES** row shows **START AUDIO** while opening the stream and **STREAMING** once the radio has requested consecutive SBC audio packets. If packets pause on an established connection, **AUDIO PAUSED** appears. The connection stays available to resume. Each unit’s **MASTER** controls its headset level. Pairing one at a time helps identify two sets of the same model.
@@ -121,6 +123,10 @@ To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **S
 
 ### Hardware playback and sync
 
+On a WZ17 pair playing slot A at 142 BPM, the host streamed to a headset and the guest had no headset connected. The eight tracks and musical settings matched. Both advanced 95 steps in about ten seconds. UI loops averaged 42 Hz on the host and 57 Hz on the guest. The host recorded one late audio half in this interval. These are short observations, not guarantees of frame rate or headphone latency.
+
+WZ17 uses the shared beat for the PLAY light and takes one snapshot of all eight TRACKS cursors before painting. Routine clock corrections change a 32-frame block's sequencer advance by at most one sample. A late start or a gap of at least 192 presentation frames can trigger faster catch-up. The paired simulator checks the limit under alternating interrupt delays and verifies recovery after a 70 ms guest stall.
+
 Both FM-1s booted the same WZ16 image and retained their project and sample inventories. All eight tracks and the shared settings matched on slot A at 140 BPM. Both step counters advanced by 57 steps over the same six seconds. Both analogue buffers were silent in Digital Only mode. The host’s first recovery record matched the saved musical data. Two alignment bytes were zeroed and the record checksum was recalculated. Its 3,208-byte lock bank matched byte for byte.
 
 On WZ15, we switched the guest off while the slot A host remained powered. The host observed the link loss. On power-up the guest rejoined automatically, and both units reported ready about 14 seconds into the guest’s boot. All eight tracks and their shared settings matched after rejoin. Both units retained **DIGITAL ONLY** and played at 140 BPM. The two-device simulator also covers the reverse boot order, a different peer nearby and deliberately leaving a saved session.
@@ -149,7 +155,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ16 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ17 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -159,10 +165,10 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ16 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ17 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
-python3 tools/build_headphone.py --package --audio-profile
+python3 tools/build_headphone.py --package
 python3 tests/session_pair.py --headphone-pair
 python3 tests/headphone_pair.py
 python3 tests/session_replica_test.py

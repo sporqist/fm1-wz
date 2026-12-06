@@ -183,7 +183,8 @@ static void ws_reply(ws_peer_t *peer, const uint8_t *p, int edit, uint8_t reply[
                 toggle_track_step(&trk[v.track], v.bank * 16u + i);
         v.mask ^= bits;
         peer->valid = 0;
-        ui.force = 1;
+        if (!mix_mode()) /* TRACKS already invalidates the edited row by step hash. */
+            ui.force = 1;
     }
     fm1_irq_on();
     if (!peer->valid || !ws_same_bank(v, peer->view) || v.mask != peer->view.mask) {

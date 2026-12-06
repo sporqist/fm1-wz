@@ -213,6 +213,22 @@ static int64_t fml_beats(int32_t dt, uint32_t spb)
     return dt < 0 ? -q : q;
 }
 
+#if FELUCCA_HEADPHONE_AUDIO
+/* A delayed IRQ or a new radio offset estimate is not a missing render.
+ * Reserve accelerated catch-up for a local presentation gap near a whole
+ * 256-frame DMA half. Allow one quarter of a half for IRQ arrival jitter.
+ * A late fresh start may already have armed catch-up in fml_block. */
+static int32_t fml_shared_correction(fml_t *f, uint32_t t, uint32_t n, int32_t error)
+{
+    if ((int32_t)(t - f->render_end) >= (int32_t)(192u * FML_TPS))
+        f->catchup = 1;
+    if (f->catchup && error >= (int32_t)n)
+        return (int32_t)n;
+    f->catchup = 0;
+    return error >= 4 ? 1 : error <= -4 ? -1 : 0;
+}
+#endif
+
 /* one block of n samples heard at tick t, at this unit's bpm (spb samples a beat), its sequencer playing or not, the
  * UI's transport request (0 none, 1 PLAY, 2 STOP, 3 PLAY from the top). Returns the transport request to act on (the
  * same values) and the sequencer's advance in *seq_n (n, a sample more or less; a start: up to half a block either
@@ -311,8 +327,8 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
             if (f->shared && f->l_run != f->run) {
                 req = 2;                            /* a new host run even if its STOP packet was lost */
                 f->playing = f->pending = f->catchup = 0;
-            } else if (f->shared && (err >= (int32_t)n || err <= -(int32_t)n)) {
-                c = err;                            /* same PLAY: take each missing musical step in order */
+            } else if (f->shared) {
+                c = fml_shared_correction(f, t, n, err);
             } else
 #endif
             if (f->catchup && err >= 4 && err <= FML_LATE) {
@@ -340,11 +356,15 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
         /* DMA can pass a half without an ISR. Its presentation time still
          * elapsed. Advance the sequencer by at most two blocks per render,
          * keeping the unserved time for the next block and STATE reference. */
-        c = (int32_t)(t - f->render_end) / (int32_t)FML_TPS;
+        int32_t error = (int32_t)(t - f->render_end) / (int32_t)FML_TPS;
+        c = fml_shared_correction(f, t, n, error);
         t = f->render_end;
     } else if (req == 1 && f->shared) {
         if (f->role == FML_FOLLOWER) f->run = f->l_run;
-        else if (linked && !f->ext) t = f->start_at;
+        else {
+            f->catchup = 0;
+            if (linked && !f->ext) t = f->start_at;
+        }
     }
 #endif
     c = c < -(int32_t)n ? -(int32_t)n : c > (int32_t)n ? (int32_t)n : c;

@@ -214,6 +214,9 @@ static void leds_out(uint8_t *nl, const uint8_t *nb, uint32_t beats)
     led_dim_on = 1;                                   /* (after the layers: the hook composes from them) */
 }
 
+#if FELUCCA_HEADPHONE_AUDIO
+static int bt_play_pulse(void);
+#endif
 static void ui_leds(void)
 {
     uint8_t nl[FM1_NCOL] = {0}, nb[FM1_NCOL] = {0};
@@ -237,7 +240,11 @@ static void ui_leds(void)
     }
     led_put(nl, panel.btn[FAM_BTN[fam]],                /* LAYER: EDIT blinks, 250 ms on / off */
             fam != FAM_LAY || ((fm1_ticks() / (250u * 1000u * FM1_TICKS_PER_US)) & 1u));
-    led_put(nl, panel.btn[B_PLAY], song.playing && ((song.tick / 64u) & 1u) == 0u);   /* blinks: intended */
+#if FELUCCA_HEADPHONE_AUDIO
+    led_put(nl, panel.btn[B_PLAY], song.playing && bt_play_pulse());
+#else
+    led_put(nl, panel.btn[B_PLAY], song.playing && ((song.tick / 64u) & 1u) == 0u);
+#endif
     led_put(nl, panel.btn[B_REC], song.rec != 0u || ui.srec);
     led_put(nl, panel.btn[B_SCL], ui.keys);           /* KEYS (spec Â§5) */
     led_put(nl, panel.btn[B_ENV], ui.env);            /* STEPS (spec 2026-10-24) */

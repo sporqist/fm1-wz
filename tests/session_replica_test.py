@@ -831,7 +831,7 @@ def automatic_checkpoint_panel(folder, libs):
     assert offline.panel_menu() == 1 and not offline.device_radio_on(), (offline.panel_menu(), offline.device_radio_on())
     select_row(offline, b"BLUETOOTH", 11)
     offline.device_button(OK)
-    select_row(offline, b"RECOVERY", 9)
+    select_row(offline, b"RECOVERY", 10)
     before_offline = project_objects(offline)
     offline.device_button(OK)
     assert offline.panel_menu() == 4
@@ -1165,6 +1165,9 @@ def missed_audio_halves(host, guest, stamp):
         # The measured host processed 164 of 172 halves per second. The
         # guest has its own gaps, including one 70 ms burst beyond FML_RESYNC.
         omit = (half % 23 == 22, half % 37 == 36 or 1600 <= half < 1612)
+        # No halves are missed between 416 and 434. Late IRQs here must
+        # neither freeze a sequencer nor advance it at double speed.
+        check_slew = 416 <= half < 434
         for i in range(2):
             missed[i] += omit[i]
         for block in range(8):
@@ -1173,9 +1176,16 @@ def missed_audio_halves(host, guest, stamp):
                 offset = 0 if i == 0 else 120000
                 # IRQ arrival jitter is common to all eight blocks of a half.
                 jitter = ((half * (13 + i) % 17) - 8) * 544
+                if check_slew and (half + i) % 2:
+                    jitter += 96 * 544
                 d.replica_test_time(stamp + jitter, offset)
                 if not omit[i]:
+                    if check_slew:
+                        before = d.replica_test_beats()
                     d.replica_test_render(pcm, 32)
+                    if check_slew:
+                        advance = round((d.replica_test_beats() - before) * spb / 65536)
+                        assert 31 <= advance <= 33, ("abrupt clock correction", i, half, block, advance)
                 d.replica_test_wire()
         if half % 2:
             for src, dst in ((guest, host), (host, guest)):
@@ -1237,6 +1247,10 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
     else:
         second.replica_test_patch(47)
     first.replica_test_patch(22)
+    assert first.device_speaker_mode() == second.device_speaker_mode() == 0
+    select_row(first, b"BT VOL", 12)
+    first.device_turn(K1, 1)
+    assert first.device_volume_turns() == 1 and second.device_volume_turns() == 0
     assert first.device_speaker_mode() == second.device_speaker_mode() == 0
     select_row(first, b"SPEAKER", 12)
     first.device_button(OK)

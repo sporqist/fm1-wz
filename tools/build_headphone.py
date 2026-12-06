@@ -22,7 +22,7 @@ import gen_tables
 import pack_factory_samples
 
 
-EDITION = "WZ16"
+EDITION = "WZ17"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -61,6 +61,7 @@ def sdk_config():
     (OUT / "app_config.h").write_text("#define APP_PRIVATE_PROFILE_CFG 1\n" + header)
     (OUT / "lib_profile_cfg.h").write_text(
         '#include "btcontroller_modules.h"\n#define USER_SUPPORT_PROFILE_A2DP 1\n'
+        '#define USER_SUPPORT_PROFILE_AVCTP 1\n'
         '#define TCFG_BLE_DEMO_SELECT 1\n#define DEF_BLE_DEMO_ADV 4\n')
     objects = []
     flags = [f.replace("-I/sdk/", f"-I{ble_libs.SDK}/") for f in ble_libs.SDK_CFLAGS]
@@ -74,9 +75,9 @@ def sdk_config():
         path = ble_libs.SDK / source
         dest = OUT / (path.stem + ".o")
         if path.name == "lib_btctrler_config.c":
-            # The normal-mode FM-1 never enters the SDK's factory radio tests.
+            # Media only. No hands-free voice links or factory radio tests.
             config = path.read_text()
-            for key in ("CONFIG_TEST_DUT_CODE", "CONFIG_TEST_FCC_CODE"):
+            for key in ("CONFIG_TEST_DUT_CODE", "CONFIG_TEST_FCC_CODE", "CONFIG_LMP_MASTER_ESCO_ENABLE"):
                 config, count = re.subn(r"(const int " + key + r"\s*=\s*)1;", r"\g<1>0;", config)
                 if count != 1:
                     raise SystemExit(f"unexpected controller config for {key}")
@@ -113,7 +114,7 @@ def measure(codec, sources, energy, package, audio_profile=False):
         unit_flags = [f for f in flags if f != "-flto"] if src == "felucca" else flags
         if src == "felucca":
             unit_flags += ["-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
-                           "-mllvm", "-inline-threshold=0"]
+                           "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true"]
         else:
             unit_flags += ["-mllvm", "-enable-global-merge=false"]
         build.tc("cc", *unit_flags, *extra, "-c", build.FW / "src" / (src + ".c"), "-o", dest)

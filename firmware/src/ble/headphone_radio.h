@@ -10,6 +10,8 @@ unsigned headphone_radio_has_media(void); /* Selected headset's media channel is
 void headphone_radio_enable(void); /* BLUETOOTH ON, including a power-on autostart. */
 void headphone_radio_stop(void);
 void headphone_radio_select(int direction, int press);
+/* Zero reads without sending. -2 unavailable, -1 unknown, else 0..127. */
+int headphone_radio_volume(int direction);
 int headphone_radio_reconnect(void);
 int headphone_radio_pair_last(void);
 unsigned headphone_radio_hci(void); /* Selected peer's event << 8 | status/reason. */
