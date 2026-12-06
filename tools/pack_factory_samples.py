@@ -155,18 +155,18 @@ def pack(source, dest):
         return
     tables = []
     for codes in selected:
-        table = bytearray(2 << LOOKUP_BITS)
+        table = [0] * (1 << LOOKUP_BITS)
         for byte, (code, width) in codes.items():
             first = code << (LOOKUP_BITS - width)
             for i in range(first, first + (1 << (LOOKUP_BITS - width))):
-                table[2*i:2*i+2] = bytes([byte & 255, width | (128 if byte == ESC else 0)])
+                table[i] = (byte & 255) | ((width | (128 if byte == ESC else 0)) << 8)
         tables.extend(table)
     new_zones = re.sub(row, lambda m: "{" + str(positions[int(m[2])]) + m[3], zones[1])
     text = text[:zones.start(1)] + new_zones + text[zones.end(1):]
-    header = (f"#define SMP_PACKED_START {packed_start}u\nstatic const uint8_t SMP_CODES[] = {{\n{array(tables)}\n}};\n"
+    header = (f"#define SMP_PACKED_START {packed_start}u\nstatic const uint16_t SMP_CODES[] = {{\n{array(tables)}\n}};\n"
               f"static const uint8_t SMP_DATA[{len(payload)}] = {{\n{array(payload)}\n}};")
     Path(dest).write_text(text[:match.start()] + header + text[match.end():])
-    print(f"Factory ADPCM: {len(original)} bytes into {len(payload) + len(tables)} bytes with {len(selected)} tables")
+    print(f"Factory ADPCM: {len(original)} bytes into {len(payload) + 2 * len(tables)} bytes with {len(selected)} tables")
 
 
 if __name__ == "__main__":

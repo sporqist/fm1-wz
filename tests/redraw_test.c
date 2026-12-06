@@ -636,6 +636,17 @@ static void tracks_bank_updates(void)
 
 int main(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO && WZ_LOGO_DELTA
+    cv_logo_t seal = {0};
+    int exact = 1;
+    for (unsigned i = 0; i < 96; ++i)
+        exact &= !memcmp(cv_logo_row(&seal, i), WANDERZIRKUS_LOGO[i], sizeof seal.line);
+    for (unsigned i = 0; i < 96; ++i) {
+        unsigned row = i * 31u % 96u;
+        exact &= !memcmp(cv_logo_row(&seal, row), WANDERZIRKUS_LOGO[row], sizeof seal.line);
+    }
+    check("packed logo decodes to the original 96 x 96 bitmap, including clipped seeks", exact);
+#endif
     st_t s;
     uint32_t i;
     fr_t f;

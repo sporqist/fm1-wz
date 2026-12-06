@@ -18,6 +18,7 @@ import build
 import check_ble_boot
 import check_update_path
 import fm1pkg_make
+import gen_font
 import gen_tables
 import pack_factory_samples
 import pack_model_edits
@@ -218,6 +219,7 @@ def main():
     OUT.mkdir(exist_ok=True, parents=True)
     sources = [build.FW / "src/ble/headphone_audio.c", codec / "src/sbc.c", codec / "src/bits.c"]
     gen_tables.main(OUT / "felucca_tables.h")
+    gen_font.main(OUT / "felucca_font.h")
     pack_factory_samples.pack(build.OUT / "gen/felucca_samples.h", OUT / "felucca_samples.h")
     pack_model_edits.pack(build.FW / "src", OUT / "felucca_model_edits.h")
     host_test(codec, sources)

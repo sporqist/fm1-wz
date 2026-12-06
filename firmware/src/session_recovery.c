@@ -199,20 +199,23 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
     else if (obj >= OBJ_PROJECT0 && obj < OBJ_PROJECT0 + 4u) { part = SR_PROJECT; slot = obj - OBJ_PROJECT0; }
     else return st_save_raw(obj, src, len);
     if (len > ST_PAYLOAD_MAX) return -1;
+    st_hdr_t newest;
+    int cur = st_current(obj, &newest);
+    if (cur >= 0 && newest.len == len && !memcmp(st_buf, src, len)) return 0;
+
     int named[SR_PARTS];
     unsigned dest[SR_PARTS];
     sr_named_copies(slot, named);
     for (unsigned i = 0; i < SR_PARTS; ++i) {
         st_hdr_t h;
-        int current = named[i] >= 0 ? named[i] : st_current(sr_object(i, slot), &h);
+        int current = named[i];
+        if (current < 0) current = i == part ? cur : st_current(sr_object(i, slot), &h);
         dest[i] = current == 0 ? 1u : 0u;
     }
-    st_hdr_t h = {0}, newest;
-    int cur = st_current(obj, &newest);
-    if (cur >= 0 && newest.len == len && !memcmp(st_buf, src, len)) return 0;
     if (!sr_protect(slot, dest)) return -7;
     if (dest[part] == (cur == 0 ? 1u : 0u)) return st_save_raw(obj, src, len);
     uint32_t base = st_sector(obj, dest[part]);
+    st_hdr_t h = {0};
     h.magic = ST_MAGIC;
     h.type = (uint16_t)obj;
     h.slot = (uint16_t)dest[part];

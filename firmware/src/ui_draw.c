@@ -28,9 +28,10 @@ typedef struct {
     int16_t x, y, w, h;
 } rc_t;
 #define RG_WIN 40u
+#define RG_POPUPS 3u
 static struct {
     rc_t dmg;                    /* the screen rect a popup left / uncovered this frame (w 0: none) */
-    rc_t ex[3];                  /* the popups up (drawn this frame, or there): no window covers them */
+    rc_t ex[RG_POPUPS];          /* the popups up (drawn this frame, or there): no window covers them */
     uint8_t nex;
     uint8_t noex;                /* windows not less rg.ex (PRESETS' popup drawn whole: over the others, as before) */
     uint8_t thaw;                /* a popup came / went this frame: the graph draws as it is now (round the popups) */
@@ -65,7 +66,7 @@ static void rg_damage(int32_t x, int32_t y, int32_t w, int32_t h)   /* dmg grows
 
 static void rg_keep(int32_t x, int32_t y, int32_t w, int32_t h)    /* a popup still up: kept out of the damage */
 {
-    if (rg.nex < 3u) {
+    if (rg.nex < RG_POPUPS) {
         rc_t *e = &rg.ex[rg.nex++];
         e->x = (int16_t)x, e->y = (int16_t)y, e->w = (int16_t)w, e->h = (int16_t)h;
     }
@@ -83,42 +84,47 @@ static void rg_region(int32_t x, int32_t y, int32_t w, int32_t h)  /* plan a reg
     rg.n = 0;
 }
 
-/* a window, in the region's coordinates: less the popups up (rg.ex; unless rg.noex), each one splitting a piece in up
- * to four (above, below, left, right) */
+/* Subtract popups depth first. One split can add at most three pending pieces.
+ * Push in reverse window order so the next piece is the first visible one. */
+static void rg_pieces(rc_t area)
+{
+    typedef struct { rc_t rect; uint8_t next; } rg_piece_t;
+    rg_piece_t pending[1 + 3 * RG_POPUPS];
+    unsigned n = 1, popups = rg.noex ? 0u : rg.nex;
+    pending[0] = (rg_piece_t){area, 0};
+    while (n && rg.n < RG_WIN) {
+        rg_piece_t item = pending[--n];
+        rc_t c = item.rect, o;
+        unsigned k;
+        for (k = item.next; k < popups; ++k) {
+            o = rg.ex[k];
+            if (rc_cut(&o, c)) break;
+        }
+        if (k == popups) {
+            c.x = (int16_t)(c.x - rg.rx), c.y = (int16_t)(c.y - rg.ry);
+            rg.win[rg.n++] = c;
+            continue;
+        }
+        uint8_t next = (uint8_t)(k + 1u);
+        if (o.x + o.w < c.x + c.w)
+            pending[n++] = (rg_piece_t){{(int16_t)(o.x + o.w), o.y, (int16_t)(c.x + c.w - o.x - o.w), o.h}, next};
+        if (o.x > c.x)
+            pending[n++] = (rg_piece_t){{c.x, o.y, (int16_t)(o.x - c.x), o.h}, next};
+        if (o.y + o.h < c.y + c.h)
+            pending[n++] = (rg_piece_t){{c.x, (int16_t)(o.y + o.h), c.w, (int16_t)(c.y + c.h - o.y - o.h)}, next};
+        if (o.y > c.y)
+            pending[n++] = (rg_piece_t){{c.x, c.y, c.w, (int16_t)(o.y - c.y)}, next};
+    }
+}
+
+/* A window in the region's coordinates, clipped to the region and its popups. */
 static void rg_add(int32_t x, int32_t y, int32_t w, int32_t h)
 {
-    static rc_t p[64], q[64];                         /* (3 rects: 4 ^ 3 pieces at most) */
     rc_t a = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h}, r = {0, 0, rg.rw, rg.rh};
-    uint32_t n = 1, m, i, k;
     if (!rc_cut(&a, r))
         return;
     a.x = (int16_t)(a.x + rg.rx), a.y = (int16_t)(a.y + rg.ry);
-    p[0] = a;
-    for (k = 0; k < (rg.noex ? 0u : rg.nex); k++) {
-        rc_t e = rg.ex[k];
-        for (i = m = 0; i < n; i++) {
-            rc_t c = p[i], o = e;
-            if (!rc_cut(&o, c)) {                     /* clear of it: whole */
-                q[m++] = c;
-                continue;
-            }
-            if (o.y > c.y)
-                q[m++] = (rc_t){c.x, c.y, c.w, (int16_t)(o.y - c.y)};
-            if (o.y + o.h < c.y + c.h)
-                q[m++] = (rc_t){c.x, (int16_t)(o.y + o.h), c.w, (int16_t)(c.y + c.h - o.y - o.h)};
-            if (o.x > c.x)
-                q[m++] = (rc_t){c.x, o.y, (int16_t)(o.x - c.x), o.h};
-            if (o.x + o.w < c.x + c.w)
-                q[m++] = (rc_t){(int16_t)(o.x + o.w), o.y, (int16_t)(c.x + c.w - o.x - o.w), o.h};
-        }
-        for (i = 0; i < m; i++)
-            p[i] = q[i];
-        n = m;
-    }
-    for (i = 0; i < n && rg.n < RG_WIN; i++) {
-        p[i].x = (int16_t)(p[i].x - rg.rx), p[i].y = (int16_t)(p[i].y - rg.ry);
-        rg.win[rg.n++] = p[i];
-    }
+    rg_pieces(a);
 }
 
 static void rg_whole(void) { rg_add(0, 0, rg.rw, rg.rh); }

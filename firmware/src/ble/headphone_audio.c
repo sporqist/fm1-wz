@@ -5,8 +5,10 @@
 /* Eight 256-frame DAC halves cover a measured 41 ms foreground gap,
  * including the half that can arrive immediately after the last service. */
 enum { PCM_FRAMES = 2048, ENCODED_BYTES = 2048, MAX_FRAME = UINT8_MAX, MIX_RATE = 44100 };
+typedef union { int16_t ch[2]; uint32_t word; } pcm_frame_t;
+_Static_assert(sizeof(pcm_frame_t) == 4, "one stereo frame");
 static struct {
-    int16_t pcm[PCM_FRAMES][2];
+    pcm_frame_t pcm[PCM_FRAMES];
     uint8_t encoded[ENCODED_BYTES];
     sbc_t encoder;
 } buffers __attribute__((section(".pool")));
@@ -65,7 +67,7 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
         return; /* Never stall the DAC for a slow or suspended receiver. */
     }
     for (unsigned i = 0; i < frames; i++) {
-        int16_t *dst = buffers.pcm[(write + i) % PCM_FRAMES];
+        int16_t *dst = buffers.pcm[(write + i) % PCM_FRAMES].ch;
         dst[0] = (int16_t)stereo[2 * i];
         dst[1] = (int16_t)stereo[2 * i + 1];
     }
@@ -75,21 +77,23 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
 
 /* Resample on the main loop, outside the audio IRQ and the SDK task stacks.
  * The stereo samples given to the encoder always use the CPU's byte order. */
-static void read_pcm(int16_t out[][2])
+static void read_pcm(pcm_frame_t *out)
 {
     unsigned read = pcm_read;
     if (rate == MIX_RATE) {
-        for (unsigned i = 0; i < frame_samples; ++i) {
-            const int16_t *a = buffers.pcm[read++ % PCM_FRAMES];
-            out[i][0] = a[0];
-            out[i][1] = a[1];
-        }
+        unsigned offset = read % PCM_FRAMES, first = PCM_FRAMES - offset;
+        if (first > frame_samples) first = frame_samples;
+        for (unsigned i = 0; i < first; ++i)
+            out[i].word = buffers.pcm[offset + i].word;
+        for (unsigned i = first; i < frame_samples; ++i)
+            out[i].word = buffers.pcm[i - first].word;
+        read += frame_samples;
     } else {
         for (unsigned i = 0; i < frame_samples; ++i) {
-            const int16_t *a = buffers.pcm[read % PCM_FRAMES];
-            const int16_t *b = buffers.pcm[(read + 1) % PCM_FRAMES];
+            const int16_t *a = buffers.pcm[read % PCM_FRAMES].ch;
+            const int16_t *b = buffers.pcm[(read + 1) % PCM_FRAMES].ch;
             for (unsigned ch = 0; ch < 2; ch++)
-                out[i][ch] = (int16_t)((a[ch] * (int)(rate - phase) + b[ch] * (int)phase) / (int)rate);
+                out[i].ch[ch] = (int16_t)((a[ch] * (int)(rate - phase) + b[ch] * (int)phase) / (int)rate);
             phase += MIX_RATE;
             while (phase >= rate) {
                 phase -= rate;
@@ -99,7 +103,7 @@ static void read_pcm(int16_t out[][2])
     }
     if (format.mode == SBC_MODE_MONO)
         for (unsigned i = 0; i < frame_samples; ++i)
-            out[i][0] = (int16_t)(((int)out[i][0] + out[i][1]) / 2);
+            out[i].ch[0] = (int16_t)(((int)out[i].ch[0] + out[i].ch[1]) / 2);
     __asm__ volatile("" ::: "memory");
     pcm_read = read;
 }
@@ -121,14 +125,14 @@ static int encode_one(unsigned write)
         ++encoded_stalled;
         return 0;
     }
-    int16_t pcm[SBC_MAX_SAMPLES][2];
+    pcm_frame_t pcm[SBC_MAX_SAMPLES];
     uint8_t frame[MAX_FRAME];
     unsigned offset = encoded_at % ENCODED_BYTES;
     /* A contiguous frame can be encoded in place. The packetizer cannot
      * see it until the write cursor advances. */
     uint8_t *dst = offset + bytes <= ENCODED_BYTES ? buffers.encoded + offset : frame;
     read_pcm(pcm);
-    if (sbc_encode(&buffers.encoder, &pcm[0][0], 2, &pcm[0][1], 2, &format, dst, bytes))
+    if (sbc_encode(&buffers.encoder, &pcm[0].ch[0], 2, &pcm[0].ch[1], 2, &format, dst, bytes))
         return 0;
     if (dst == frame)
         for (unsigned i = 0; i < bytes; i++)

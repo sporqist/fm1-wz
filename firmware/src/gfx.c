@@ -229,6 +229,51 @@ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
         cv_store((uint32_t)y * cv_w + (uint32_t)x, cv_pen(c));
 }
 
+#if FELUCCA_HEADPHONE_AUDIO && WZ_LOGO_DELTA
+typedef struct {
+    const uint8_t *p;
+    uint32_t bits;
+    unsigned width, next;
+    uint8_t line[12];
+} cv_logo_t;
+
+/* Row-to-row XOR deltas, with a restart every eight scanlines for clips.
+ * A zero delta takes one bit; a single bit change takes five. */
+static const uint8_t *cv_logo_row(cv_logo_t *d, unsigned row)
+{
+    unsigned start = row & ~7u;
+    if (!d->p || d->next <= start || d->next > row) {
+        d->p = WANDERZIRKUS_DELTA + WANDERZIRKUS_DELTA_ROWS[row / 8u];
+        d->bits = d->width = 0;
+        d->next = start;
+        memset(d->line, 0, sizeof d->line);
+    }
+    while (d->next <= row) {
+        for (unsigned i = 0; i < sizeof d->line; ++i) {
+            while (d->width < 10) {
+                d->bits |= (uint32_t)*d->p++ << d->width;
+                d->width += 8;
+            }
+            unsigned delta = 0, used = 1;
+            if (d->bits & 1u) {
+                if (d->bits & 2u) {
+                    delta = (d->bits >> 2) & 255u;
+                    used = 10;
+                } else {
+                    delta = 1u << ((d->bits >> 2) & 7u);
+                    used = 5;
+                }
+            }
+            d->line[i] ^= (uint8_t)delta;
+            d->bits >>= used;
+            d->width -= used;
+        }
+        ++d->next;
+    }
+    return d->line;
+}
+#endif
+
 /* Clip once, including dirty windows. Anchor the two-ink stipple to the
  * artwork so the same dots survive a partial repaint or an LCD band split. */
 static void cv_mark(int x, int y, const uint8_t *bits, int stride, int height, uint16_t ink, int stipple)
@@ -240,13 +285,22 @@ static void cv_mark(int x, int y, const uint8_t *bits, int stride, int height, u
     if (right > stride * 8) right = stride * 8;
     if (bottom > height) bottom = height;
     uint16_t pen = cv_pen(ink);
+#if FELUCCA_HEADPHONE_AUDIO && WZ_LOGO_DELTA
+    cv_logo_t logo = {0};
+#endif
     for (int row = y < 0 ? -y : 0; row < bottom; row++) {
         int col = x < 0 ? -x : 0;
         if (stipple) {
             if (row & 1) continue;
             col += (col ^ (row >> 1)) & 1;
         }
-        const uint8_t *line = bits + row * stride;
+        const uint8_t *line;
+#if FELUCCA_HEADPHONE_AUDIO && WZ_LOGO_DELTA
+        if (bits == WANDERZIRKUS_DELTA)
+            line = cv_logo_row(&logo, (unsigned)row);
+        else
+#endif
+            line = bits + row * stride;
         unsigned start = (unsigned)(y + row) * cv_w;
         for (; col < right; col += stipple ? 2 : 1)
             if (line[col / 8] & (0x80u >> (col % 8)))
@@ -254,9 +308,18 @@ static void cv_mark(int x, int y, const uint8_t *bits, int stride, int height, u
     }
 }
 
+static const uint8_t *cv_wz_logo_bits(void)
+{
+#if FELUCCA_HEADPHONE_AUDIO && WZ_LOGO_DELTA
+    return WANDERZIRKUS_DELTA;
+#else
+    return (const uint8_t *)WANDERZIRKUS_LOGO;
+#endif
+}
+
 static void cv_wz_logo(int x, int y, uint16_t ink)
 {
-    cv_mark(x, y, (const uint8_t *)WANDERZIRKUS_LOGO, 12, 96, ink, 0);
+    cv_mark(x, y, cv_wz_logo_bits(), 12, 96, ink, 0);
 }
 
 static void cv_wz_initials(int x, int y, uint16_t ink)
@@ -267,7 +330,7 @@ static void cv_wz_initials(int x, int y, uint16_t ink)
 static void cv_wz_background(int x, int y)
 {
     uint16_t ink = neon_theme() ? RGB(76, 36, 100) : multicolour ? RGB(44, 71, 79) : C_INK;
-    cv_mark(x, y, (const uint8_t *)WANDERZIRKUS_LOGO, 12, 96, ink, !multicolour);
+    cv_mark(x, y, cv_wz_logo_bits(), 12, 96, ink, !multicolour);
 }
 
 static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)

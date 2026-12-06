@@ -9,8 +9,10 @@ static uint32_t fl_jedec_ram(void) { return host_jedec; }
 static void fl_plain_window_init(void) {}
 static uint32_t irq_save(void) { return 0; }                /* the HAL brackets flash reads with these */
 static void irq_restore(uint32_t f) { (void)f; }
+static unsigned host_fl_reads;
 static int st_read(uint32_t off, void *dst, uint32_t n)
 {
+    ++host_fl_reads;
     if (off > sizeof hflash || n > sizeof hflash - off)
         return -1;
     memcpy(dst, hflash + off, n);

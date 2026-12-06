@@ -12,6 +12,10 @@
 #define FLT_ENV1 (1 << 24)
 #define FLT_IN 3                                         /* the input x 8 inside the filter (precision; headroom) */
 
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__) && !defined(DRUM_HOST)
+#include "fm1_dsp.h"
+#endif
+
 typedef struct { int32_t a1, a2, a3, k; } flt_coef_t;   /* Q24, Q24, Q24; k: damping Q12 */
 
 /* the trapezoidal SVF's coefficients (as dsp.c tsvf_coef) at Q24, from SVF_G24 (cut 0..127 << 8, reso 0..127):
@@ -45,9 +49,53 @@ static void trk_filter_hit(track_t *t, uint32_t vel)     /* drum_hit: the envelo
 /* the cutoff this block, 0 .. 127 << 8: CUT + ENV (+-64 units at full) x the envelope x the velocity */
 static int32_t flt_cut(const track_t *t)
 {
+    int32_t depth = t->p[P_FENV];
+    int32_t cut = clamp(t->p[P_FCUT], 0, 127) << 8;
+    if (!depth)
+        return cut;
     int32_t ev = mulq15(t->fenv >> 9, t->fvel * 258);  /* Q15 */
-    int32_t off = (int32_t)(((int64_t)clamp(t->p[P_FENV], -64, 63) * 256 * ev) >> 15);
-    return clamp((clamp(t->p[P_FCUT], 0, 127) << 8) + off, 0, 127 << 8);
+    int32_t off = (int32_t)(((int64_t)clamp(depth, -64, 63) * 256 * ev) >> 15);
+    return clamp(cut + off, 0, 127 << 8);
+}
+
+/* Cache the exact fixed-point coefficients. Neither filter type nor envelope
+ * state needs to be in the key: both are already accounted for at the call. */
+static struct { uint32_t key; flt_coef_t c; } flt_cache[NTRK] __attribute__((section(".pool")));
+
+static const flt_coef_t *flt_cached(const track_t *t)
+{
+    int32_t cut = flt_cut(t), reso = clamp(t->p[P_FRESO], 0, 127);
+    uint32_t key = 1u + ((uint32_t)cut << 7) + (uint32_t)reso;
+    unsigned k = t - trk;
+    if (key != flt_cache[k].key) {
+        flt_coef(&flt_cache[k].c, cut, reso);
+        flt_cache[k].key = key;
+    }
+    return &flt_cache[k].c;
+}
+
+static inline __attribute__((always_inline)) int32_t flt_sum(int32_t a, int32_t b, int32_t s, int32_t v)
+{
+#if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__) && !defined(DRUM_HOST)
+    int64_t p = fm1_mac_s32(1 << 23, a, s);
+    return (int32_t)(fm1_mac_s32(p, b, v) >> 24);
+#else
+    return (int32_t)(((int64_t)a * s + (int64_t)b * v + (1 << 23)) >> 24);
+#endif
+}
+
+/* A nonzero input always keeps the track alive. Scan the output only for a zero-input tail. */
+static __attribute__((noinline)) uint32_t flt_tail(const int32_t *b, uint32_t n)
+{
+    int32_t lo = 64, hi = -64;
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t v = b[i];
+        lo = v < lo ? v : lo;
+        hi = v > hi ? v : hi;
+        if (hi - lo > 2 || hi > 64 || lo < -64)
+            return 1;
+    }
+    return 0;
 }
 
 /* track t's block b through its filter; 1 while it sounds or rings. TYPE OFF: 0, the state cleared (a later
@@ -55,8 +103,7 @@ static int32_t flt_cut(const track_t *t)
 static __attribute__((noinline)) uint32_t trk_filter(track_t *t, int32_t *b, uint32_t n)
 {
     uint32_t i, ty = (uint32_t)clamp(t->p[P_FTYPE], 0, FT_N - 1), ring;
-    int32_t lo = 0x7FFFFFFF, hi = -0x7FFFFFFF, in = 0;
-    flt_coef_t c;
+    int32_t in = 0;
     if (ty != t->fmode) {
         t->fs[0] = t->fs[1] = 0;
         t->fmode = (uint8_t)ty;
@@ -65,21 +112,19 @@ static __attribute__((noinline)) uint32_t trk_filter(track_t *t, int32_t *b, uin
         t->fring = 0;
         return 0;
     }
-    flt_coef(&c, flt_cut(t), clamp(t->p[P_FRESO], 0, 127));
+    const flt_coef_t c = *flt_cached(t);
     {
         int32_t s0 = t->fs[0], s1 = t->fs[1];
 #define FLT_LOOP(Y)                                                                                      \
         for (i = 0; i < n; i++) {                                                                    \
             int32_t x = b[i] * (1 << FLT_IN), v3 = x - s1, y;                                        \
-            int32_t v1 = (int32_t)(((int64_t)c.a1 * s0 + (int64_t)c.a2 * v3 + (1 << 23)) >> 24);     \
-            int32_t v2 = s1 + (int32_t)(((int64_t)c.a2 * s0 + (int64_t)c.a3 * v3 + (1 << 23)) >> 24); \
+            int32_t v1 = flt_sum(c.a1, c.a2, s0, v3);                                                 \
+            int32_t v2 = s1 + flt_sum(c.a2, c.a3, s0, v3);                                            \
             s0 = clamp(2 * v1 - s0, -FLT_SMAX, FLT_SMAX);                                            \
             s1 = clamp(2 * v2 - s1, -FLT_SMAX, FLT_SMAX);                                            \
             y = clamp(((Y) + (1 << (FLT_IN - 1))) >> FLT_IN, -FLT_OMAX, FLT_OMAX);                   \
             in |= b[i];                                                                              \
             b[i] = y;                                                                                \
-            lo = y < lo ? y : lo;                                                                    \
-            hi = y > hi ? y : hi;                                                                    \
         }
         if (ty == FT_LP)                                 /* one loop per TYPE: the outputs it needs (rounded: */
             FLT_LOOP(v2)                                 /* floors hold an offset) */
@@ -93,7 +138,7 @@ static __attribute__((noinline)) uint32_t trk_filter(track_t *t, int32_t *b, uin
         t->fs[0] = s0;
         t->fs[1] = s1;
     }
-    ring = in || hi - lo > 2 || hi > 64 || lo < -64;  /* rung out: a block with no input whose output is still */
+    ring = in || flt_tail(b, n);                      /* rung out: a block with no input whose output is still */
     if (!ring)                                       /* (moving <= 2) and quiet: the state cleared (a rounding */
         t->fs[0] = t->fs[1] = 0;                     /* dead band can hold a small offset for ever) */
     t->fenv -= (int32_t)(((int64_t)t->fenv * ENV_EXP[flt_dec_idx(t->p[P_FDEC])]) >> 16);

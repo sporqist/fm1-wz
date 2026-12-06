@@ -136,7 +136,7 @@ static __attribute__((noinline)) uint32_t reson_modal(track_t *t, const int32_t 
     rs_modal_t *modal = (rs_modal_t *)(void *)buf;
     px_modal_t *M = &modal->state;
     px_modal_blk_t *K = &modal->coef;
-    int32_t x[CTL], y[CTL], base = (clamp(t->p[P_RTUNE], 24, 96) << 8) + t->rfine + r->kq, ink = r->kill || r->hold ? 0 : -1;
+    int32_t x[CTL], base = (clamp(t->p[P_RTUNE], 24, 96) << 8) + t->rfine + r->kq, ink = r->kill || r->hold ? 0 : -1;
     uint32_t i, peak = 0;
     uint32_t structure = (uint32_t)clamp(t->p[P_RSTRCT], 0, 127);
     uint32_t tone = (uint32_t)clamp(t->p[P_RTONE], 0, 127);
@@ -152,18 +152,14 @@ static __attribute__((noinline)) uint32_t reson_modal(track_t *t, const int32_t 
         for (i = K->n; i < PX_NMODE; i++)
             M->s[i][0] = M->s[i][1] = 0;            /* modes above the cutoff were dropped */
     }
-    for (i = 0; i < K->n; i++) {
-        M->s[i][0] = px_clamp(M->s[i][0], -(1 << 28), 1 << 28);
-        M->s[i][1] = px_clamp(M->s[i][1], -(1 << 28), 1 << 28);
-    }
 #ifdef DRUM_HOST
     trk_modal_blk = *K;
 #endif
     for (i = 0; i < n; i++)
         x[i] = (b[i] & ink) * (1 << RS_MODAL_IN);     /* the track's scale -> Q22 */
-    px_modal_run_in(K, M, x, y, n);
+    px_modal_run_in(K, M, x, ring, n);
     for (i = 0; i < n; i++) {
-        int32_t v = clamp(y[i] >> 4, -131071, 131071);   /* Q20 -> the track's scale */
+        int32_t v = clamp(ring[i] >> 4, -131071, 131071);   /* Q20 -> the track's scale */
         ring[i] = v;
         peak |= (uint32_t)(v ^ (v >> 31));
     }

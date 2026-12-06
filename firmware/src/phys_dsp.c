@@ -290,10 +290,6 @@ static __attribute__((noinline)) void px_modal_block(px_modal_blk_t *B, px_modal
     B->n = i;
     for (; i < PX_NMODE; i++)                            /* out of the band: silent */
         M->s[i][0] = M->s[i][1] = 0;
-    for (i = 0; i < B->n; i++) {                         /* bound the states at +-64 (far beyond any real use): */
-        M->s[i][0] = px_clamp(M->s[i][0], -(1 << 28), 1 << 28);   /* every sum of the next block fits */
-        M->s[i][1] = px_clamp(M->s[i][1], -(1 << 28), 1 << 28);   /* in 32 bits */
-    }
 }
 
 /* ----------------------------------------------------------- Membrane --- */
@@ -353,10 +349,6 @@ static __attribute__((noinline)) void px_memb_block(px_modal_blk_t *B, px_modal_
     B->n = i;
     for (; i < PX_NMODE; i++)
         M->s[i][0] = M->s[i][1] = 0;
-    for (i = 0; i < B->n; i++) {
-        M->s[i][0] = px_clamp(M->s[i][0], -(1 << 28), 1 << 28);
-        M->s[i][1] = px_clamp(M->s[i][1], -(1 << 28), 1 << 28);
-    }
 }
 
 /* Use native register-pair products on the pi32v2. Explicit 32-bit operands keep the compiler from
@@ -369,6 +361,12 @@ static inline __attribute__((always_inline)) int32_t px_mode_mul(int32_t a, int3
 }
 #endif
 
+static inline __attribute__((always_inline)) int32_t px_mode_clamp(int32_t v)
+{
+    const int32_t limit = 1 << 28;
+    return v < -limit ? -limit : v > limit ? limit : v;
+}
+
 #if FELUCCA_HEADPHONE_AUDIO
 __attribute__((section(".ram_text")))
 #endif
@@ -378,13 +376,16 @@ static __attribute__((noinline)) void px_modal_modes(const px_modal_blk_t *B, px
     uint32_t nm = B->n;
 #if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__) && !defined(DRUM_HOST)
     /* Each mode has private state. Keep it and its coefficients in registers through the block.
-     * The per-sample sums still visit the modes in order and round only after the last mode. */
+     * The per-sample sums still visit the modes in order and round only after the last mode.
+     * Hosts use the sample-major loop, which is faster on their CPUs. */
     int64_t acc[32];
     for (uint32_t i = 0; i < n; i++)
         acc[i] = 0;
     for (uint32_t k = 0; k < nm; k++) {
         const px_mode_t c = B->m[k];
-        int32_t s1 = M->s[k][0], s2 = M->s[k][1];
+        /* Bound the states once per block so the recurrence's sums fit. */
+        int32_t s1 = px_mode_clamp(M->s[k][0]);
+        int32_t s2 = px_mode_clamp(M->s[k][1]);
         for (uint32_t i = 0; i < n; i++) {
             int32_t d = px_mode_mul(c.rpg, s1, 28);
             int32_t t = px_mode_mul(c.gh, in[i] - d - s2, 30);
@@ -400,6 +401,10 @@ static __attribute__((noinline)) void px_modal_modes(const px_modal_blk_t *B, px
     for (uint32_t i = 0; i < n; i++)
         out[i] = (int32_t)(acc[i] >> 30);
 #else
+    for (uint32_t k = 0; k < nm; k++) {
+        M->s[k][0] = px_mode_clamp(M->s[k][0]);
+        M->s[k][1] = px_mode_clamp(M->s[k][1]);
+    }
     for (uint32_t i = 0; i < n; i++) {
         int64_t acc = 0;
         const px_mode_t *c = B->m;
