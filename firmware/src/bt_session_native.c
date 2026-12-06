@@ -31,6 +31,11 @@ static void ws_knob_result(const uint8_t *p)
         ws_knobs.sent = fm1_ms - 150u;
     } else {
         if (!ws_knobs.grant || (p[9] & 0x70)) ui_message("CHECK TRACKS VALUE");
+        else if (!ws_knobs.queue[0].knob && song.sel == ws_knobs.queue[0].track) {
+            char name[11] = {0};
+            memcpy(name, p + 10, 10);
+            ui_message(name);
+        }
         ws_knob_finish();
     }
 }
@@ -54,6 +59,10 @@ static int ws_knob_frame(void)
     if (fm1_ms - ws_knobs.sent >= 150u) {
         ws_knob_t k = ws_knobs.queue[0];
         uint8_t p[16] = {WS_QUERY, k.track, k.knob == 2 ? WS_PATTERN : WS_MIX, k.knob == 3, 1};
+        if (!k.knob) {
+            p[2] = WS_PRESET;
+            p[3] = 2; /* Relative PRESETS turn, resolved against the host bank. */
+        }
         fml_wr32(p + 5, ws_knobs.request);
         fml_wr32(p + 9, ws_knobs.grant);
         p[13] = ws_knobs.grant ? WS_TURN : WS_VALUE;
@@ -121,7 +130,7 @@ static int ws_native_open(unsigned button)
     case B_SEQ: section = WS_GRID; break;
     case B_SAVE: section = WS_PROJECT; break;
     case B_GLO: section = WS_MASTER; break;
-    case B_PLAY: section = WS_TRANSPORT; break;
+    case B_PLAY: play_press(); return 1;
     case B_ARP: section = WS_GRIDS; break;
     default: return 0;
     }

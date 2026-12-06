@@ -4,7 +4,7 @@ import ctypes as C
 from pathlib import Path
 import tempfile
 
-from session_pair import ALGO, FLASH, HOME, K1, K2, OK, SELECT, device, take
+from session_pair import ALGO, BACK, EDIT, FLASH, HOME, K1, K2, OK, PLAY, PRESETS, SELECT, device, take
 from session_replica_test import choose, compile_pair, leave_session, select_row
 
 
@@ -18,6 +18,7 @@ def split(folder, libs):
     stamp = 24000000
     audio = [(C.c_int32 * 64)(), (C.c_int32 * 64)()]
     drop = False
+    faults = set()
 
     def pump(blocks=1, compare=False):
         nonlocal stamp, drop
@@ -33,7 +34,12 @@ def split(folder, libs):
                     if drop and src is host and p[:1] == b"S":
                         drop = False
                         continue
+                    if (p[:1], len(p)) in faults:
+                        faults.remove((p[:1], len(p)))
+                        continue
                     dst.device_rx(p, len(p))
+                    if p[:1] == b"P" and len(p) == 10:
+                        dst.device_rx(p, len(p))  # retransmit the same control
             if compare:
                 assert host.playing() and guest.playing()
                 assert bytes(audio[0]) == bytes(audio[1]), stamp
@@ -44,7 +50,8 @@ def split(folder, libs):
             if check():
                 return
         raise AssertionError((host.mode(), guest.mode(), host.track(), guest.track(),
-                              host.device_split_base(), guest.device_split_base()))
+                              host.device_split_base(), guest.device_split_base(),
+                              host.tempo(), guest.tempo(), host.playing(), guest.playing(), host.preset(4)))
 
     def layout(dev, direction):
         dev.device_open_session_row()
@@ -73,13 +80,50 @@ def split(folder, libs):
     until(lambda: host.mixer_level(0) == guest.mixer_level(0) == before[0] - 2 and
           host.mixer_level(4) == guest.mixer_level(4) == before[1] - 3)
     until(lambda: all(host.device_track_hash(i) == guest.device_track_hash(i) for i in range(8)))
-    host.replica_test_start()
+    old = host.preset(4)
+    other = host.device_track_hash(5)
+    guest.device_turn(PRESETS, 1)
+    guest.device_turn(K1, 1)
+    until(lambda: host.preset(4) != old and host.device_track_hash(4) == guest.device_track_hash(4))
+    first = host.preset(4)
+    assert guest.track() == 5 and host.device_track_hash(5) == other
+    guest.device_turn(K1, -1)
+    guest.device_turn(PRESETS, 3)
+    until(lambda: host.preset(4) != first and host.device_track_hash(4) == guest.device_track_hash(4))
+    guest.device_turn(PRESETS, -3)
+    until(lambda: host.preset(4) == first and host.device_track_hash(4) == guest.device_track_hash(4))
+    print("Guest PRESETS follows the selected row across navigation and reverse turns.", flush=True)
+    bpm = host.tempo()
+    faults.update(((b"P", 10), (b"Q", 11)))
+    guest.device_turn(SELECT, 2)
+    pump(5)
+    guest.device_turn(SELECT, 1)
+    until(lambda: not faults and host.tempo() == guest.tempo() == bpm + 3)
+    pump(800)
+    assert host.tempo() == guest.tempo() == bpm + 3
+    guest.device_button(PLAY)
+    pump(5)
+    guest.device_button(PLAY)
+    pump(1700)
+    assert not host.playing() and not guest.playing()
+    guest.device_button(PLAY)
+    until(lambda: host.playing() and guest.playing())
+    assert guest.panel_menu() == 0 and guest.device_native_page() == b"TRACKS"
+    guest.device_turn(SELECT, -1)
+    pump(1400, compare=True)
+    assert host.tempo() == guest.tempo() == bpm + 2
+    host.device_button(PLAY)
+    until(lambda: not host.playing() and not guest.playing())
+    host.device_button(PLAY)
     until(lambda: host.playing() and guest.playing())
     icons = set()
     for _ in range(16):
         pump(100, compare=True)
         icons.add(host.device_link_icon())
     assert icons == {2, 3}, icons
+    guest.device_turn(PRESETS, 1)
+    until(lambda: host.preset(4) != first and host.device_track_hash(4) == guest.device_track_hash(4))
+    assert guest.playing() and host.playing()
     layout(guest, 1)
     assert guest.device_split_base() == 4
     guest.device_button_state(OK, 1)
@@ -94,7 +138,9 @@ def split(folder, libs):
     pump(3000, compare=True)
     assert not drop and (host.device_split_base(), guest.device_split_base()) == (4, 0)
     assert (host.track(), guest.track()) == (4, 0)
-    host.replica_test_stop()
+    guest.device_button(BACK)
+    guest.device_button(BACK)
+    guest.device_button(PLAY)
     until(lambda: not host.playing() and not guest.playing())
     host.device_restore_service()
     saved = FLASH()
@@ -106,6 +152,17 @@ def split(folder, libs):
     layout(host, -1)
     until(lambda: guest.device_split_base() == -1)
     assert host.device_split_base() == -1
+    guest.device_open_session_row()
+    guest.device_button(OK)
+    guest.device_button(EDIT)
+    assert guest.panel_menu() == 4
+    section = guest.section()
+    guest.device_button(PLAY)
+    until(lambda: host.playing() and guest.playing())
+    assert guest.section() == section
+    guest.device_button(PLAY)
+    until(lambda: not host.playing() and not guest.playing())
+    print("Split and Shared transport, live tempo, rapid taps and lost acknowledgements passed.", flush=True)
     # Either panel can request clock-only playback. No project packets
     # should follow once both units see the request.
     for index, owner in enumerate((guest, host)):
@@ -121,16 +178,31 @@ def split(folder, libs):
         assert cold.device_time_only()
         host.device_set_tempo(137 + index)
         until(lambda: guest.tempo() == 137 + index)
-        host.replica_test_start()
+        guest.device_open_session_row()
+        guest.device_button(BACK)
+        guest.device_button(BACK)
+        assert not guest.panel_menu()
+        guest.device_turn(SELECT, -1)
+        until(lambda: guest.tempo() == host.tempo() == 136 + index)
+        drop = True
+        guest.device_button(PLAY)
         until(lambda: host.playing() and guest.playing())
+        assert not drop
+        owner.device_open_session_row()
+        select_row(owner, b"MODE", 12)
         owner.device_button(OK)
         pump(2000)
         assert host.device_time_only() and guest.device_time_only()
         assert host.replica_test_step() == guest.replica_test_step() > 0
         assert guest.knob(0) == 22 and host.knob(0) == 47
         assert not host.mode() and not guest.mode()
-        host.replica_test_stop()
+        guest.device_open_session_row()
+        guest.device_button(BACK)
+        guest.device_button(BACK)
+        guest.device_button(PLAY)
         until(lambda: not host.playing() and not guest.playing())
+        owner.device_open_session_row()
+        select_row(owner, b"MODE", 12)
         owner.device_turn(K1, -1)
         until(lambda: not host.device_time_only() and not guest.device_time_only())
         for d in (host, guest):

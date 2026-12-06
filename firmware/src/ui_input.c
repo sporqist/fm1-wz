@@ -625,6 +625,18 @@ static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
     return 0;
 }
 
+#if FELUCCA_HEADPHONE_AUDIO
+static int link_control(int delta);
+#endif
+static int tempo_turn(int delta)
+{
+    int bpm = clamp(session_value(LIVE_GLOBAL, 0, G_BPM, song.g[G_BPM]) + delta,
+                    GP[G_BPM].min, GP[G_BPM].max);
+    int queued = session_control(LIVE_GLOBAL, 0, G_BPM, bpm, 0);
+    if (!queued) song.g[G_BPM] = (int16_t)bpm;
+    return queued;
+}
+
 static void edit_param(uint32_t slot, int32_t steps)
 {
     int16_t *vp;
@@ -672,6 +684,9 @@ static void edit_param(uint32_t slot, int32_t steps)
     if (!d || !vp || d->max == d->min)
         return;
     if (pg->scope == SC_GLOBAL && id == G_BPM && song.g[G_CLOCK]) {
+#if FELUCCA_HEADPHONE_AUDIO
+        if (link_control(accel(EN_K1 + slot, steps, 200))) return;
+#endif
         ui_say("CLK ", N_CLOCK[song.g[G_CLOCK]]);
         return;
     }
@@ -1071,12 +1086,15 @@ static void cue_input(uint32_t now, uint32_t notes)
 /* PLAY: start / stop (SONG: the song; PLAY / STOP during one stops it); step record ends */
 static void play_press(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (link_control(0)) return;
+#endif
     ui.srec = 0;
     if (song.playing || chain_busy())
         transport_req = 2;
     else if (ui_locked())
         return;                                     /* (a web editor restore: no start) */
-    else if (!ui.home && cur_page()->graph == GR_SONG)
+    else if (!ui.menu && !ui.home && cur_page()->graph == GR_SONG)
         song_play();
     else
         transport_req = 1;
@@ -1343,6 +1361,10 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
         }
 
     env_poll(now, pressed);
+    int presets = panel_enc(EN_PRESET);
+    if (presets) ws_native_knob(0, presets);
+    int tempo = panel_enc(EN_SELECT);
+    if (tempo && mix_mode()) link_control(accel(EN_SELECT, tempo, 200));
     int rows = panel_enc(EN_ALGO);
     if (mix_mode())
         rows += panel_enc(EN_K1);
@@ -1722,12 +1744,13 @@ static void ui_input(void)
                 remaining -= direction;
             }
         }
-        else if (song.g[G_CLOCK])                       /* following a clock: its tempo, not the knob */
+#if FELUCCA_HEADPHONE_AUDIO
+        else if (song.g[G_CLOCK] == CLK_LINK && link_control(accel(EN_SELECT, s, 200))) {}
+#endif
+        else if (song.g[G_CLOCK])                       /* external clock */
             ui_say("CLK ", N_CLOCK[song.g[G_CLOCK]]);
         else {
-            int bpm = clamp(session_value(LIVE_GLOBAL, 0, G_BPM, song.g[G_BPM]) + accel(EN_SELECT, s, 200),
-                            GP[G_BPM].min, GP[G_BPM].max);
-            if (!session_control(LIVE_GLOBAL, 0, G_BPM, bpm, 0)) song.g[G_BPM] = (int16_t)bpm;
+            tempo_turn(accel(EN_SELECT, s, 200));
             ui.bpm_t = 40;
         }
     }

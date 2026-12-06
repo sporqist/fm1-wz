@@ -136,11 +136,20 @@ static void bt_fml_adv(void)
 }
 
 static void bt_fml_frame(void);
+#if FELUCCA_HEADPHONE_AUDIO
+#include "bt_transport.c"
+#endif
 
 /* core_fml_rx (the BLE unit's ble_service): a message from the other FM-1 and the tick it came at */
 static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
 #if FELUCCA_HEADPHONE_AUDIO
+    if (len == 10 && p[0] == 'P' && bt_fml.role == FML_LEADER)
+        link_receive(p);
+    if (len == 11 && p[0] == 'Q' && ctl.sent && p[10] == ctl.serial) {
+        ctl.sent = 0;
+        if (ctl.turn || ctl.play) bt_fml.next_ping = fm1_ticks();
+    }
     if (len && (p[0] == WS_FILE_GET || p[0] == WS_FILE_DATA)) {
         ws_file_rx(p, len);
         return;
@@ -180,7 +189,7 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         }
     }
 #endif
-    if (bt_fml.role == FML_FOLLOWER && bt_fml.l_valid && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
+    if (len >= 12 && p[0] == 'S' && bt_fml.role == FML_FOLLOWER && bt_fml.l_valid && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
         song.g[G_BPM] = bt_fml.l_bpm;               /* (CLK LINK: the leader's tempo) */
     fm1_irq_on();
 #if FELUCCA_HEADPHONE_AUDIO
@@ -197,6 +206,7 @@ static void bt_fml_frame(void)
     if (role != bt_fml.role || ext != bt_fml.ext) {
 #if FELUCCA_HEADPHONE_AUDIO
         bt_offer = BT_NO_OFFER;
+        memset(&ctl, 0, sizeof ctl);
 #endif
         fm1_irq_off();
         fml_init(&bt_fml, role);
@@ -212,6 +222,7 @@ static void bt_fml_frame(void)
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
 #if FELUCCA_HEADPHONE_AUDIO
         bt_time_peer = bt_offer = BT_NO_OFFER;
+        memset(&ctl, 0, sizeof ctl);
 #endif
         bt_fo.len = 0;
         return;
@@ -223,15 +234,19 @@ static void bt_fml_frame(void)
             fm1_irq_off();
             len = fml_poll(&bt_fml, fm1_ticks(), bt_fo.b);
 #if FELUCCA_HEADPHONE_AUDIO
+            if (len == 6 && bt_fo.b[0] == 'P') len = link_ping(bt_fo.b);
+            if (len == 10 && bt_fo.b[0] == 'Q' && ctl.ack) bt_fo.b[len++] = ctl.ack;
             if (len == 3 && bt_fo.b[0] == 'H' && (bt_st.r.set & BT_TIME_ONLY))
                 bt_fo.b[len++] = BT_TIME_ONLY;
-            if (len == 16 && bt_fo.b[0] == 'S' && ws.mode == WS_SHARE) {
+            if (len == 16 && bt_fo.b[0] == 'S') {
                 /* Repeat the same start tick while it is still ahead. A lost
                  * notification must not defer it to the one-second beacon. */
                 if (bt_fml.pending)
                     bt_fml.next_state -= FML_STATE_TICKS - 20u * FML_MS;
-                bt_fo.b[2] |= (uint8_t)(bt_fml.run << 2);
-                bt_fo.b[len++] = (chain.armed || chain.running) | (ws_layout << 1);
+                if (ws.mode == WS_SHARE) {
+                    bt_fo.b[2] |= (uint8_t)(bt_fml.run << 2);
+                    bt_fo.b[len++] = (chain.armed || chain.running) | (ws_layout << 1);
+                }
             }
 #endif
             fm1_irq_on();

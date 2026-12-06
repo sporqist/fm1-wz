@@ -39,6 +39,10 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
     int bank = ws.moving ? ws.next_bank : ws.bank;
     unsigned section = picked.section;
 #if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode && (pressed & (1u << panel.btn[B_PLAY]))) {
+        play_press();
+        return;
+    }
     if (home == BT_TAP || home == BT_HOLD) {
         ws.recovery_local = 0;
         ws.panel_bank = ws.moving ? ws.next_bank : ws.bank;

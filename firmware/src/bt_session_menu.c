@@ -205,6 +205,12 @@ static void ws_item(ws_cursor_t c, ws_item_t *x, uint32_t destination)
                 x->flags = 0;
         } else {
             preset_t p;
+            if (c.field == 2) {
+                x->flags = WS_CAN_TURN;
+                x->v = t->pre;
+                if (preset_get(t->pre, &p)) str_cpy(x->text, p.name, sizeof x->text);
+                return;
+            }
             x->label = c.field ? "STORE USER" : "LOAD SOUND";
             if (c.target >= PRE_NFACT)
                 x->identity ^= proj_hash(&upr.s[c.target - PRE_NFACT], sizeof upr.s[0]);
@@ -340,6 +346,13 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
         if (cue_var(c.target))
             return WS_REFUSED;
     } else if (c.section == WS_PRESET) {
+        if (c.field == 2) {
+            uint32_t id = t->pre;
+            if (delta < -255 || delta > 255) return WS_REFUSED;
+            for (; delta; delta += delta > 0 ? -1 : 1)
+                id = preset_step(t, id, delta);
+            return preset_load(t, id) < 0 ? WS_REFUSED : WS_OK;
+        }
         if (c.field ? preset_user_save(c.target - PRE_NFACT, t) < 0 : preset_load(t, c.target) < 0)
             return WS_REFUSED;
         if (c.field) {
@@ -408,10 +421,11 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     int native = 0;
 #if FELUCCA_HEADPHONE_AUDIO
     native = c.target == 1 && ((c.section == WS_MIX && c.field < 2) ||
-                              (c.section == WS_PATTERN && !c.field)) && (op == WS_VALUE || op == WS_TURN);
+                              (c.section == WS_PATTERN && !c.field) ||
+                              (c.section == WS_PRESET && c.field == 2)) && (op == WS_VALUE || op == WS_TURN);
 #endif
-    if (!c.section || c.section >= WS_SECTIONS || c.track >= NTRK || c.field >= WS_FIELDS[c.section] ||
-        (!native && c.target >= ws_targets(c.section)) || op > WS_CLEAR)
+    if (!c.section || c.section >= WS_SECTIONS || c.track >= NTRK ||
+        (!native && (c.field >= WS_FIELDS[c.section] || c.target >= ws_targets(c.section))) || op > WS_CLEAR)
         return 0;
     uint32_t req = fml_rd32(p + 5), token = fml_rd32(p + 9);
     int delta = (int16_t)(p[14] | (uint16_t)p[15] << 8);
