@@ -22,12 +22,12 @@
 #endif
 enum { BTR_ON, BTR_AUTO, BTR_ROLE, BTR_MODE, BTR_RATE, BTR_SESSION,
 #if FELUCCA_HEADPHONE_AUDIO
-       BTR_PHONES, BTR_VOLUME, BTR_SPEAKER, BTR_RECOVER,
+       BTR_PHONES, BTR_VOLUME, BTR_SPEAKER, BTR_RECOVER, BTR_LAYOUT,
 #endif
        BT_SET_ROWS };
 static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE", "MODE", "RECONNECT", "SESSION",
 #if FELUCCA_HEADPHONE_AUDIO
-       "HEADPHONES", "BT VOL", "SPEAKER", "RECOVERY",
+       "HEADPHONES", "BT VOL", "SPEAKER", "RECOVERY", "LAYOUT",
 #endif
 };
 #define BT_SHOW 8u                                  /* the ADD list's lines (the scan keeps 12) */
@@ -68,6 +68,10 @@ static uint32_t bt_head_icon(void)
     uint32_t i, st = ble_ui_state();
     if (!btp.on)
         return 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode && ws_live() && (ws.mode == WS_SHARE ? live.active : replica.ready))
+        return 2u + ((fm1_ms >> 9) & 1u);
+#endif
     if (st == BLE_ST_SUBSCRIBED || st == BLE_ST_RECEIVING)
         return 2;
     for (i = 0; i < 2u; i++)
@@ -455,10 +459,30 @@ static void bt_page_input(uint32_t pressed)
         btp.sel = (uint8_t)row_turn(btp.sel, sel, (int)rows);
     switch (btp.sel) {
 #if FELUCCA_HEADPHONE_AUDIO
+    case BTR_LAYOUT:
+        if (ok && ws_layout) {
+            bt_page_close();
+            ui.menu = 0;
+            home_tracks();
+            ws_peek = 1;
+            song.seq_mode = 4;
+            ui_message("PEER VIEW");
+        } else if (s && song.g[G_CLOCK] != CLK_LINK && !ws_file_active()) {
+            unsigned n = bt_step(ws_host_layout(), s, 0, 2);
+            if (n != ws_host_layout()) {
+                bt_st.r.set = (bt_st.r.set & ~48u) | ((n + 1u) << 4);
+                bt_st_save();
+                if (ws.mode == WS_SHARE) {
+                    ws_split_reset();
+                    bt_fml.announce = 1;
+                }
+            }
+        }
+        break;
     case BTR_RECOVER:
         if (ok && !ws.pending && ws.menu.op < WS_TURN && !ws.menu.queued) {
             ws.recovery_local = !ws.mode;
-            ws.menu.cursor = (ws_cursor_t){0, WS_PROJECT, WS_RECOVER_HOST, 0};
+            ws.menu.cursor = (ws_cursor_t){song.sel, WS_PROJECT, WS_RECOVER_HOST, 0};
             ws.moving = 0;
             ws_menu_reset();
             ui.menu = 4;
@@ -677,6 +701,7 @@ static void bt_page_draw(void)
     static const char *const CKEYS[] = {"OCT+", "YES", "OCT-", "NO"};
 #if FELUCCA_HEADPHONE_AUDIO
     static const char *const SKEYS[] = {"K1<", "LEAVE", "OCT+", "OPEN", "OCT-", "BACK"};
+    static const char *const LKEYS[] = {"K1", "HOST", "OCT+", "PEEK", "OCT-", "BACK"};
     static const char *const PKEYS[] = {"K1", "PICK", "OCT+", "OK", "OCT-", "BACK"};
     static const char *const SPEAKER_NAMES[] = {"MUTE WITH BT", "PLAY WITH BT", "DIGITAL ONLY"};
 #endif
@@ -727,6 +752,8 @@ static void bt_page_draw(void)
 #if FELUCCA_HEADPHONE_AUDIO
     else if (btp.sel == BTR_SESSION && ws.mode)
         keys = SKEYS;
+    else if (btp.sel == BTR_LAYOUT && ws_layout)
+        keys = LKEYS;
     else if (btp.sel == BTR_PHONES)
         keys = PKEYS;
 #endif
@@ -744,7 +771,8 @@ static void bt_page_draw(void)
         fmt_int(t, vol);
     h ^= (uint32_t)(vol + 2) << 16;
     h = bt_hash(h ^ (uint32_t)song.g[G_CLOCK], phones, str_len(phones));
-    h ^= speaker_mode() << 9;
+    unsigned layout = song.g[G_CLOCK] == CLK_LINK ? ws_layout : ws_host_layout();
+    h ^= (speaker_mode() << 9) | (layout << 12);
 #endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
     for (i = 0; btp.add && i < btp.an; i++) {
@@ -766,6 +794,7 @@ static void bt_page_draw(void)
 #if FELUCCA_HEADPHONE_AUDIO
     if (keys == SKEYS) key_group = 2;
     if (keys == PKEYS) key_group = 3;
+    if (keys == LKEYS) key_group = 4;
 #endif
     unsigned old_cursor = btp.drawn_cursor;
     int rows_only = !ui.force && h == btp.sig;
@@ -832,8 +861,10 @@ static void bt_page_draw(void)
                                   : i == BTR_VOLUME ? (vol == -2 ? "N/A" : vol < 0 ? "K1 SET" : t)
                                   : i == BTR_SPEAKER ? SPEAKER_NAMES[speaker_mode()]
                                   : i == BTR_RECOVER ? "TO SLOT"
+                                  : i == BTR_LAYOUT ? (song.g[G_CLOCK] == CLK_LINK && !ws.mode ? "BY HOST" :
+                                      !layout ? "SHARED" : ((layout == 2) ^ (ws.mode == WS_EDIT)) ? "SPLIT 5-8" : "SPLIT 1-4")
 #endif
-                                  : ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "OFF";
+                                  : ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "SOLO";
                     uint16_t pen = sel ? C_BG : C_INK;
                     if (sel)
                         cv_rect(2, y - 2, 236, 14, panel_pink());

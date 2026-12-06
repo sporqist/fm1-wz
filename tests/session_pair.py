@@ -33,9 +33,23 @@ def take(dev):
     return bytes(data[:dev.device_take(data)])
 
 
+def select_shared(host):
+    # Conflict tests intentionally put both editors on the same eight tracks.
+    host.device_open_session_row()
+    for _ in range(12):
+        if host.device_menu_row() == b"LAYOUT":
+            host.device_turn(K1, -1)
+            host.device_open_session_row()
+            return
+        host.device_turn(SELECT, 1)
+    raise AssertionError("Missing session layout row")
+
+
 def run(folder, library, follower_library=None, neon=False):
     leader = device(folder, library, "leader")
     guest = device(folder, follower_library or library, "guest", follower=True)
+    if follower_library:
+        select_shared(leader)
     for dev in (leader, guest):
         dev.device_colour(neon)
 

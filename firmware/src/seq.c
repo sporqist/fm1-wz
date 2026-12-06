@@ -10,6 +10,7 @@
 static volatile uint8_t transport_req;   /* 1 start, 2 stop (from the UI) */
 #if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
 static volatile uint8_t session_quiet;
+static int ws_owned(unsigned track, int guest);
 #endif
 static volatile uint8_t fill_on;         /* REC held off SEQ (ui_input.c rec_fill): FILL steps play, !FILL ones not */
 static volatile uint8_t panic_req;       /* bit per track: cut its voices */
@@ -576,6 +577,12 @@ static __attribute__((noinline)) void keys_tie(void)
     track_t *t = &trk[kz.trk % NTRK];
     uint32_t len = t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u, nx = (kz.last + 1u) % len;
     step_t *s;
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (!ws_owned(kz.trk, 0)) {
+        kz.rec = 0;
+        return;
+    }
+#endif
     if (!song.playing || !((song.rec >> kz.trk) & 1u) || nx == kz.first || kz.first >= len) {
         kz.rec = 0;
         return;
@@ -600,6 +607,9 @@ static __attribute__((noinline)) void keys_tie(void)
  * transposed by the note (drum_play, as a step's) */
 static __attribute__((noinline)) void keys_on(uint32_t key)
 {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (!ws_owned(song.sel, 0)) return;
+#endif
     track_t *t = TSEL;
     int32_t nt;
     int legato = kz.key && kz.trk == song.sel;
@@ -688,6 +698,12 @@ static void keyboard_block(void)
             note = 60u;
         }
         if ((cur >> k) & 1u) {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+            if (!ws_owned(i, 0)) {
+                session_keys |= 1u << k;
+                continue;
+            }
+#endif
             input_hit_held(&trk[i], 100u, SH_PAD | i);
             midi_out_event(0x09u | (0x90u | mc) << 8 | note << 16 | 100u << 24);
 #if FELUCCA_BLE

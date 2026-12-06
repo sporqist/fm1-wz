@@ -234,7 +234,7 @@ static int ed_knob(uint32_t cmd, uint32_t scope, uint32_t track, uint32_t id, ed
         x->d = &GP[id];
         x->flags = (enum_order(x->d) ? ED_DF_ORDER : 0u) | (ed_ro_global(id) ? ED_DF_RO : 0u);
     } else if (scope == ED_SC_MODEL && track < NMODELS && id < 8u) {
-        x->d = &DMODELS[track].edit[id];
+        x->d = model_edit(&DMODELS[track], id);
     } else {
         ed_fail(cmd, ED_E_BAD, ED_D_RANGE, "OUT OF RANGE");
         return 0;

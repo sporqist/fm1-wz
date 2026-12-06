@@ -176,9 +176,9 @@ static void preset_factory_unpack(uint32_t id, preset_t *out)
     const uint8_t *p = preset_packed_record(id);
     unsigned len = *p++ >> 4, mask = *p++;
     out->model = (uint8_t)preset_factory_model(id);
-    const param_desc_t *edit = DMODELS[out->model].edit;
+    const dmodel_t *m = &DMODELS[out->model];
     for (unsigned i = 0; i < 8u; i++, mask >>= 1)
-        out->k[i] = mask & 1u ? (int8_t)*p++ : (int8_t)edit[i].def;
+        out->k[i] = mask & 1u ? (int8_t)*p++ : (int8_t)model_edit(m, i)->def;
 
     unsigned word = 0, bits = 0, i = 0;
     for (; i < len; i++) {
@@ -363,7 +363,7 @@ static int32_t knob_in(const param_desc_t *d, int32_t v)
 {
     if ((d->fmt == F_SLOT || d->fmt == F_LSLOT) && v >= 0)
         return v > 127 ? 127 : v;
-    if (d == &DMODELS[DM_SMPL].edit[7] && v <= 0)
+    if (d == model_edit(&DMODELS[DM_SMPL], 7) && v <= 0)
         return d->max;
     return clamp(v, d->min, d->max);
 }
@@ -412,7 +412,7 @@ static void preset_apply(track_t *t, const preset_t *p, uint32_t id)
     t->p[P_MODEL] = (int16_t)(p->model % NMODELS);
     t->model = (uint8_t)t->p[P_MODEL];
     for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = (int16_t)knob_in(&m->edit[i], p->k[i]);
+        t->p[P_E0 + i] = (int16_t)knob_in(model_edit(m, i), p->k[i]);
     smpl_knobs_conv(&t->p[P_E0], p->model);         /* (a SAMPLE preset stored before SLOT) */
     if (p->model % NMODELS == DM_SMPL)              /* its ATK SUS REL LOOP: a user one's, else the defaults */
         senv_put(t->p, id >= PRE_NFACT && id < PRE_NID ? upr_env(&upr.s[id - PRE_NFACT]) : 0u);

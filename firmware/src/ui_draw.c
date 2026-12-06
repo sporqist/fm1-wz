@@ -256,6 +256,12 @@ static uint32_t bt_head_icon(void);                    /* bt_page.c: 0 none, 1 s
 static void draw_bt_icon(int32_t cx, uint32_t k)       /* the rune in BG lines, 7 x 10 px about cx; struck: a diagonal */
 {
     const int32_t t = 3, b = 12;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (k == 3u) {
+        cv_rect(cx - 5, 1, 11, 14, panel_pink());
+        cv_frame(cx - 5, 1, 11, 14, C_BG);
+    }
+#endif
     cv_line(cx, t, cx, b, C_BG);                       /* the spine, the two arrows on its right */
     cv_line(cx, t, cx + 3, t + 3, C_BG);
     cv_line(cx + 3, t + 3, cx - 3, b - 3, C_BG);
@@ -292,7 +298,8 @@ static void draw_head(void)
                                : 0u);
     sig += cpu * 50021u + blink * 27u;
 #if FELUCCA_BLE
-    sig += bt_head_icon() * 2654435761u;               /* (the Bluetooth icon: none, struck, lit) */
+    uint32_t link_icon = bt_head_icon();
+    sig += link_icon * 2654435761u;               /* (the Bluetooth icon: none, struck, lit) */
 #endif
     if (!ui.force && sig == ui.head_sig)
         return;
@@ -334,9 +341,9 @@ static void draw_head(void)
         }
     }
 #if FELUCCA_BLE
-    if (bt_head_icon() && (blink ? x + 13 : x) <= 180)   /* Bluetooth (on: struck, linked: whole), left of USB
+    if (link_icon && (blink ? x + 13 : x) <= 180)   /* Bluetooth (on: struck, linked: whole), left of USB
                                                        * (x 181..191); not when a long mode text took the room */
-        draw_bt_icon(186, bt_head_icon());
+        draw_bt_icon(186, link_icon);
 #endif
     if (usb.config && !usb.suspended)
         md_text(196, 3, &MD_ICON, 2, "u", C_BG);
@@ -1263,7 +1270,7 @@ static void graph_slots(void)
     }
 }
 
-/* TRACKS mixer: one 15 px row per track: number (+ REC-armed dot), model, the 16 steps of the bank
+/* TRACKS mixer: eight 14 px rows, or four 28 px rows in Split. Number (+ REC-armed dot), model, the 16 steps of the bank
  * its playhead is in (stopped: the first bank; the selected track: the bank STEP shows), and the
  * level fader over the output meter (MUTE when muted). Cache the visible cells separately from the row label so
  * crossing into a new bank only redraws the steps whose appearance changes. */
@@ -1306,7 +1313,7 @@ static uint32_t mix_cells(const track_t *t, unsigned bank, unsigned count, uint3
     return cells;
 }
 
-/* A gate, accent or length change affects rows 1..11 of its cell. The
+/* A gate, accent or length change affects the area above the playhead. The
  * underline has its own windows, even when a bank change erases a cell. */
 static void mix_changed_cells(uint32_t diff)
 {
@@ -1318,7 +1325,7 @@ static void mix_changed_cells(uint32_t diff)
             ++k;
             changed >>= 1;
         }
-        rg_add(first, 1, MX_CELL_X(k) + 6u - first, 11);
+        rg_add(first, 1, MX_CELL_X(k) + 6u - first, rg.rh - 3);
     }
 }
 
@@ -1327,9 +1334,10 @@ static void mix_changed_cells(uint32_t diff)
 static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
 {
     /* A moving playhead invalidates only its two underline cells. */
-    if (cv_wy == 12 && cv_h == 2 && cv_wx >= (int32_t)MX_CELL_X(0) && cv_wx + (int32_t)cv_w <= MX_LX) {
+    int h = rg.rh, pad = (h - (int)MX_RH) / 2;
+    if (cv_wy == h - 2 && cv_h == 2 && cv_wx >= (int32_t)MX_CELL_X(0) && cv_wx + (int32_t)cv_w <= MX_LX) {
         if (ph)
-            cv_rect((int32_t)MX_CELL_X(ph - 1u), 12, 6, 2, C_INK);
+            cv_rect((int32_t)MX_CELL_X(ph - 1u), h - 2, 6, 2, C_INK);
         return;
     }
     const track_t *t = &trk[c];
@@ -1338,9 +1346,10 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
     uint16_t accent = track_ink(c), pen = sel ? C_BG : C_INK;
     char b[2] = {(char)('1' + c), 0};
     int32_t lw;
-    cv_rect(0, 0, 1, MX_RH, C_INK);
-    cv_rect(239, 0, 1, MX_RH, C_INK);
+    cv_rect(0, 0, 1, h, C_INK);
+    cv_rect(239, 0, 1, h, C_INK);
     if (cv_wx < (int32_t)MX_CELL_X(0)) {
+        cv_oy = pad;
         const char *mn = N_MODEL[(uint32_t)t->p[P_MODEL] % NMODELS];
         if (sel)                                      /* the cursor: number + model inverted */
             cv_rect(2, 0, 20 + md_text_w(&MD_F3, 2, mn), 13, accent);
@@ -1352,6 +1361,7 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
                 cv_frame(12, 5, 4, 4, pen);
         }
         md_text(18, 2, &MD_F3, 2, mn, pen);
+        cv_oy = 0;
     }
     if (cv_wx < MX_LX) {
         for (k = 0; k < count; k++) {                 /* the bank's steps: an accent tall, a step short, dithered
@@ -1361,19 +1371,21 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
             if (x + 6 <= cv_wx) continue;
             if (mx.cells[c] & (1u << k)) {
                 int accented = (mx.cells[c] >> (16u + k)) & 1u;
+                int y = accented ? 1 : 4 + pad;
                 if (mute)
-                    cv_dither(x, accented ? 1 : 4, 6, accented ? 11 : 7, accent);
+                    cv_dither(x, y, 6, h - 3 - y + accented, accent);
                 else
-                    cv_rect(x, accented ? 1 : 4, 6, accented ? 10 : 7, accent);
+                    cv_rect(x, y, 6, h - 3 - y, accent);
             } else {
-                cv_rect(x, 10, 6, 1, C_INK);
+                cv_rect(x, h - 4, 6, 1, C_INK);
             }
             if (k + 1u == ph)
-                cv_rect(x, 12, 6, 2, C_INK);
+                cv_rect(x, h - 2, 6, 2, C_INK);
         }
     }
     if (cv_wx + (int32_t)cv_w <= MX_LX)
         return;
+    cv_oy = pad;
     if (mute) {
         md_text(MX_LX + 2, 2, &MD_F3, 2, "MUTE", C_INK);
     } else {                                      /* the level: a solid bar over a dithered box; the live peak a
@@ -1390,18 +1402,23 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
             cv_rect(MX_LX + 1 + px, 2, 1, 9, px < lw ? C_BG : C_INK);
         }
     }
+    cv_oy = 0;
 }
 
-static void draw_mix(void)
+static void draw_mix_group(int group)
 {
     uint32_t c, i;
+    unsigned first = group < 0 ? 0 : (unsigned)group;
+    unsigned h = group < 0 ? MX_RH : 2 * MX_RH, pad = (h - MX_RH) / 2;
+    int fresh = ui.force || ui.graph_sig != (uint32_t)(group + 1);
+    ui.graph_sig = (uint32_t)(group + 1);
     /* Latch the eight cursors before any SPI transfer or Bluetooth yield. */
     uint16_t cursor[NTRK];
     fm1_irq_off();
     for (c = 0; c < NTRK; c++)
         cursor[c] = (uint16_t)view_idx(&trk[c]);
     fm1_irq_on();
-    if (ui.force)
+    if (fresh)
         for (c = 0; c < NTRK; c++)
             mx.meter[c] = 0;
     rg_fill(1, Y_GRAPH, 238, MX_ROW_Y(0) - Y_GRAPH, C_BG);   /* the bands over and under the rows (on ui.force; else
@@ -1412,12 +1429,16 @@ static void draw_mix(void)
     rg_fill(0, MX_ROW_Y(NTRK), 1, Y_GRAPH + H_GRAPH - MX_ROW_Y(NTRK), C_INK);
     rg_fill(239, MX_ROW_Y(NTRK), 1, Y_GRAPH + H_GRAPH - MX_ROW_Y(NTRK), C_INK);
     for (c = 0; c < NTRK; c++) {
+        track_t *t = &trk[c];
+        if (group >= 0 && (c & 4u) != first) {
+            t->peak = 0;
+            continue;
+        }
 #if FELUCCA_HEADPHONE_AUDIO
         /* Even a clean row computes its meter and grid signature without a
          * pixel transfer, so keep a media service point between rows. */
         ble_headphone_render_yield();
 #endif
-        track_t *t = &trk[c];
         uint32_t sel = c == song.sel, lvl = (uint32_t)t->p[P_LEVEL] & 127u, mute = !lvl || trk_silent(t);
         uint32_t arm = (song.rec >> c) & 1u, len = view_len(t), bank, vi, ph, lv, mk;
         int32_t m = mute ? 0 : meter_px(t->peak);
@@ -1444,28 +1465,29 @@ static void draw_mix(void)
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;
         uint32_t cells = mix_cells(t, bank, count, gates);
         uint16_t label = (uint16_t)((unsigned)t->p[P_MODEL] << 3 | (arm && song.playing) << 2 | arm << 1 | sel);
-        rg_region(0, (int32_t)MX_ROW_Y(c), 240, MX_RH);
-        if (ui.force || !!lv != !!mx.lvl[c]) {
+        unsigned y = MX_ROW_Y(0) + (c - first) * h;
+        rg_region(0, y, 240, h);
+        if (fresh || !!lv != !!mx.lvl[c]) {
             rg_whole();
         } else {
-            if (label != mx.label[c]) rg_add(0, 0, MX_CELL_X(0), MX_RH);
+            if (label != mx.label[c]) rg_add(0, pad, MX_CELL_X(0), MX_RH);
             mix_changed_cells(cells ^ mx.cells[c]);
             if (lv != mx.lvl[c])                       /* the level cell (the fader, MUTE) */
-                rg_add(MX_LX, 1, 239 - MX_LX, 11);
+                rg_add(MX_LX, pad + 1, 239 - MX_LX, 11);
             else if (mk != mx.mk[c]) {
                 unsigned old = mx.mk[c];
                 if (old && mk && (old + 1u == mk || mk + 1u == old))
-                    rg_add(MX_LX + (old < mk ? old : mk), 2, 2, 9); /* decay: one LCD window */
+                    rg_add(MX_LX + (old < mk ? old : mk), pad + 2, 2, 9); /* decay: one LCD window */
                 else {
-                    if (old) rg_add(MX_LX + old, 2, 1, 9);
-                    if (mk) rg_add(MX_LX + mk, 2, 1, 9);
+                    if (old) rg_add(MX_LX + old, pad + 2, 1, 9);
+                    if (mk) rg_add(MX_LX + mk, pad + 2, 1, 9);
                 }
             }
             if (ph != mx.ph[c]) {                     /* the playhead: its old cell and its new */
                 if (mx.ph[c])
-                    rg_add((int32_t)MX_CELL_X(mx.ph[c] - 1u), 12, 6, 2);
+                    rg_add((int32_t)MX_CELL_X(mx.ph[c] - 1u), h - 2, 6, 2);
                 if (ph)
-                    rg_add((int32_t)MX_CELL_X(ph - 1u), 12, 6, 2);
+                    rg_add((int32_t)MX_CELL_X(ph - 1u), h - 2, 6, 2);
             }
             rg_damaged();
         }
@@ -1475,11 +1497,20 @@ static void draw_mix(void)
         mx.mk[c] = (uint8_t)mk;
         mx.ph[c] = (uint8_t)ph;
         for (i = 0; i < rg.n; i++) {
-            rg_win(i, MX_ROW_Y(c), C_BG);
+            rg_win(i, y, C_BG);
             mix_row(c, ph, count);
-            cv_blit(0, MX_ROW_Y(c));
+            cv_blit(0, y);
         }
     }
+}
+
+static void draw_mix(void)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    draw_mix_group(ws_split_base());
+#else
+    draw_mix_group(-1);
+#endif
 }
 
 /* the COMP source in the mix: HEARD, GHOST (keys the compressor, not heard: muted with GHOST KEEP, or HIDE),

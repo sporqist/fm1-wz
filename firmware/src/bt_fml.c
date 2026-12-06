@@ -26,7 +26,8 @@ static int bt_play_pulse(void)
 /* A shared host appends its song flag to STATE. Consume an offer once so
  * leaving the guest panel keeps the clock-only link until the next offer. */
 enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };
-static uint8_t bt_offer;
+static uint8_t bt_offer, ws_offer_layout;
+static void ws_split_reset(void);
 #endif
 #ifndef BT_FML_HEARD_AUDIO
 static uint32_t bt_fml_heard;                        /* (the host tests: set by the test; the firmware: audio.c's, the
@@ -34,6 +35,9 @@ static uint32_t bt_fml_heard;                        /* (the host tests: set by 
 #endif
 #define BT_FML_HEARD bt_fml_heard
 #include "bt_session.c"
+#if FELUCCA_HEADPHONE_AUDIO
+#include "bt_split.c"
+#endif
 static struct {
     uint8_t b[20], len;                              /* a message ble_fml_send had no room for: first, next pass */
     uint32_t ms;                                     /* when it was made: dropped 50 ms on (a stale time or state) */
@@ -159,12 +163,13 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
     if (bt_fml.role == FML_FOLLOWER && len >= 16 && p[0] == 'S') {
-        if (len != 17 || p[16] > 1) bt_offer = BT_NO_OFFER;
+        if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
         else {
+            ws_offer_layout = p[16] >> 1;
             if (!bt_offer) bt_offer = BT_OFFER;
             if (ws.mode == WS_EDIT) {
                 bt_offer = BT_OFFER_USED;
-                replica.song_start = p[16];
+                replica.song_start = p[16] & 1u;
             }
         }
     }
@@ -172,6 +177,10 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     if (bt_fml.role == FML_FOLLOWER && bt_fml.l_valid && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
         song.g[G_BPM] = bt_fml.l_bpm;               /* (CLK LINK: the leader's tempo) */
     fm1_irq_on();
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.mode == WS_EDIT && ws_layout != ws_offer_layout)
+        ws_split_reset();
+#endif
 }
 
 /* the main loop (core_ble_api.c bt_service): the role from CLK, the messages out while linked */
@@ -214,7 +223,7 @@ static void bt_fml_frame(void)
                 if (bt_fml.pending)
                     bt_fml.next_state -= FML_STATE_TICKS - 20u * FML_MS;
                 bt_fo.b[2] |= (uint8_t)(bt_fml.run << 2);
-                bt_fo.b[len++] = chain.armed || chain.running;
+                bt_fo.b[len++] = (chain.armed || chain.running) | (ws_layout << 1);
             }
 #endif
             fm1_irq_on();

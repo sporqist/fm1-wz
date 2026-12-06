@@ -140,6 +140,9 @@ static void ws_mode(uint8_t mode)
     replica_mode(mode);
 #endif
     ws.mode = mode;
+#if FELUCCA_HEADPHONE_AUDIO
+    ws_split_reset();
+#endif
     ws_refresh();
 }
 
@@ -176,6 +179,10 @@ static void ws_reply(ws_peer_t *peer, const uint8_t *p, int edit, uint8_t reply[
     uint32_t bits = edit ? p[11] | (uint32_t)p[12] << 8 : 0;
     fm1_irq_off();
     ws_view_t v = ws_read(p[1], p[2]);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (edit && !ws_owned(v.track, peer == &ws.peer[0]))
+        edit = 0;
+#endif
     if (edit && peer->valid && fml_rd32(p + 7) == peer->token && ws_same_bank(v, peer->view) &&
         !((v.mask ^ peer->view.mask) & bits) && fm1_ms - peer->heard < 1000u && bits && !(bits >> v.count)) {
         for (unsigned i = 0; i < v.count; i++)

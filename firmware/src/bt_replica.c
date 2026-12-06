@@ -88,7 +88,7 @@ static void rp_set_track(unsigned k, const rp_track_t *in)
     if (model != (unsigned)t->p[P_MODEL]) drum_cut(t);
     if (song.lfo_in) lfo_restore_track(t);
     for (unsigned i = 0; i < P_COUNT; ++i) {
-        const param_desc_t *d = i >= P_E0 && i <= P_E7 ? &DMODELS[model].edit[i-P_E0] : &TP[i];
+        const param_desc_t *d = i >= P_E0 && i <= P_E7 ? model_edit(&DMODELS[model], i - P_E0) : &TP[i];
         int16_t v = (int16_t)knob_in(d, in->p[i]);
         if (v == motion_rest(k, i)) continue;
         t->p[i] = v;
@@ -657,7 +657,7 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
                 if ((replica.cue_kind & 7) == STG_SLOT) {
                     unsigned model = clamp(rp_buf.stage.p[k][P_MODEL], 0, NMODELS-1);
                     for (unsigned j = 0; j < P_COUNT; ++j) {
-                        const param_desc_t *d = j >= P_E0 && j <= P_E7 ? &DMODELS[model].edit[j-P_E0] : &TP[j];
+                        const param_desc_t *d = j >= P_E0 && j <= P_E7 ? model_edit(&DMODELS[model], j - P_E0) : &TP[j];
                         g->p[k][j] = (int16_t)knob_in(d, rp_buf.stage.p[k][j]);
                     }
                 } else {
@@ -794,6 +794,8 @@ static void replica_rx(const uint8_t *p, unsigned n)
 
 static int session_control(unsigned action, unsigned track, unsigned id, int value, unsigned record)
 {
+    /* A guarded menu write already checked the requesting panel's role. */
+    if (!ws.guarded && action != LIVE_GLOBAL && action != LIVE_FILL && !ws_owned(track, 0)) return 1;
     if (!live.active || ws.mode != WS_SHARE || !song.playing || fm1_ms-live.heard > 1500u) return 0;
     if (action == LIVE_GLOBAL && !rp_musical_global(id)) return 0;
     if (!ws.guarded) fm1_irq_off();

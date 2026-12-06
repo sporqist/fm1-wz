@@ -430,7 +430,7 @@ static void tracks_edit(uint32_t slot, int32_t steps)
     track_t *t = TSEL;
     uint32_t id;
     if (slot == 0u) {
-        track_select((uint32_t)clamp((int32_t)song.sel + steps, 0, NTRK - 1));
+        track_select(track_turn(steps));
         return;
     }
     if (slot == 1u && t->p[P_MUTE]) {
@@ -1347,7 +1347,7 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
     if (mix_mode())
         rows += panel_enc(EN_K1);
     if (rows)
-        track_select((unsigned)clamp((int)song.sel + rows, 0, NTRK - 1));
+        track_select(track_turn(rows));
 
     int banks = (int)((pressed >> panel.btn[B_OCTUP]) & 1u) - (int)((pressed >> panel.btn[B_OCTDN]) & 1u);
     if (banks) {
@@ -1400,6 +1400,16 @@ static void ui_input(void)
     usb_mode_service();                                 /* MENU > USB AUDIO: the reconnect, once the menu closed */
 #endif
 #if FELUCCA_HEADPHONE_AUDIO
+    if (!ws_local_track(song.sel)) track_select(song.sel ^ 4u);
+    if (ws_peek) {
+        if (!(fm1_in.buttons & (1u << panel.btn[B_OCTUP]))) {
+            ws_peek = 0;
+            ui.force = 1;
+            song.seq_mode = seq_mode_now();
+        }
+        enc_drop();
+        return;
+    }
     if (ws_guest_active()) {
         song.seq_mode = seq_mode_now();
         cue_poll();
@@ -1697,10 +1707,10 @@ static void ui_input(void)
         if (ui.ml.on)
             ml_pick_act(s > 0 ? ML_A_NEXT : ML_A_PREV);   /* MIDI LEARN: NEXT / PREV TRACK picked, no track change */
         else
-            track_select((uint32_t)clamp((int32_t)song.sel + s, 0, NTRK - 1));
+            track_select(track_turn(s));
     }
     if (dt)                                             /* NEXT / PREV TRACK learned (MIDI LEARN) */
-        track_select((uint32_t)clamp((int32_t)song.sel + dt, 0, NTRK - 1));
+        track_select(track_turn(dt));
     if ((s = panel_enc(EN_SELECT)) != 0 && (fx_knobs || ui.layer)) {
         /* PERFORM up: SELECT turns no page under it (item 7; the turn dropped) */
     } else if (s) {                                     /* SELECT: the section's pages; HOME's TRACKS mode: BPM */

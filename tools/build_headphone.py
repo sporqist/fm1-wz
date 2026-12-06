@@ -20,9 +20,10 @@ import check_update_path
 import fm1pkg_make
 import gen_tables
 import pack_factory_samples
+import pack_model_edits
 
 
-EDITION = "WZ18"
+EDITION = "WZ19"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -44,6 +45,16 @@ def host_test(codec, sources):
     subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-I" + str(OUT),
                     "-Ibuild/gen", "-Ifirmware/src", "tests/packed_factory_test.c", "-lm", "-o", factory], check=True)
     subprocess.run([factory], check=True)
+    edit_outputs = []
+    for packed in (0, 1):
+        edits = OUT / f"model-edits-{packed}"
+        subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
+                        f"-DFELUCCA_PACK_MODEL_EDITS={packed}", "-I" + str(OUT), "-Ibuild/gen", "-Ifirmware/src",
+                        "tests/model_edits_test.c", "-lm", "-o", edits], check=True)
+        edit_outputs.append(subprocess.check_output([edits]))
+    if edit_outputs[0] != edit_outputs[1]:
+        raise SystemExit("packed model parameters differ from the original descriptors")
+    print("Packed model parameters match the original descriptors")
     executable = OUT / "audio-isr-test"
     subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
                     "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-I" + str(OUT), "-Ibuild/gen", "-Ifirmware/src", "-I" + str(codec / "include"), "tests/audio_isr_test.c",
@@ -113,7 +124,7 @@ def measure(codec, sources, energy, package, audio_profile=False):
         # link this exact object again against an empty radio.
         unit_flags = [f for f in flags if f != "-flto"] if src == "felucca" else flags
         if src == "felucca":
-            unit_flags += ["-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
+            unit_flags += ["-DFELUCCA_PACK_MODEL_EDITS=1", "-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
                            "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true",
                            "-mllvm", "-tail-merge-size=1"]
         else:
@@ -208,6 +219,7 @@ def main():
     sources = [build.FW / "src/ble/headphone_audio.c", codec / "src/sbc.c", codec / "src/bits.c"]
     gen_tables.main(OUT / "felucca_tables.h")
     pack_factory_samples.pack(build.OUT / "gen/felucca_samples.h", OUT / "felucca_samples.h")
+    pack_model_edits.pack(build.FW / "src", OUT / "felucca_model_edits.h")
     host_test(codec, sources)
     return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile)
 

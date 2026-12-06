@@ -145,7 +145,11 @@ typedef struct {
     const char *name;            /* <= 5 chars (UI value) */
     uint8_t voices;              /* 1 or 2 */
     uint8_t choke;               /* default choke group, 0 = none */
+#if FELUCCA_PACK_MODEL_EDITS
+    uint8_t edit[8];             /* P_E0..P_E7: indices into MODEL_EDITS */
+#else
     param_desc_t edit[8];        /* P_E0..P_E7: TUNE DECAY TONE CHAR + 4 extras */
+#endif
     void (*trigger)(struct track *t, dvoice_t *v);
     void (*render)(struct track *t, dvoice_t *v, int32_t *out, uint32_t n);
     uint8_t weight;              /* what a voice counts toward DRUM_MAXV: 0 / 1 = 1, 2 = a heavy model (M1-C) */

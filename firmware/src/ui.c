@@ -206,6 +206,9 @@ static int mix_mode(void) { return !ui.home && !ui.menu && cur_page()->scope == 
 static int comp_mode(void) { return !ui.home && !ui.menu && cur_page()->graph == GR_COMP; }   /* COMP: keys DUCK */
 #if FELUCCA_HEADPHONE_AUDIO
 static int ws_guest_active(void);
+static int ws_split_base(void);
+static int ws_local_track(unsigned track) { return ws_owned(track, ws_guest_active()); }
+static uint8_t ws_peek;
 #endif
 /* KEYS (spec §5): the keys a chromatic keyboard of the selected track on every page but TRACKS and COMP (their step /
  * duck keys); NAME and the menu keep theirs, and FX held takes its keys first (seq.c keyboard_block) */
@@ -585,6 +588,9 @@ static void init_all(void)
 /* track k muted / unmuted (MUTE: NOW, or NEXT BAR); a mute also cuts what it is playing (declicked, in the ISR) */
 static void track_mute_toggle(uint32_t k)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!ws_local_track(k)) return;
+#endif
     if (k >= NTRK)
         return;
     if (settings.mutebar) {
@@ -606,6 +612,9 @@ static uint8_t solo_mom;                               /* SOLO on the MUTE scree
                                                         * setting: project.c, the palette word's bit 15) */
 static void track_solo_set(uint32_t k, uint32_t on)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!ws_local_track(k)) return;
+#endif
     uint32_t i, was = 0;
     if (k >= NTRK)
         return;
@@ -627,13 +636,29 @@ static void track_solo_toggle(uint32_t k) { track_solo_set(k, 2u); }
 /* COMP: white key k turns DUCK of track k on / off (not the source's: it is never ducked) */
 static void track_duck_toggle(uint32_t k)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!ws_local_track(k)) return;
+#endif
     if (k < NTRK && k != comp_src())
         trk[k].p[P_DUCK] = (int16_t)!trk[k].p[P_DUCK];
 }
 
 /* --------------------------------------------------- track, model --- */
+static unsigned track_turn(int delta)
+{
+    int base = 0, end = NTRK - 1;
+#if FELUCCA_HEADPHONE_AUDIO
+    int group = ws_split_base();
+    if (group >= 0) base = group, end = group + 3;
+#endif
+    return (unsigned)clamp((int)song.sel + delta, base, end);
+}
+
 static void track_select(uint32_t i)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!ws_local_track(i)) return;
+#endif
     if (i >= NTRK || i == song.sel)
         return;
     ui.srec = 0;                                       /* step record ends (leaving the page, another track) */

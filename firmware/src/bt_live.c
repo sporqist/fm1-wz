@@ -54,6 +54,10 @@ static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt
     /* The guest's normal keyboard is a remote editor; other local live input
      * must not add unshared voices to the replicated output. */
     if (ws.mode == WS_EDIT) return 1;
+    if (ws.mode == WS_SHARE && action == LIVE_PERF && owner) {
+        unsigned effect = perf_key(vel);
+        if (effect >= PF_T1 && effect < PF_N && !ws_owned(effect - PF_T1, 0)) return 1;
+    }
     if (!live.active || ws.mode != WS_SHARE || fm1_ms - live.heard > 1500u) return 0;
     session_note_t e = {.action = (uint8_t)action, .track = (uint8_t)track, .vel = (uint8_t)vel,
                         .nt = (int8_t)nt, .owner = owner};

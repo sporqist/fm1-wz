@@ -428,6 +428,10 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     ws.guarded = 1;
     ws_item(c, &x, destination);
 #if FELUCCA_HEADPHONE_AUDIO
+    int permitted = (c.section > WS_PRESET && c.section != WS_MOTION) ||
+                    ws_owned(c.track, m == &ws.peer[0]);
+    if (!permitted)
+        x.flags = 0;
     if (c.section == WS_PROJECT && c.field == WS_RECOVER_HOST && !live) {
         x.flags = 0;
         str_cpy(x.text, "NO BACKUP", sizeof x.text);
@@ -437,6 +441,11 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     int same =
         !memcmp(&m->grant_cursor, &c, sizeof c) && m->context == ws_stamp(&x) && fm1_ms - m->heard < 1000u;
     if (op >= WS_TURN) {
+#if FELUCCA_HEADPHONE_AUDIO
+        if (!permitted)
+            status = WS_REFUSED;
+        else
+#endif
         if (req == m->last_write && token == m->last_token && token)
             status = (same
 #if FELUCCA_HEADPHONE_AUDIO

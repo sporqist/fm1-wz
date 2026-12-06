@@ -4,6 +4,9 @@
  * scenarios that lagged on the device (12 MHz SPI: ~1.33 us a pixel, a full screen ~77 ms), against their budgets;
  * and that what the frames left on the screen is what a full repaint draws (no stale region). Built with
  * FELUCCA_BLE=1 for the SMC-Mixer's knob (smc.c smc_knob: a message per click). */
+#if FELUCCA_HEADPHONE_AUDIO
+#include "session_device.c"  /* packed LCD plus the real session and panel helpers */
+#else
 #include "ui_host.h"
 #if !FELUCCA_BLE
 #error "build with -DFELUCCA_BLE=1"
@@ -17,6 +20,7 @@ int ble_midi_send(const uint8_t *m, uint32_t n) { (void)m; (void)n; return 1; }
 #include "../firmware/src/bt_fml.c"
 #include "../firmware/src/bt_devs.c"
 #include "../firmware/src/bt_page.c"
+#endif
 
 static int fails;
 static int check(const char *what, int ok)
@@ -501,6 +505,70 @@ static void scope_updates(void)
     }
 }
 
+static void split_tracks(void)
+{
+    ui_host_init();
+    home_tracks();
+    theme_set(THEME_TAG | THEME_NEON);
+    song.playing = 1;
+    rg.dmg.w = rg.nex = 0;
+    for (unsigned k = 0; k < NTRK; ++k) {
+        track_t *t = &trk[k];
+        t->p[P_SRC] = t->p[P_MUTE] = 0;
+        t->p[P_LEVEL] = 96;
+        t->p[P_SLEN] = 32;
+        t->seq_idx = 15;
+        t->peak = 0;
+        memset(t->step, 0, sizeof t->step);
+        t->step[k].on = t->step[k + 16].on = 1;
+        t->step[k].acc = t->step[k + 16].acc = 1;
+        t->step[k + 8].on = t->step[k + 24].on = 1;
+    }
+    ui.force = 1;
+    draw_mix_group(-1);
+    int exact = 1, colours = 1, traffic = 1;
+    const int groups[] = {0, 4, 0, -1};
+    for (unsigned j = 0; j < 4; ++j) {
+        int group = groups[j];
+        ui.force = 0;
+        draw_mix_group(group);
+        memcpy(fb_inc, fb, sizeof fb);
+        ui.force = 1;
+        draw_mix_group(group);
+        if (memcmp(fb_inc, fb, sizeof fb)) exact = 0;
+        if (group < 0) break;
+        for (unsigned r = 0; r < 4; ++r) {
+            unsigned k = group + r, y = MX_ROW_Y(2 * r);
+            for (unsigned p = 1; p < 25; ++p) {
+                unsigned row = (y + p) * 240u;
+                if (fb[row + MX_CELL_X(k)] != track_ink(k) ||
+                    fb[row + MX_CELL_X(k + 8)] != (p < 11 ? C_BG : track_ink(k))) colours = 0;
+            }
+        }
+        ui.force = 0;
+        unsigned before = host_blit_px;
+        for (unsigned k = 0; k < NTRK; ++k) trk[k].seq_idx = j & 1 ? 15 : 16;
+        draw_mix_group(group);
+        if (host_blit_px - before != 4 * 24) traffic = 0;
+        song.sel = group + 2;
+        song.rec = 1u << (group + 1);
+        trk[group].p[P_MUTE] = 1;
+        trk[group + 1].peak = 20000;
+        trk[group + 2].p[P_LEVEL] = 39;
+        draw_mix_group(group);
+        memcpy(fb_inc, fb, sizeof fb);
+        trk[group + 1].peak = 20000;
+        ui.force = 1;
+        draw_mix_group(group);
+        if (memcmp(fb_inc, fb, sizeof fb)) exact = 0;
+        trk[group].p[P_MUTE] = 0;
+    }
+    check("Split shows the real track inks and taller gates on both banks", colours);
+    check("Split bank crossing transfers just four pairs of underlines", traffic);
+    check("Split peek, meters, mute, REC and return to eight rows match full repaints", exact);
+    song.playing = ui.force = 0;
+}
+
 static void tracks_bank_updates(void)
 {
     ui_host_init();
@@ -572,6 +640,7 @@ int main(void)
     uint32_t i;
     fr_t f;
 
+    split_tracks();
     tracks_bank_updates();
     scope_updates();
     lock_turn_partial();

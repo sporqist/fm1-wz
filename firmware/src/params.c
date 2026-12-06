@@ -203,7 +203,7 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
     if (id >= P_IA && id <= P_IC)
         return ins_desc(t->p[P_ITYPE], id - P_IA);
     if (id >= P_E0 && id <= P_E7)
-        return &DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS].edit[id - P_E0];
+        return model_edit(&DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS], id - P_E0);
     if (id == P_RSTRCT && t->p[P_RMODEL] == RS_CHORD)
         return &RS_CHORD_DESC;
     return &TP[id];

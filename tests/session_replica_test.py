@@ -13,7 +13,7 @@ import tempfile
 from PIL import Image
 
 from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, K2, OK, PLAY,
-                          PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, device, take)
+                          PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, device, select_shared, take)
 
 def compile_pair(folder):
     lib = folder / "local.so"
@@ -72,6 +72,7 @@ def select_row(dev, label, rows):
 
 def native_knob_conflict(folder, libs):
     host, guest = (device(folder, lib, f"knob-race-{i}", follower=bool(i)) for i, lib in enumerate(libs))
+    select_shared(host)
     for dev in (host, guest):
         dev.device_button(OK)
         dev.device_button(HOME)
@@ -110,6 +111,7 @@ def home_navigation(folder, libraries):
     host, guest = (device(folder, lib, f"navigation-{k}") for k, lib in enumerate(libraries))
     choose(host, False)
     choose(guest, True)
+    select_shared(host)
     host.replica_test_patch(47)
     guest.replica_test_patch(22)
     personal = [guest.device_track_hash(k) for k in range(8)]
@@ -949,6 +951,7 @@ def run(folder, libraries, reverse):
     leader, follower = devices[::-1] if reverse else devices
     choose(leader, False)
     choose(follower, True)
+    select_shared(leader)
     sources = device(folder, libraries[0], f"sample-sources-{reverse}")
     required = [sources.replica_test_set_sources(i) for i in range(5)]
     assert required == [1, 2, 6, 6, 7], required

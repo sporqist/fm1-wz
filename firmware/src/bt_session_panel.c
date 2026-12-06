@@ -112,6 +112,10 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
         bank = clamp(bank + target, 0, NSTEP / 16 - 1);
     }
     picked.track = (uint8_t)clamp((int)picked.track + track, 0, NTRK - 1);
+#if FELUCCA_HEADPHONE_AUDIO
+    int base = ws_split_base();
+    if (base >= 0) picked.track = (uint8_t)clamp(picked.track, base, base + 3);
+#endif
     int next = clamp((int)picked.target + target, 0, ws_targets(section) - 1);
     if (section == WS_STEP || section == WS_LOCK)
         for (unsigned i = 0; i < 16; i++)

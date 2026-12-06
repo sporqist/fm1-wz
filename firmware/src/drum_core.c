@@ -321,7 +321,7 @@ static void drum_set_model(track_t *t, uint32_t mi)
         return;
     }
     for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = m->edit[i].def;
+        t->p[P_E0 + i] = model_edit(m, i)->def;
     if (mi % NMODELS == DM_SMPL)
         senv_put(t->p, 0);                              /* (ATK SUS REL LOOP: their defaults) */
     t->pre = (uint16_t)PRE_NONE;

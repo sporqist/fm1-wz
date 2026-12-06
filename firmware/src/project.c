@@ -978,7 +978,7 @@ static __attribute__((noinline)) void proj_tracks_in(const project_t *p, int cue
             lfo_restore_track(t);
         drum_cut(t);
         for (i = 0; i < P_COUNT; i++) {                 /* every value back inside its range */
-            const param_desc_t *d = i >= P_E0 && i <= P_E7 ? &DMODELS[m].edit[i - P_E0] : &TP[i];
+            const param_desc_t *d = i >= P_E0 && i <= P_E7 ? model_edit(&DMODELS[m], i - P_E0) : &TP[i];
             t->p[i] = (int16_t)knob_in(d, i < P_NSTORED ? s->p[i] : proj_xp_get(p, k, i));
         }
         smpl_knobs_conv(&t->p[P_E0], m);                /* (presets.c: a KEY stored before SLOT) */
@@ -1176,7 +1176,7 @@ static void cue_stage_knobs(const project_t *p, int16_t o[NTRK][P_COUNT], uint16
         const proj_trk_t *s = &p->t[k];
         uint32_t m = (uint32_t)clamp(s->p[P_MODEL], 0, NMODELS - 1);
         for (i = 0; i < P_COUNT; i++) {
-            const param_desc_t *d = i >= P_E0 && i <= P_E7 ? &DMODELS[m].edit[i - P_E0] : &TP[i];
+            const param_desc_t *d = i >= P_E0 && i <= P_E7 ? model_edit(&DMODELS[m], i - P_E0) : &TP[i];
             o[k][i] = (int16_t)knob_in(d, i < P_NSTORED ? s->p[i] : proj_xp_get(p, k, i));
         }
         smpl_knobs_conv(&o[k][P_E0], m);
@@ -1190,7 +1190,7 @@ static void cue_stage_knobs(const project_t *p, int16_t o[NTRK][P_COUNT], uint16
             m = KIT_DEF[k][0];
             o[k][P_MODEL] = (int16_t)m;
             for (i = 0; i < 8u; i++)
-                o[k][P_E0 + i] = DMODELS[m].edit[i].def;
+                o[k][P_E0 + i] = model_edit(&DMODELS[m], i)->def;
             pre[k] = (uint16_t)PRE_NONE;
             pre_ed[k] = 0;
         }
@@ -1987,7 +1987,7 @@ static void upr_migrate(const uint8_t *o)
         u->used = UPR_USED | UPR_VOICE;
         u->model = q[1];
         for (k = 0; k < 8u; k++)
-            u->k[k] = (int8_t)knob_in(&DMODELS[u->model].edit[k], (int8_t)q[2u + k]);   /* (a KEY note kept: converted
+            u->k[k] = (int8_t)knob_in(model_edit(&DMODELS[u->model], k), (int8_t)q[2u + k]);   /* (a KEY note kept: converted
                                                                                          * when loaded, presets.c) */
         for (k = 0; k < UPR_NFX; k++)
             u->f[k] = (int8_t)TP[UPR_FX[k]].def;
@@ -2022,7 +2022,7 @@ static void preset_user_boot(void)                  /* persist_boot (after flash
                 continue;
             }
             for (k = 0; k < 8u; k++)
-                u->k[k] = (int8_t)((uint32_t)knob_in(&DMODELS[u->model].edit[k], upr_knob(u, k)) |
+                u->k[k] = (int8_t)((uint32_t)knob_in(model_edit(&DMODELS[u->model], k), upr_knob(u, k)) |
                                    (u->model == DM_SMPL && upr_kbit(k) ? (uint8_t)u->k[k] & 0x80u : 0u));   /* (their
                                                                                     * bit kept; a KEY note kept: converted
                                                                                     * when loaded, presets.c) */
