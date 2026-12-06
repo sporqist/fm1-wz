@@ -22,7 +22,9 @@ static inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ?
 
 /* Keep one quarter in RAM. The generated table's other quadrants are exact mirrors and negations. */
 #if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__)
-static int16_t sine_ram[257] __attribute__((section(".pool")));
+/* dsp_lut_init fills every entry before audio starts. The table can share
+ * the RAMTEXT bank with the other explicitly initialized DSP buffers. */
+static int16_t sine_ram[257] __attribute__((section(".ram_bss"), aligned(4)));
 static void dsp_lut_init(void)
 {
     memcpy(sine_ram, SINE, sizeof sine_ram);

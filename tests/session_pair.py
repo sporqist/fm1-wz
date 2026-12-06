@@ -258,6 +258,7 @@ def run(folder, library, follower_library=None, neon=False):
     guest.device_button(SAVE)
     pump()
     n = leader.flash_ops()
+    previous_slot = leader.slot()
     guest.device_button(OK)
     guest.device_button(BACK)
     pump()
@@ -271,7 +272,7 @@ def run(folder, library, follower_library=None, neon=False):
     pump()
     assert guest.status() == 1 and leader.flash_ops() == n
     confirm()
-    assert leader.slot() == 0 and leader.flash_ops() > n
+    assert leader.slot() == (previous_slot if follower_library else 0) and leader.flash_ops() > n
     saved = FLASH()
     if follower_library:
         key_record = (ctypes.c_ubyte * 32)(*range(32))
@@ -291,6 +292,7 @@ def run(folder, library, follower_library=None, neon=False):
         restored = (ctypes.c_ubyte * 32)()
         assert reboot.device_bond(10, restored, 0) == 32 and bytes(restored) == bytes(key_record)
         assert reboot.device_bond(21, restored, 1) == 0
+        assert reboot.slot() == previous_slot and reboot.device_load_saved_slot(0)
         print("ok  Headphone bond survives a power cycle beside the leader's saved project")
     assert reboot.slot() == 0 and reboot.knob(0) == 43 and reboot.knob(3) == 57
     assert reboot.rows() == old_rows + 1 and reboot.repeats(old_rows) == 3

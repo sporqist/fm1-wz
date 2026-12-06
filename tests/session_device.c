@@ -5,6 +5,7 @@
 #include <stdint.h>
 static uint8_t hflash[0x100000];
 #define SMP_USER_XIP(k) ((const uint8_t *)hflash + 0xA0000u + (k) * 0x14000u)
+#define VAR_XIP(off) ((const void *)(hflash + (off)))
 #include "ui_host.h"
 #define BLE_FML_SEND_OWN 1
 #include "ble_ui_stub.h"
@@ -69,6 +70,9 @@ void device_init(int follower, const uint8_t *saved)
     bt_st_load(); /* audio_init loads the unit's local route before DMA. */
 #endif
     project_boot();
+#if FELUCCA_HEADPHONE_AUDIO
+    ss_recovery_boot();
+#endif
     fm1_ms = 1000;
     song.g[G_CLOCK] = follower ? CLK_LINK : 0;
     device_link(1);
@@ -177,6 +181,8 @@ int ready(void) { return ws.menu.labelled && ws.menu.valued; }
 int status(void) { return ws.menu.status; }
 int permissions(void) { return ws.menu.flags; }
 int armed(void) { return ws.menu.confirmed != 0; }
+int device_save_done(void) { return ws.menu.done; }
+int device_save_slot(void) { return ws.menu.cursor.target; }
 int mode(void) { return ws.mode; }
 int panel_menu(void) { return ui.menu; }
 const char *device_menu_row(void)
@@ -199,6 +205,7 @@ int first_user(void) { return PRE_NFACT; }
 int lock_field(void) { return P_E1; }
 int flash_ops(void) { return host_nflog; }
 void fail_flash(void) { host_fail_at = 0; }
+void cut_flash_after(unsigned calls) { host_fail_at = (int)calls; }
 void allow_flash(void) { host_fail_at = -1; }
 int tempo(void) { return song.g[G_BPM]; }
 int grids_x(void) { return song.g[G_GX]; }
@@ -215,6 +222,7 @@ const char *guest_value(void) { return ws.menu.value; }
 #if FELUCCA_HEADPHONE_AUDIO
 void device_enable_radio(void) { btp.on = 0; bt_page_on(); }
 int device_speaker_mode(void) { return speaker_mode(); }
+int device_radio_on(void) { return btp.on; }
 int device_save_digital_only(void) { return speaker_save_digital_only(); }
 int device_joins(void) { return song.g[G_CLOCK] == CLK_LINK; }
 int device_model(unsigned k) { return trk[k].p[P_MODEL]; }
@@ -256,6 +264,75 @@ void replica_test_patch(int seed)
         }
     }
 }
+
+/* A persisted project with an unmistakable base pattern, a lock, and a
+ * different pattern in the fourth variation. Set up through normal stores. */
+int device_shared_save_fixture(unsigned slot, int seed)
+{
+    replica_test_patch(seed);
+    trk[0].step[2] = (step_t){.on = 1, .acc = 1, .nt = 3, .micro = -2};
+    lock_set(0, 2, P_E1, seed + 9);
+    project_save_go(slot);
+    if (strcmp(ui.msg, "SAVED"))
+        return 0;
+
+    step_t variation_steps[NSTEP];
+    memcpy(variation_steps, trk[0].step, sizeof variation_steps);
+    variation_steps[2].on = 0;
+    variation_steps[5] = (step_t){.on = 1, .acc = 1, .nt = -5, .micro = 3};
+    const step_t *steps[NTRK];
+    int16_t timing[NTRK][4];
+    for (unsigned k = 0; k < NTRK; k++) {
+        steps[k] = k ? trk[k].step : variation_steps;
+        for (unsigned j = 0; j < 4u; j++)
+            timing[k][j] = trk[k].p[CHAIN_TIMING[j]];
+    }
+    if (var_put(&var_buf[var_play], 3, steps, timing) < 0)
+        return 0;
+    project_save_go(slot);
+    return !strcmp(ui.msg, "SAVED");
+}
+
+unsigned device_saved_object_crc(unsigned slot, unsigned kind)
+{
+    static const unsigned objects[] = {OBJ_PROJECT0, OBJ_LOCKS0, OBJ_VAR0};
+    uint8_t bytes[4096];
+    if (slot >= 4u || kind >= sizeof objects / sizeof objects[0])
+        return 0;
+    int n = st_load(objects[kind] + slot, bytes, sizeof bytes);
+    return n > 0 ? st_crc32(bytes, (unsigned)n) : 0;
+}
+
+int device_load_saved_slot(unsigned slot)
+{
+    return slot < 4u && proj_fetch(slot) >= 0 && proj_load(slot, 1) && !strcmp(ui.msg, "LOADED");
+}
+
+int device_cue_saved_variation(unsigned index)
+{
+    return !cue_var(index) && var_cur == index;
+}
+
+int device_step_note(unsigned k, unsigned i) { return trk[k].step[i].nt; }
+int device_step_micro(unsigned k, unsigned i) { return trk[k].step[i].micro; }
+void device_local_lock(unsigned value) { lock_set(0, 2, P_E1, (int16_t)value); }
+void device_clear_pattern(void)
+{
+    for (unsigned k = 0; k < NTRK; k++)
+        memset(trk[k].step, 0, sizeof trk[k].step);
+    memset(&mo.b, 0, sizeof mo.b);
+}
+int device_save_dependency(void) { return ws.menu.status == WS_DEPENDENCY; }
+unsigned device_recovery_stamp(void) { return ss_recovery_stamp(); }
+int device_recovery_host_remembered(void) { return bt_st.r.rsv[0] == 1u && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED; }
+int device_recovery_checkpoint(void) { return ss_recovery_save(); }
+int device_recovery_materialize(unsigned slot) { return ss_recovery_load(slot); }
+int device_recovery_position(void)
+{
+    sr_head_t head;
+    return sr_current(&head) ? head.sector[SR_LOCKS] : -1;
+}
+
 #ifdef SESSION_WIRE_CLOCK
 /* Collect the same session command replies the CDC writer sends to USB. */
 static char session_reply[384];
@@ -399,6 +476,23 @@ void replica_test_kit_sample(void)
     trk[7].p[P_E5] = 60;
     trk[7].step[0].on = 1;
     trk[7].step[0].cond = 0;
+}
+void device_sample_set_lfo(void)
+{
+    trk[7].p[P_LFO1 + LF_DEST] = 5; /* SAMPLE's SET */
+    trk[7].p[P_LFO1 + LF_DEPTH] = 64;
+}
+int device_sample_pcm(unsigned k, int16_t *out)
+{
+    uint32_t zone = smp_find((uint32_t)trk[k].p[P_E4], 60);
+    if (zone < 0x8000u || zone == 0xffffu || smp_zone(zone)->n < 128u)
+        return -1;
+    const smp_zone_t *z = smp_zone(zone);
+    SMP_READER(reader, (const uint8_t *)((uintptr_t)SMP_DATA + z->off));
+    voice_t decoder = {0};
+    for (unsigned i = 0; i < 128u; i++)
+        out[i] = (int16_t)sample_next_read(z, &decoder, 0, reader);
+    return (int)((zone >> 5) & 3u);
 }
 void replica_test_free_pan(void)
 {

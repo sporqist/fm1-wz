@@ -123,9 +123,19 @@ static int st_prog(uint32_t off, const void *src, uint32_t n)
         return -8;
     return fl_write(off, src, n);
 }
+#if FELUCCA_HEADPHONE_AUDIO
+#define st_save st_save_raw
+#include "storage.c"
+#undef st_save
+static int st_save(uint32_t obj, const void *src, uint32_t len);
+#else
 #include "storage.c"
 #endif
+#endif
 #include "project.c"
+#if FELUCCA_FLASH && FELUCCA_HEADPHONE_AUDIO
+#include "session_recovery.c"
+#endif
 #if FELUCCA_OTA
 #include "ota.c"
 static uint32_t ota_now_ms(void) { return fm1_ms; }

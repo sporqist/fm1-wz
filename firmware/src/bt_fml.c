@@ -126,13 +126,17 @@ static void bt_fml_frame(void);
 static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
 #if FELUCCA_HEADPHONE_AUDIO
+    if (len && (p[0] == WS_FILE_GET || p[0] == WS_FILE_DATA)) {
+        ws_file_rx(p, len);
+        return;
+    }
     if (len && p[0] >= RP_QUERY && p[0] <= RP_LAST) {
         /* A reply can fill the only available ATT slot. Send any due clock
          * or shared start first, even when the guest polls before our frame. */
         if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER && (bt_fml.announce || bt_fo.len) &&
             (p[0] == RP_QUERY || p[0] == RP_GET))
             bt_fml_frame();
-        replica_rx(p, len);
+        if (!ws_file_active() || p[0] == RP_NOTE) replica_rx(p, len);
         return;
     }
 #endif

@@ -99,7 +99,14 @@ static void ui_draw(void) {}
 #include "../firmware/src/ui_menu.c"
 #include "../firmware/src/ui_input.c"
 #if FELUCCA_FLASH
+#if FELUCCA_HEADPHONE_AUDIO && !defined(UI_NO_PROJECT)
+#define st_save st_save_raw
 #include "flash_host.h"                               /* tests/boot_test.c: the boot path with flash */
+#undef st_save
+static int st_save(uint32_t obj, const void *src, uint32_t len);
+#else
+#include "flash_host.h"
+#endif
 #endif
 #ifdef UI_NO_PROJECT                                  /* until Task 4 rewrites project.c */
 static void project_save(uint32_t s) { (void)s; }
@@ -108,6 +115,9 @@ static int project_used(uint32_t s) { (void)s; return 0; }
 static void settings_save(void) {}
 #else
 #include "../firmware/src/project.c"
+#if FELUCCA_FLASH && FELUCCA_HEADPHONE_AUDIO
+#include "../firmware/src/session_recovery.c"
+#endif
 #endif
 
 static void ui_host_init(void)

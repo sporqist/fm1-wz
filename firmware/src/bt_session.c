@@ -28,6 +28,11 @@ enum {
 };
 enum { WS_LABEL, WS_VALUE, WS_TURN, WS_APPLY, WS_CLEAR };
 enum { WS_OK, WS_CHANGED, WS_BUSY, WS_REFUSED, WS_FULL, WS_TIMEOUT };
+#if FELUCCA_HEADPHONE_AUDIO
+enum { WS_SAVING = WS_TIMEOUT + 1, WS_DEPENDENCY };
+enum { WS_SAVE_HOST, WS_LOAD_SLOT, WS_CUE_SLOT, WS_SAVE_GUEST, WS_RECOVER_HOST };
+enum { WS_FILE_GET = 0xb5, WS_FILE_DATA };
+#endif
 typedef struct {
     uint8_t track, section, field, target;
 } ws_cursor_t;
@@ -74,6 +79,9 @@ typedef struct {
     uint32_t token, request, heard, sent;
     uint16_t pending, queued_steps;
     uint8_t mode, valid, track, bank, panel_bank;
+#if FELUCCA_HEADPHONE_AUDIO
+    uint8_t recovery_local;
+#endif
     uint8_t rejected, guarded; /* remote edit refusal count and its audio IRQ guard */
     ws_menu_t menu;
 } ws_session_t;
@@ -81,6 +89,14 @@ static ws_session_t ws;
 #if FELUCCA_HEADPHONE_AUDIO
 static void replica_mode(unsigned mode);
 static void replica_frame(void);
+static int ss_local_save(unsigned slot);
+static uint32_t ss_slot_stamp(unsigned slot);
+static uint32_t ss_recovery_stamp(void);
+static int ss_recovery_load(unsigned slot);
+static int ws_file_active(void);
+static int ws_file_start(ws_peer_t *peer, unsigned slot, uint32_t stamp);
+static void ws_file_end(unsigned status);
+static int ws_file_frame(void);
 #endif
 
 static void ws_refresh(void)
@@ -92,6 +108,10 @@ static void ws_refresh(void)
 
 static void ws_mode(uint8_t mode)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    ws_file_end(WS_TIMEOUT);
+    ws.recovery_local = 0;
+#endif
     /* A grant cannot survive a change of peer or role. Keep its serial across
      * sessions, including two sessions opened during the same clock tick. */
     for (unsigned i = 0; i < sizeof ws.peer / sizeof ws.peer[0]; i++) {
@@ -224,6 +244,8 @@ static void ws_receive(const uint8_t *p, uint32_t n)
 #include "bt_session_menu.c"
 #if FELUCCA_HEADPHONE_AUDIO
 #include "bt_replica.c"
+#include "bt_session_store.c"
+#include "bt_session_file.c"
 #endif
 
 static void ws_finish_move(void)
@@ -242,6 +264,13 @@ static void ws_finish_move(void)
 
 static void ws_editor_frame(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.recovery_local && ui.menu == 4u) {
+        ws_finish_move();
+        ws_menu_frame();
+        return;
+    }
+#endif
     if (!ws.mode)
         return;
     ws_finish_move();
@@ -290,7 +319,7 @@ static void ws_frame(void)
 #endif
     ws_editor_frame();
 #if FELUCCA_HEADPHONE_AUDIO
-    if (ws.mode && ws_live())
-        replica_frame();
+    if (ws.mode && ws_live() && !ws_file_frame()) replica_frame();
+    ss_recovery_tick();
 #endif
 }

@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 from PIL import Image
 
-from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, OK, PLAY,
-                          ROOT, SELECT, SEQ, SOUND, device, take)
+from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, K2, OK, PLAY,
+                          PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, device, take)
 
 def compile_pair(folder):
     lib = folder / "local.so"
@@ -43,6 +43,23 @@ def command(dev, text):
 def leave_session(dev):
     dev.device_open_session_row()
     dev.device_turn(K1, -1)
+
+
+def project_objects(unit):
+    return [tuple(unit.device_saved_object_crc(slot, kind) for kind in range(3)) for slot in range(4)]
+
+
+def saved_fixture(unit, slot, knob, lock):
+    assert unit.device_load_saved_slot(slot) and unit.slot() == slot
+    assert unit.knob(0) == knob and unit.lock_value(0, 2) == lock
+    assert unit.gate(0, 2) and unit.accent(0, 2)
+    assert (unit.device_step_note(0, 2), unit.device_step_micro(0, 2)) == (3, -2)
+
+
+def saved_fixture_variation(unit):
+    assert unit.device_cue_saved_variation(3) and not unit.gate(0, 2)
+    assert unit.gate(0, 5) and unit.accent(0, 5)
+    assert (unit.device_step_note(0, 5), unit.device_step_micro(0, 5)) == (-5, 3)
 
 
 def select_row(dev, label, rows):
@@ -468,6 +485,417 @@ def automatic_session_restore(folder, libs):
         assert reboot.linked and reboot.units[cancelled].mode() == 0
         assert reboot.units[cancelled].slot() == cancelled and reboot.units[cancelled].knob(0) == seeds[cancelled]
         print(f'Explicit {"guest leave" if cancelled else "host close"} stayed off after reboot and clock-only reconnect.', flush=True)
+
+
+def shared_save_routes(folder, libs):
+    # Each panel chooses both destinations. The selected destination covers A–D,
+    # including a confirmed overwrite of the guest's own currently loaded slot.
+    for writer_index, target_index, target_slot, fixture in (
+            (0, 0, 0, "rich"), (1, 0, 1, "rich"), (0, 1, 2, "rich"), (1, 1, 3, "rich"),
+            (1, 1, 2, "dependency"), (0, 0, 2, "empty"), (1, 1, 1, "remap")):
+        case = f"shared-save-{writer_index}-{target_index}-{target_slot}-{fixture}"
+        units = [device(folder, lib, f"{case}-{i}", follower=bool(i)) for i, lib in enumerate(libs)]
+        host, guest = units
+        writer, target = units[writer_index], units[target_index]
+        local_slots = (-1 if fixture == "empty" else 1 if target_slot == 0 else 0,
+                       3 if target_slot == 3 else 0)
+        host_seed, guest_seed, live_knob = 47, 22, 59
+        stamp = 24000000
+        file_data = 0
+        drop_first_data = False
+
+        def pump(frames=1):
+            nonlocal stamp, file_data, drop_first_data
+            for _ in range(frames):
+                stamp += 120000
+                for i, unit in enumerate(units):
+                    unit.replica_test_time(stamp, 120000 * i)
+                    unit.replica_test_wire()
+                for src, dst in ((guest, host), (host, guest)):
+                    packet = take(src)
+                    if packet:
+                        if packet[0] == 0xb6:  # a verified-save file data packet
+                            file_data += 1
+                            if drop_first_data:
+                                drop_first_data = False
+                                continue
+                        dst.device_rx(packet, len(packet))
+
+        def until(check, label):
+            for _ in range(6000):
+                pump()
+                if check():
+                    return
+            raise AssertionError((case, label, writer.status(), writer.guest_label(), writer.guest_value()))
+
+        def projects():
+            return [project_objects(unit) for unit in units]
+
+        def tracks(unit):
+            return [unit.device_track_hash(k) for k in range(8)]
+
+        def open_shared():
+            until(guest.replica_test_clock, "clock")
+            for unit in units:
+                unit.device_open_session_row()
+                unit.device_button(OK)
+            until(lambda: host.replica_test_live() and guest.replica_test_ready(), "replica")
+
+        def select_destination():
+            writer.device_open_session_row()
+            writer.device_button(OK)
+            assert writer.panel_menu() == 4
+            writer.device_button(SAVE)
+            until(lambda: writer.section() == PROJECT and writer.ready(), "projects page")
+            writer.device_turn(SELECT, (3 if target_index else 0) - writer.field())
+            writer.device_turn(K2, target_slot - writer.device_save_slot())
+            until(lambda: writer.field() == (3 if target_index else 0) and
+                  writer.device_save_slot() == target_slot and writer.ready() and writer.permissions(), "destination")
+
+        # An empty slot and a genuine overwrite on each instrument, with a
+        # separate source project and a different personal guest project.
+        if target_slot in (1, 3):
+            assert target.device_shared_save_fixture(target_slot, 18)
+        if fixture == "empty":
+            assert host.slot() == -1
+            host.replica_test_patch(host_seed)
+            host.device_clear_pattern()
+        else:
+            assert host.device_shared_save_fixture(local_slots[0], host_seed)
+        assert guest.device_shared_save_fixture(local_slots[1], guest_seed)
+        personal = tracks(guest)
+        guest.replica_test_sample_install(0, 77)
+        personal_sample = guest.replica_test_sample(0)
+        assert personal_sample
+        if fixture in ("dependency", "remap"):
+            host.replica_test_sample_install(0, 32)
+            host.replica_test_kit_sample()
+            if fixture == "dependency":
+                host.device_sample_set_lfo()
+        guest_key = (C.c_uint8 * 32)(*range(32))
+        assert guest.device_bond(0, guest_key, 1) == 32 and guest.device_save_digital_only()
+        choose(host, False)
+        choose(guest, True)
+        host.local_knob(0, live_knob)
+        open_shared()
+        shared, guest_shared = tracks(host), tracks(guest)
+        if fixture in ("dependency", "remap"):
+            assert guest.replica_test_sample(0) == personal_sample
+            assert guest.replica_test_sample(1) == host.replica_test_sample(0) != personal_sample
+        else:
+            assert guest_shared == shared and shared != personal
+        before = projects()
+        assert bool(before[target_index][target_slot][0]) == (target_slot in (1, 3))
+
+        select_destination()
+        writer.device_button(OK)
+        assert writer.armed() and projects() == before
+        writer.device_button(BACK)
+        pump(4)
+        assert not writer.armed() and not writer.device_save_done() and projects() == before
+
+        if fixture == "dependency":
+            writer.device_button(OK)
+            assert writer.armed() and projects() == before
+            writer.device_button(OK)
+            until(writer.device_save_dependency, "unresolved sample dependency")
+            assert not writer.device_save_done() and projects() == before
+            leave_session(guest)
+            pump(12)
+            assert tracks(guest) == personal and guest.replica_test_sample(0) == personal_sample
+            continue
+
+        if target_slot == 2 and target_index == 1:
+            # Interrupt a guest copy after it has started moving over FM-Link.
+            writer.device_button(OK)
+            writer.device_button(OK)
+            until(lambda: file_data > 0, "guest copy traffic")
+            assert not writer.device_save_done() and projects() == before
+            for unit in units:
+                unit.device_link(0)
+            pump(8)
+            assert not host.mode() and not guest.mode() and projects() == before
+            assert tracks(guest) == personal
+            for unit in units:
+                unit.device_link(1)
+            open_shared()
+            select_destination()
+            drop_first_data = True
+
+        writer.device_button(OK)
+        assert writer.armed() and projects() == before
+        writer.device_button(OK)
+        until(writer.device_save_done, "save acknowledgement")
+        assert not drop_first_data
+        after = projects()
+        for i in range(2):
+            for slot in range(4):
+                if (i, slot) == (target_index, target_slot):
+                    assert all(after[i][slot][:2]) and after[i][slot] != before[i][slot]
+                    assert bool(after[i][slot][2]) == (fixture != "empty")
+                else:
+                    assert after[i][slot] == before[i][slot], (case, i, slot)
+        assert not writer.status() and tracks(host) == shared and tracks(guest) == guest_shared
+        assert host.slot() == local_slots[0]
+        leave_session(guest)
+        pump(12)
+        assert not guest.mode() and guest.slot() == local_slots[1] and tracks(guest) == personal
+        assert guest.replica_test_sample(0) == personal_sample
+        read_key = type(guest_key)()
+        assert guest.device_bond(0, read_key, 0) == 32 and bytes(read_key) == bytes(guest_key)
+        assert guest.device_speaker_mode() == 2
+
+        flash = FLASH()
+        target.device_flash(flash)
+        cold = device(folder, libs[target_index], f"{case}-cold", follower=bool(target_index), saved=flash)
+        assert cold.slot() == local_slots[target_index]
+        if fixture == "empty":
+            assert cold.device_load_saved_slot(target_slot) and cold.knob(0) == live_knob
+            assert not any(cold.gate(track, step) for track in range(8) for step in range(64))
+            assert cold.lock_value(0, 2) == -999
+        else:
+            saved_fixture(cold, target_slot, live_knob, host_seed + 9)
+            if fixture == "remap":
+                want, actual = (C.c_int16 * 128)(), (C.c_int16 * 128)()
+                assert host.device_sample_pcm(7, want) == 0 and cold.device_sample_pcm(7, actual) == 1
+                assert any(want) and bytes(actual) == bytes(want)
+                assert cold.replica_test_sample(0) == personal_sample
+                assert cold.replica_test_sample(1) == host.replica_test_sample(0)
+            else:
+                assert tracks(cold) == shared
+            saved_fixture_variation(cold)
+    print("Both panels saved to both instruments across slots A–D, with confirmation, retry, and cold reload.", flush=True)
+
+
+def recovery_checkpoint_storage(folder, lib):
+    def flash_of(unit):
+        data = FLASH()
+        unit.device_flash(data)
+        return data
+
+    source = device(folder, lib, "checkpoint-source")
+    for slot in (1, 2, 3, 0):
+        assert source.device_shared_save_fixture(slot, 34 + slot)
+    slots = project_objects(source)
+    assert not source.device_recovery_stamp()
+    source.local_knob(0, 55)
+    assert source.device_recovery_checkpoint()
+    old_stamp = source.device_recovery_stamp()
+    assert old_stamp and source.slot() == 0 and project_objects(source) == slots
+    old_flash = flash_of(source)
+
+    newer = device(folder, lib, "checkpoint-updated", saved=old_flash)
+    assert newer.device_recovery_stamp() == old_stamp and newer.knob(0) == 34
+    newer.local_knob(0, 66)
+    before_writes = newer.flash_ops()
+    assert newer.device_recovery_checkpoint()
+    calls = newer.flash_ops() - before_writes
+    new_stamp = newer.device_recovery_stamp()
+    assert calls >= 3 and new_stamp and new_stamp != old_stamp and project_objects(newer) == slots
+
+    def check_checkpoint(unit, stamp, knob, expected_slots, destination=3):
+        assert unit.device_recovery_stamp() == stamp and project_objects(unit) == expected_slots
+        current_slot, current_knob = unit.slot(), unit.knob(0)
+        assert unit.device_recovery_materialize(destination)
+        after = project_objects(unit)
+        assert all(after[s] == expected_slots[s] for s in range(4) if s != destination)
+        assert all(after[destination]) and after[destination] != expected_slots[destination]
+        assert unit.slot() == current_slot and unit.knob(0) == current_knob
+        assert unit.device_recovery_stamp()
+        saved_fixture(unit, destination, knob, 43)
+        saved_fixture_variation(unit)
+
+    new_flash = flash_of(newer)
+    check_checkpoint(device(folder, lib, "checkpoint-complete", saved=new_flash), new_stamp, 66, slots, destination=0)
+    for cut in sorted({0, 1, calls // 3, 2 * calls // 3, calls - 1}):
+        torn = device(folder, lib, f"checkpoint-torn-{cut}", saved=old_flash)
+        torn.local_knob(0, 66)
+        torn.cut_flash_after(cut)
+        torn.device_recovery_checkpoint()
+        cold = device(folder, lib, f"checkpoint-cold-{cut}", saved=flash_of(torn))
+        stamp = cold.device_recovery_stamp()
+        assert stamp in (old_stamp, new_stamp), (cut, stamp)
+        check_checkpoint(cold, stamp, 55 if stamp == old_stamp else 66, slots)
+
+    relocation = device(folder, lib, "checkpoint-relocated", saved=new_flash)
+    old_pos = relocation.device_recovery_position()
+    assert old_pos >= 0
+    colliding_slot = old_pos // 2
+    relocation.local_knob(0, 71)
+    before_writes = relocation.flash_ops()
+    assert relocation.device_restore_save(colliding_slot)
+    calls = relocation.flash_ops() - before_writes
+    assert relocation.device_recovery_position() != old_pos and relocation.device_recovery_stamp() == new_stamp
+
+    for cut in sorted({0, 1, calls // 3, 2 * calls // 3, calls - 1}):
+        torn = device(folder, lib, f"checkpoint-relocation-torn-{cut}", saved=new_flash)
+        torn.local_knob(0, 71)
+        torn.cut_flash_after(cut)
+        torn.device_restore_save(colliding_slot)
+        cold = device(folder, lib, f"checkpoint-relocation-cold-{cut}", saved=flash_of(torn))
+        assert cold.device_recovery_stamp() == new_stamp, (cut, colliding_slot)
+        after = project_objects(cold)
+        assert all(after[s] == slots[s] for s in range(4) if s != colliding_slot)
+        assert cold.device_load_saved_slot(colliding_slot)
+        assert cold.knob(0) in (34 + colliding_slot, 71)
+        check_checkpoint(cold, new_stamp, 66, after)
+
+    samples = device(folder, lib, "checkpoint-sample-source")
+    assert samples.device_shared_save_fixture(0, 47)
+    samples.replica_test_sample_install(0, 32)
+    samples.replica_test_kit_sample()
+    original = samples.replica_test_sample(0)
+    assert original and samples.device_recovery_checkpoint()
+    changed = device(folder, lib, "checkpoint-sample-changed", saved=flash_of(samples))
+    assert changed.device_recovery_stamp() == samples.device_recovery_stamp()
+    changed.replica_test_sample_install(0, 77)
+    replacement = changed.replica_test_sample(0)
+    assert replacement and replacement != original
+    before = project_objects(changed)
+    assert not changed.device_recovery_materialize(1) and project_objects(changed) == before
+    assert changed.replica_test_sample(0) == replacement
+    print("Separate recovery survived torn checkpoint writes and relocation by an ordinary named save.", flush=True)
+
+
+def automatic_checkpoint_panel(folder, libs):
+    host, guest = (device(folder, lib, f"auto-checkpoint-{i}", follower=bool(i)) for i, lib in enumerate(libs))
+    assert host.device_shared_save_fixture(0, 47) and guest.device_shared_save_fixture(1, 22)
+    choose(host, False)
+    choose(guest, True)
+    before_host, before_guest = project_objects(host), project_objects(guest)
+    assert not host.device_recovery_stamp() and not guest.device_recovery_stamp()
+    stamp = 24000000
+    pcm = (C.c_int32 * 448)()
+
+    def until(check, label, render=False):
+        nonlocal stamp
+        for _ in range(6000):
+            stamp += 120000
+            for i, unit in enumerate((host, guest)):
+                unit.replica_test_time(stamp, 120000 * i)
+                if render:
+                    unit.replica_test_render(pcm, 224)
+                unit.replica_test_wire()
+            for src, dst in ((guest, host), (host, guest)):
+                packet = take(src)
+                if packet:
+                    dst.device_rx(packet, len(packet))
+            if check():
+                return
+        raise AssertionError((label, host.mode(), guest.status(), guest.guest_label()))
+
+    until(guest.replica_test_clock, "clock")
+    host.device_button(OK)
+    guest.device_button(OK)
+    until(lambda: host.replica_test_live() and guest.replica_test_ready(), "shared session")
+    until(host.device_recovery_stamp, "first automatic checkpoint")
+    first = host.device_recovery_stamp()
+    host.local_knob(0, 61)
+    until(lambda: host.device_recovery_stamp() != first, "automatic checkpoint after an edit")
+    knob_checkpoint = host.device_recovery_stamp()
+    host.device_local_lock(76)
+    until(lambda: host.device_recovery_stamp() != knob_checkpoint, "automatic checkpoint after a lock-only edit")
+    checkpoint = host.device_recovery_stamp()
+    assert checkpoint and not guest.device_recovery_stamp()
+    assert project_objects(host) == before_host and project_objects(guest) == before_guest
+
+    guest.device_open_session_row()
+    guest.device_button(OK)
+    guest.device_button(SAVE)
+    until(lambda: guest.section() == PROJECT and guest.ready(), "projects page")
+    guest.device_turn(SELECT, 4 - guest.field())
+    guest.device_turn(K2, 3 - guest.device_save_slot())
+    until(lambda: guest.field() == 4 and guest.device_save_slot() == 3 and guest.ready() and guest.permissions(),
+          "host recovery target")
+    assert guest.guest_label() == b"RECOVER"
+    guest.device_button(OK)
+    assert guest.armed() and project_objects(host) == before_host
+    guest.device_button(OK)
+    until(guest.device_save_done, "confirmed recovery materialization")
+    assert host.slot() == 0 and host.device_recovery_stamp() == checkpoint
+    assert project_objects(host)[:3] == before_host[:3] and project_objects(guest) == before_guest
+    flash = FLASH()
+    host.device_flash(flash)
+    cold = device(folder, libs[0], "auto-checkpoint-cold", saved=flash)
+    assert cold.slot() == 0 and cold.device_recovery_stamp() == checkpoint
+    saved_fixture(cold, 3, 61, 76)
+    saved_fixture_variation(cold)
+
+    offline = device(folder, libs[0], "auto-checkpoint-offline", saved=flash)
+    offline.device_restore_boot()
+    offline.replica_test_time(24000000, 0)
+    offline.device_button_state(HOME, 1)
+    offline.replica_test_time(42000000, 0)
+    offline.device_panel()
+    offline.device_button_state(HOME, 0)
+    assert offline.panel_menu() == 1 and not offline.device_radio_on(), (offline.panel_menu(), offline.device_radio_on())
+    select_row(offline, b"BLUETOOTH", 11)
+    offline.device_button(OK)
+    select_row(offline, b"RECOVERY", 9)
+    before_offline = project_objects(offline)
+    offline.device_button(OK)
+    assert offline.panel_menu() == 4
+    offline.device_turn(K2, 2)
+    for _ in range(12):
+        offline.device_tick(30)
+    assert offline.device_save_slot() == 2 and offline.ready() and offline.permissions()
+    offline.device_button(OK)
+    assert offline.armed() and project_objects(offline) == before_offline
+    offline.device_button(OK)
+    for _ in range(12):
+        offline.device_tick(30)
+    assert offline.device_save_done() and not offline.device_radio_on() and not offline.device_restore_starts()
+    assert offline.slot() == 0 and project_objects(offline)[:2] == before_offline[:2]
+    assert project_objects(offline)[3] == before_offline[3]
+    saved_fixture(offline, 2, 61, 76)
+    saved_fixture_variation(offline)
+
+    guest_flash = FLASH()
+    guest.device_flash(guest_flash)
+    host = device(folder, libs[0], "checkpoint-rejoin-host", saved=flash)
+    guest = device(folder, libs[1], "checkpoint-rejoin-guest", follower=True, saved=guest_flash)
+    assert host.slot() == 0 and host.knob(0) == 47 and host.device_recovery_stamp() == checkpoint
+    choose(host, False)
+    choose(guest, True)
+    host.device_restore_link(b'\xc2\x07\x08\x09\x0a\xcb', 1)
+    guest.device_restore_link(b'\xc1\x02\x03\x04\x05\xc6', 1)
+    stamp = 24000000
+    until(guest.replica_test_clock, "clock after cold boot")
+    host.device_button(OK)
+    guest.device_button(OK)
+    until(lambda: host.replica_test_live() and guest.replica_test_ready(), "cold rejoin")
+    settled = stamp + 24000 * 4000
+    until(lambda: stamp >= settled, "settle automatic checkpoint after cold rejoin")
+    assert host.device_recovery_stamp() == checkpoint and host.knob(0) == 47
+    host.local_knob(0, 68)
+    until(lambda: host.device_recovery_stamp() != checkpoint, "new edit after cold rejoin")
+    stable = host.device_recovery_stamp()
+    assert stable and host.device_recovery_host_remembered()
+
+    host.replica_test_start()
+    until(lambda: host.playing() and guest.playing(), "shared playback", render=True)
+    host.local_knob(0, 72)
+    until(lambda: host.knob(0) == 72 and guest.knob(0) == 72, "synchronized edit before the drop", render=True)
+    assert host.device_recovery_stamp() == stable
+    for unit in (host, guest):
+        unit.device_restore_link(None, 0)
+    until(lambda: not host.mode() and not guest.mode(), "disconnect during playback", render=True)
+    still_playing = stamp + 24000 * 2000
+    until(lambda: stamp >= still_playing, "playing with no peer", render=True)
+    assert host.playing() and host.device_recovery_stamp() == stable
+    host.replica_test_stop()
+    until(lambda: not host.playing() and host.device_recovery_stamp() != stable,
+          "first stopped checkpoint with no peer", render=True)
+    assert not host.mode() and not guest.mode() and host.device_recovery_stamp()
+    after_stop = FLASH()
+    host.device_flash(after_stop)
+    last = device(folder, libs[0], "checkpoint-after-first-stop", saved=after_stop)
+    assert last.device_recovery_materialize(2)
+    saved_fixture(last, 2, 72, 56)
+    saved_fixture_variation(last)
+    print("Automatic recovery survived a cold rejoin and was usable from either the connected or offline panel.",
+          flush=True)
+    print("The Host checkpointed the first safe stop after losing its peer during playback.", flush=True)
 
 
 def running_offer(folder, libs):
@@ -968,14 +1396,27 @@ if __name__ == "__main__":
     parser.add_argument("--project-backup", type=Path)
     parser.add_argument("--tracks-preview", type=Path, help="save an image of both joined TRACKS screens")
     parser.add_argument("--wire-delay-ms", type=int, default=0, help="one-way delay for the backed-up slot test")
-    parser.add_argument("--restore-only", action="store_true", help="run the automatic-session-restore regression only")
+    suites = parser.add_mutually_exclusive_group()
+    suites.add_argument("--restore-only", action="store_true", help="run the automatic-session-restore regression only")
+    suites.add_argument("--save-only", action="store_true", help="run the shared project save regression only")
+    suites.add_argument("--recovery-only", action="store_true", help="run the separate recovery checkpoint regression only")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         libs = compile_pair(folder)
+        if args.save_only:
+            shared_save_routes(folder, libs)
+            raise SystemExit(0)
+        if args.recovery_only:
+            recovery_checkpoint_storage(folder, libs[0])
+            automatic_checkpoint_panel(folder, libs)
+            raise SystemExit(0)
         automatic_session_restore(folder, libs)
         if args.restore_only:
             raise SystemExit(0)
+        shared_save_routes(folder, libs)
+        recovery_checkpoint_storage(folder, libs[0])
+        automatic_checkpoint_panel(folder, libs)
         usb_radio_start(folder, libs[0])
         native_knob_conflict(folder, libs)
         home_navigation(folder, libs)

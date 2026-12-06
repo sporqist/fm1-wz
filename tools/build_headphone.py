@@ -22,7 +22,7 @@ import gen_tables
 import pack_factory_samples
 
 
-EDITION = "WZ15"
+EDITION = "WZ16"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -71,8 +71,18 @@ def sdk_config():
                     *("-I" + str(d) for d in includes), "tests/headphone_radio_test.c", "-o", test], check=True)
     subprocess.run([test], check=True)
     for source in ble_libs.SDK_CONFIG_SOURCES:
-        dest = OUT / (Path(source).stem + ".o")
-        build.tc("cc", "-I" + str(OUT), *flags, "-c", str(ble_libs.SDK / source), "-o", dest)
+        path = ble_libs.SDK / source
+        dest = OUT / (path.stem + ".o")
+        if path.name == "lib_btctrler_config.c":
+            # The normal-mode FM-1 never enters the SDK's factory radio tests.
+            config = path.read_text()
+            for key in ("CONFIG_TEST_DUT_CODE", "CONFIG_TEST_FCC_CODE"):
+                config, count = re.subn(r"(const int " + key + r"\s*=\s*)1;", r"\g<1>0;", config)
+                if count != 1:
+                    raise SystemExit(f"unexpected controller config for {key}")
+            path = OUT / path.name
+            path.write_text(config)
+        build.tc("cc", "-I" + str(OUT), *flags, "-c", str(path), "-o", dest)
         objects.append(dest)
     radio = OUT / "headphone_radio.o"
     build.tc("cc", "-I" + str(OUT), *flags, "-ffunction-sections", "-fdata-sections", "-c",
@@ -134,6 +144,7 @@ def measure(codec, sources, energy, package, audio_profile=False):
     tc = build.toolchain() / "pi32v2/bin"
     cmd = [tc / "ld", "--plugin", tc / "LLVMgold.so", "--plugin-opt=mcpu=r3", "--plugin-opt=-inline-threshold=-40",
            "--plugin-opt=-pi32v2-large-program=true", "--plugin-opt=-pi32v2-always-use-itblock=false",
+           "--plugin-opt=-pi32v2-enable-rep-memop=true",
            "--plugin-opt=-dont-used-symbol-list=" + ",".join(ble_libs.LOG_FUNCS), "--orphan-handling=error",
            "-e", "_start", "--gc-sections", "--wrap=memcpy", "-Map", OUT / "fit.map", "-T", linker,
            *(build.OUT / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")), *objects,
@@ -149,7 +160,9 @@ def measure(codec, sources, energy, package, audio_profile=False):
     build.tc("cc", "-Oz", "-fno-builtin", "-Ifirmware/src", "-DFELUCCA_HEADPHONE_AUDIO=1", "-DBLE_CONSOLE=0",
              "-c", build.FW / "src/ble/ble_stub.c", "-o", stub)
     ref = OUT / "reference.elf"
-    build.tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", "-T", build.FW / "app.ld",
+    # Even the core-only reference contains the BLE core's .ram_bss. Use
+    # its actual memory map so that bank stays in RAMTEXT in both links.
+    build.tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", "-T", build.FW / "app_ble.ld",
              *(build.OUT / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr")), OUT / "felucca.o", stub, "-o", ref)
     ref_dis = build.tc("common/bin/objdump", "-d", ref)
     img, syms, dis, rt = build.app_image(OUT / "fit.elf", OUT)

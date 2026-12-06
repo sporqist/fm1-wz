@@ -1,19 +1,19 @@
 # Wanderzirkus for two M-VAVE FM-1s
 
-Two players can work on one eight-track Hortator project. The leader can program a kick pattern on track 1 while the follower changes a snare’s decay on track 4. Each panel keeps its own page, track and editing position. Both units synthesize the shared project. The leader saves edits to its flash. FM-Link also supports playing an independent project on each unit in time.
+Two players can work on one eight-track Hortator project. The leader can program a kick pattern on track 1 while the follower changes a snare’s decay on track 4. Each panel keeps its own page, track and editing position. Both units synthesize the shared project. Either player can save it to either instrument. FM-Link also supports playing an independent project on each unit in time.
 
 ## Install on each unit
 
-Install the **same WZ15 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ16 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz15/Wanderzirkus-FM1-WZ15.fwsc
+python tools/fm1_install.py build/headphone-session-wz16/Wanderzirkus-FM1-WZ16.fwsc
 ```
 
-WZ15 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ16 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -38,7 +38,15 @@ The track number, mixer level and active steps share a colour for each of the ei
 1. On the host, open **MENU → BLUETOOTH → SESSION** with **OCT+** to share the working project. The joined FM-1 opens the normal **HOME → TRACKS** view. Its eight rows show the shared project when the transfer finishes.
 2. On either FM-1, tap **HOME** in the shared editor to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. The follower sends changes to the host for confirmation.
 3. Hold **HOME** for the usual device menu. To open the shared editor while connected, choose **BLUETOOTH → SESSION** and press **OCT+**. For example, press **EDIT**, select track 4 with **ALGO**, select a parameter with **SELECT** and adjust it with **K1**. The other player can keep working on another track.
-4. To save the result to the host, stop playback. In the shared editor, press **SAVE**, choose slot A–D with **K2**, select **SAVE SLOT** or **OVERWRITE**, and press **OCT+** twice. The host can also use its regular project menu.
+4. To save from either panel, stop playback. In the shared editor press **SAVE**, turn **SELECT** to **SAVE HOST** or **SAVE GUEST**, and choose **A–D** with **K2**. Check the destination and press **OCT+** twice. Wait for **SAVED** before leaving. **OCT−** cancels the confirmation.
+
+### Recover a session
+
+The host automatically saves a recovery copy after shared edits settle with playback stopped. After editing during a take, stop and leave the host on for a few seconds before switching it off. This fifth slot keeps the project, all eight tracks, parameter locks and variations. Slots A–D stay available for your own saves.
+
+To keep a recovered version, choose **RECOVER** on the shared **SAVE** page, select a host slot with **K2**, and confirm twice. With the peer away, open **MENU → BLUETOOTH → RECOVERY** on the instrument that hosted, choose a local destination, and confirm twice. Choose an empty slot to compare the recovered take with an earlier one.
+
+Projects reference the instrument’s sample and preset libraries. When saving to the guest, ordinary sample selections and stored parameter locks can follow an identical bank into a different user slot. Some projects need matching library positions, including sample-set modulation, sampled user presets and references to other song slots. If a dependency differs, the panel asks you to check the samples, song or presets. The previous destination stays available.
 
 ### Reconnect a saved session
 
@@ -113,6 +121,8 @@ To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **S
 
 ### Hardware playback and sync
 
+Both FM-1s booted the same WZ16 image and retained their project and sample inventories. All eight tracks and the shared settings matched on slot A at 140 BPM. Both step counters advanced by 57 steps over the same six seconds. Both analogue buffers were silent in Digital Only mode. The host’s first recovery record matched the saved musical data. Two alignment bytes were zeroed and the record checksum was recalculated. Its 3,208-byte lock bank matched byte for byte.
+
 On WZ15, we switched the guest off while the slot A host remained powered. The host observed the link loss. On power-up the guest rejoined automatically, and both units reported ready about 14 seconds into the guest’s boot. All eight tracks and their shared settings matched after rejoin. Both units retained **DIGITAL ONLY** and played at 140 BPM. The two-device simulator also covers the reverse boot order, a different peer nearby and deliberately leaving a saved session.
 
 Both FM-1s booted the same WZ13 image. The guest joined the host’s slot A in 9.3 seconds. Both USB editors returned matching sounds, steps, timing and parameter locks across all eight tracks. At 140 BPM, their sequencers were within 0.14 ms of each other during an eight-second timing check (median 0.07 ms). Headsets add their own playback delay.
@@ -131,13 +141,15 @@ The display regression compares partial updates with a full repaint pixel by pix
 
 ### Regression tests
 
+The WZ16 two-device simulator exercises both panels saving to both devices across A–D, lost replies, interrupted transfers, sample relocation, conflicting dependencies and cold reload. Simulated flash failures cover interrupted recovery writes and moving the checkpoint during a normal save. Recovery uses inactive sectors from the existing pairs of project, lock and variation banks. WZ16 protects the current named copies and the last committed checkpoint during replacement. Older firmware can reuse these sectors when saving, so copy a recovery take to A–D before downgrading.
+
 The two-device simulator covers independent menus, concurrent and stale edits, session recovery, synced starts, probability steps, song rows and missing samples. With a fixed link delay, the eight-track slot A transfer fell from 11.24 to 7.00 seconds and from 252 to 149 data replies. A local-render test compares 262,144 stereo frames across both engines. The headphone regression verifies separate bonds, reconnects and high-frequency stereo content on both devices.
 
 WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the encoder before Bluetooth tasks and timer callbacks. All 129,024 input frames in the scheduling regression produced identical encoded audio with steady service and with consecutive 42 ms gaps. The production build compares factory sample bytes, checks the RAM and flash limits, and verifies the Bluetooth boot and update paths. The upstream host suite’s last source guard depends on the maintainer’s local `frozen-base-11` tag. The public release used for the update-path comparison is `drum-v1.0.1`.
 
 ## Build from source
 
-WZ15 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ16 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -147,7 +159,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ15 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ16 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package --audio-profile

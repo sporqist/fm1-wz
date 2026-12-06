@@ -33,7 +33,11 @@ static const uint8_t WS_FIELDS[] = {1,
                                     P_COUNT,
                                     2,
                                     1,
+#if FELUCCA_HEADPHONE_AUDIO
+                                    5,
+#else
                                     3,
+#endif
                                     sizeof WS_MASTER_IDS,
                                     5,
                                     2,
@@ -108,7 +112,7 @@ static void ws_step_set(track_t *t, ws_cursor_t c, int value)
 
 /* Short snapshot under the audio IRQ guard. Project checksums here are the
  * stored word; the normal load/save routines perform the full validation. */
-static void ws_item(ws_cursor_t c, ws_item_t *x)
+static void ws_item(ws_cursor_t c, ws_item_t *x, uint32_t destination)
 {
     track_t *t = &trk[c.track];
     uint32_t id = ws_param(c);
@@ -159,6 +163,19 @@ static void ws_item(ws_cursor_t c, ws_item_t *x)
         if (c.section == WS_VARIATION || (c.section == WS_PROJECT && c.field == 2))
             x->identity ^= (cue.q_slot | (unsigned)cue.q_var << 4 | (unsigned)cue.now << 8) * 65537u;
         if (c.section == WS_PROJECT) {
+#if FELUCCA_HEADPHONE_AUDIO
+            if (c.field == WS_SAVE_HOST || c.field >= WS_SAVE_GUEST) {
+                x->label = c.field == WS_SAVE_HOST ? "SAVE HOST" :
+                           c.field == WS_SAVE_GUEST ? "SAVE GUEST" : "RECOVER";
+                x->identity = destination;
+                str_cpy(x->text, destination ? "OCCUPIED" : "EMPTY", sizeof x->text);
+                if (!flash_ok || chain_busy() || transport_busy() || ws_file_active())
+                    x->flags = 0;
+                return;
+            }
+#else
+            (void)destination;
+#endif
             static const char *const actions[] = {"SAVE SLOT", "LOAD SLOT", "CUE SLOT"};
             const project_t *p = &proj_slot[c.target];
             x->label = actions[c.field];
@@ -370,6 +387,10 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
  * Call outside the audio IRQ guard. */
 static uint32_t ws_live_stamp(ws_cursor_t c)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (c.section == WS_PROJECT && c.field == WS_RECOVER_HOST)
+        return ss_recovery_stamp();
+#endif
     if (c.section != WS_PROJECT || c.field >= 2 || transport_busy())
         return 0;
     return live_sum() ^ proj_hash(song.g, sizeof song.g) ^ proj_hash(chain.name, sizeof chain.name);
@@ -397,20 +418,39 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     ws_item_t x;
     if (!native) m->valid = 0;
     uint32_t live = ws_live_stamp(c);
+    uint32_t destination = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    int save = c.section == WS_PROJECT && (c.field == WS_SAVE_HOST || c.field >= WS_SAVE_GUEST);
+    if (save) destination = ss_slot_stamp(c.target);
+#endif
     fm1_irq_off();
     ws.guarded = 1;
-    ws_item(c, &x);
+    ws_item(c, &x, destination);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (c.section == WS_PROJECT && c.field == WS_RECOVER_HOST && !live) {
+        x.flags = 0;
+        str_cpy(x.text, "NO BACKUP", sizeof x.text);
+    }
+#endif
     x.identity ^= live;
     int same =
         !memcmp(&m->grant_cursor, &c, sizeof c) && m->context == ws_stamp(&x) && fm1_ms - m->heard < 1000u;
     if (op >= WS_TURN) {
         if (req == m->last_write && token == m->last_token && token)
-            status = same ? m->last_status : WS_CHANGED;
+            status = (same
+#if FELUCCA_HEADPHONE_AUDIO
+                      || (save && !memcmp(&c, &m->grant_cursor, sizeof c))
+#endif
+                      ) ? m->last_status : WS_CHANGED;
         else {
             if (!same || !token || token != m->grant || fm1_ms - m->heard >= 1000u)
                 status = WS_CHANGED;
             else if (!(x.flags & (1u << (op - WS_TURN))))
                 status = WS_BUSY;
+#if FELUCCA_HEADPHONE_AUDIO
+            else if (ws_file_active())
+                status = WS_BUSY;
+#endif
             else {
                 /* Long project operations run with audio interrupts enabled.
                  * The short track edits validate and mutate in one guard. */
@@ -420,7 +460,17 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
                     fm1_irq_on();
                 }
                 uint8_t rejected = ws.rejected;
-                status = ws_apply(c, &x, op, delta);
+#if FELUCCA_HEADPHONE_AUDIO
+                if (save) {
+                    if (c.field == WS_SAVE_GUEST)
+                        status = ws_file_start(m, c.target, destination);
+                    else
+                        status = (c.field == WS_SAVE_HOST ? ss_local_save(c.target) : ss_recovery_load(c.target)) ?
+                                 WS_OK : WS_REFUSED;
+                    destination = ss_slot_stamp(c.target);
+                } else
+#endif
+                    status = ws_apply(c, &x, op, delta);
                 if (ws.rejected != rejected) status = WS_BUSY;
                 if (c.section == WS_PROJECT)
                     live = ws_live_stamp(c);
@@ -432,7 +482,7 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
             m->last_status = status;
             same = 0;
         }
-        ws_item(c, &x);
+        ws_item(c, &x, destination);
         x.identity ^= live;
     }
     ws.guarded = 0;
@@ -492,6 +542,12 @@ static void ws_menu_result(const uint8_t *p)
 {
     ws_menu_t *m = &ws.menu;
     if (!m->cursor.section || fml_rd32(p + 1) != ws.request) return;
+#if FELUCCA_HEADPHONE_AUDIO
+    if ((p[9] >> 4) == WS_SAVING && m->op == WS_APPLY) {
+        ws.heard = fm1_ms;
+        return; /* poll the original request/grant until the destination commits */
+    }
+#endif
     uint32_t token = fml_rd32(p + 5);
     if (token != ws.token) {
         if (m->op < WS_TURN) {
@@ -534,10 +590,22 @@ static void ws_menu_result(const uint8_t *p)
 static void ws_menu_receive(const uint8_t *p, unsigned n)
 {
     if (!ws.mode || !ws_live()) return;
-    if (p[0] == WS_QUERY && n == 16 && ws.mode == WS_SHARE && song.g[G_CLOCK] != CLK_LINK) {
+    if (p[0] == WS_QUERY && n == 16 &&
+#if FELUCCA_HEADPHONE_AUDIO
+        ((p[2] == WS_PROJECT && p[3] == WS_SAVE_GUEST) == (ws.mode == WS_EDIT)) &&
+        ((ws.mode == WS_EDIT) == (song.g[G_CLOCK] == CLK_LINK))) {
+#else
+        ws.mode == WS_SHARE && song.g[G_CLOCK] != CLK_LINK) {
+#endif
         uint8_t reply[20] = {0};
         if (ws_serve(&ws.peer[0], p, reply)) ble_fml_send(reply, sizeof reply);
-    } else if (p[0] == WS_RESULT && n == 20 && ws.mode == WS_EDIT && song.g[G_CLOCK] == CLK_LINK)
+    } else if (p[0] == WS_RESULT && n == 20 &&
+#if FELUCCA_HEADPHONE_AUDIO
+               ((ws.menu.cursor.section == WS_PROJECT && ws.menu.cursor.field == WS_SAVE_GUEST) ||
+                ws.mode == WS_EDIT) && ((ws.mode == WS_EDIT) == (song.g[G_CLOCK] == CLK_LINK)))
+#else
+               ws.mode == WS_EDIT && song.g[G_CLOCK] == CLK_LINK)
+#endif
     {
 #if FELUCCA_HEADPHONE_AUDIO
         if (p[9] & 128u) ws_knob_result(p);
@@ -564,7 +632,8 @@ static void ws_menu_frame(void)
     msg[14] = (uint8_t)m->delta;
     msg[15] = (uint8_t)((uint16_t)m->delta >> 8);
 #if FELUCCA_HEADPHONE_AUDIO
-    if (ws.mode == WS_SHARE) {
+    int guest_target = c.section == WS_PROJECT && c.field == WS_SAVE_GUEST;
+    if (guest_target == (ws.mode == WS_EDIT)) {
         uint8_t reply[20] = {0};
         ws.sent = fm1_ms;
         if (ws_serve(&ws.peer[1], msg, reply)) ws_menu_result(reply);

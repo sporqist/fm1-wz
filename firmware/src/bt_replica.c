@@ -78,7 +78,7 @@ static struct {
     uint8_t checked_slots;
     uint16_t pre[NTRK];
     uint8_t cache[4], touched;
-    uint8_t pre_ed[NTRK], saved, chain_armed;
+    uint8_t pre_ed[NTRK], saved, chain_armed, personal_slot, personal_dirty, replaced_loaded;
 } rp_home __attribute__((section(".pool")));
 
 static void rp_set_track(unsigned k, const rp_track_t *in)
@@ -129,10 +129,22 @@ static void replica_mode(unsigned mode)
         fm1_irq_on();
         for (unsigned k = 0; k < 4; ++k)
             if (rp_home.touched & (1u << k)) proj_fetch(k);
+        if (rp_home.replaced_loaded) {
+            unsigned bit = 1u << (rp_home.personal_slot - 1u);
+            proj_dirty |= (uint8_t)bit;  /* the prior personal mix still lives in the working copy */
+            var_dirty |= (uint8_t)bit;
+        }
     }
     live_reset(0);
     memset(&replica, 0, sizeof replica);
     if (mode != WS_EDIT) return;
+    int32_t personal = proj_loaded();
+    rp_home.personal_slot = (uint8_t)(personal + 1);
+    rp_home.personal_dirty = 0;
+    for (unsigned slot = 0; slot < 4; ++slot)
+        if (slot_dirty(slot) || (personal == (int32_t)slot && (live_globals_edited() || var_cur)))
+            rp_home.personal_dirty |= (uint8_t)(1u << slot);
+    rp_home.replaced_loaded = 0;
     fm1_irq_off();
     seq_stop();
     for (unsigned k = 0; k < NTRK; ++k) {

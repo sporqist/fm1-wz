@@ -630,7 +630,7 @@ static int32_t proj_loaded(void)
  * steps and the timing (CHAIN_TIMING) stay variation 1's, from the loaded slot's image (p itself, or the loaded slot's
  * for a SAVE to another one). globals 0: the image's globals and selected track kept (a cue keeps the live ones). The
  * variation link and the sum: the caller's. Main loop with the IRQ off, or the ISR */
-static __attribute__((noinline)) void proj_image(project_t *p, uint32_t slot, int globals)
+static __attribute__((noinline)) void proj_image_bank(project_t *p, lk_bank_t *bank, int globals)
 {
     int32_t ld = proj_loaded();
     const project_t *v1 = var_cur && ld >= 0 ? &proj_slot[ld] : 0;
@@ -667,10 +667,14 @@ static __attribute__((noinline)) void proj_image(project_t *p, uint32_t slot, in
         p->pre[k] = (uint16_t)preset_rec_enc(trk[k].pre);   /* (stable: a uid / a user slot, presets.c) */
         p->pre_ed[k] = trk[k].pre_ed;
     }
-    lk_slot[slot & 3u] = mo.b;                          /* the bank: the motion and the locks (sealed: proj_seal) */
+    *bank = mo.b;                                     /* the motion and the locks, sealed by the caller */
     memset(p->rsv_mo, 0, sizeof p->rsv_mo);
     p->song = chain.cfg;
     memcpy(p->name, chain.name, NAME_LEN);
+}
+static void proj_image(project_t *p, uint32_t slot, int globals)
+{
+    proj_image_bank(p, &lk_slot[slot & 3u], globals);
 }
 static void proj_var_link(project_t *p, const var_bank_t *b)   /* the record links b (none used: no object) */
 {

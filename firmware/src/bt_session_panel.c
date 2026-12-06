@@ -15,6 +15,8 @@ static void ws_page_select(unsigned section)
 static void ws_panel_exit(void)
 {
 #if FELUCCA_HEADPHONE_AUDIO
+    uint8_t local = ws.recovery_local;
+    ws.recovery_local = 0;
     ws.panel_bank = ws.moving ? ws.next_bank : ws.bank;
     ws.menu.confirmed = 0;
 #else
@@ -23,6 +25,9 @@ static void ws_panel_exit(void)
     song.seq_mode = ws.mode == WS_EDIT ? 4 : 0;
     bt_page_open();
     btp.sel = BTR_SESSION;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (local) btp.sel = BTR_RECOVER;
+#endif
 }
 
 static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
@@ -35,6 +40,7 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
     unsigned section = picked.section;
 #if FELUCCA_HEADPHONE_AUDIO
     if (home == BT_TAP || home == BT_HOLD) {
+        ws.recovery_local = 0;
         ws.panel_bank = ws.moving ? ws.next_bank : ws.bank;
         m->confirmed = 0;
         ui.menu = 0;
@@ -46,11 +52,11 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
         }
         return;
     }
-    if (back && (!section || !ws.mode)) {
+    if (back && (!section || (!ws.mode && !m->confirmed))) {
         ws_panel_exit();
         return;
     }
-    if (!ws.mode) {
+    if (!ws.mode && !ws.recovery_local) {
         if (ok && ws_live()) bt_session_open(1);
         return;
     }
@@ -118,6 +124,10 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
             f += field > 0 ? 1 : -1;
     }
     picked.field = (uint8_t)f;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.recovery_local)
+        picked = (ws_cursor_t){0, WS_PROJECT, WS_RECOVER_HOST, (uint8_t)clamp((int)c->target+target, 0, 3)};
+#endif
     if (memcmp(&picked, c, sizeof picked) || bank != ws.bank) {
         /* Keep the wire address of an outstanding write intact. Additional
          * navigation updates the destination even before its acknowledgement. */
@@ -137,7 +147,11 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
             m->queued = (int16_t)clamp(m->queued + value, -127, 127);
         return;
     }
-    if (fm1_ms - ws.heard >= 1000u || !ws_live())
+    if (fm1_ms - ws.heard >= 1000u || (!ws_live()
+#if FELUCCA_HEADPHONE_AUDIO
+        && !ws.recovery_local
+#endif
+    ))
         return;
     if (!m->labelled || !m->valued) {
         if (m->turning && (m->flags & WS_CAN_TURN))
@@ -189,6 +203,9 @@ static void ws_panel_draw(void)
     char track[] = "TRACK 1", target[28] = "", grid[17] = {0};
     const char *name = "", *value = "", *hint = "";
     int online = ws.mode && ws_live();
+#if FELUCCA_HEADPHONE_AUDIO
+    online |= ws.recovery_local;
+#endif
     track[6] += (char)ws.track;
     if (!c.section) {
         str_cpy(target, "BANK ", sizeof target);
@@ -213,8 +230,14 @@ static void ws_panel_draw(void)
                                                              : "STEP ";
             str_cpy(target, prefix, sizeof target);
             if (c.section == WS_PROJECT) {
-                target[5] = 'A' + c.target;
-                target[6] = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+                if (c.field == WS_SAVE_GUEST) str_cpy(target, "GUEST SLOT ", sizeof target);
+                else if (c.field == WS_SAVE_HOST || c.field == WS_RECOVER_HOST)
+                    str_cpy(target, ws.recovery_local ? "LOCAL SLOT " : "HOST SLOT ", sizeof target);
+#endif
+                unsigned end = str_len(target);
+                target[end] = 'A' + c.target;
+                target[end+1] = 0;
             } else
                 fmt_int(target + str_len(target), c.target + 1);
         } else {
@@ -247,6 +270,13 @@ static void ws_panel_draw(void)
             hint = feedback[m->status];
         if (m->done)
             hint = "APPLIED";
+#if FELUCCA_HEADPHONE_AUDIO
+        if (c.section == WS_PROJECT && (c.field == WS_SAVE_HOST || c.field >= WS_SAVE_GUEST)) {
+            if (m->done) hint = "SAVED";
+            if (m->confirmed && str_eq(m->value, "OCCUPIED")) hint = "OVERWRITE?  +YES -NO";
+            if (m->status == WS_DEPENDENCY) hint = "CHECK SAMPLES/SONG/PRESETS";
+        }
+#endif
         if (m->confirmed && c.section == WS_PROJECT && c.field == 1)
             hint = "DISCARD + LOAD?  +YES -NO";
         if (m->op >= WS_TURN)
@@ -268,7 +298,7 @@ static void ws_panel_draw(void)
     unsigned status = m->op >= WS_TURN || ws.pending || m->confirmed ? 1u : m->done ? 2u : m->status ? 3u : 0u;
     band[2] ^= status << 1 | (unsigned)!!ws.pending;
 #if FELUCCA_HEADPHONE_AUDIO
-    const char *monitor = ws.mode == WS_SHARE ? "HOST" : online ? ws_local_label() : "";
+    const char *monitor = ws.recovery_local ? "LOCAL" : ws.mode == WS_SHARE ? "HOST" : online ? ws_local_label() : "";
     unsigned monitor_band = multicolour ? 2u : 1u;
     band[monitor_band] = bt_hash(band[monitor_band], monitor, str_len(monitor));
 #endif
@@ -287,6 +317,12 @@ static void ws_panel_draw(void)
     const char *back = !online ? "HOLD HOME EXIT" : c.section ? "OCT- GRID   HOLD HOME EXIT" : "OCT- EXIT";
 #endif
     const char *fields = ws_targets(c.section) > 1 ? "SELECT FIELD   K2 TARGET" : "SELECT FIELD";
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ws.recovery_local) {
+        fields = "K2 DESTINATION SLOT";
+        back = "OCT- BACK   HOME TRACKS";
+    }
+#endif
     static uint32_t drawn[4];
     static const uint8_t edge[] = {0, 54, 125, 179, 240};
     for (unsigned pass = 0; pass < 4; pass++) {
