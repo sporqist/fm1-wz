@@ -5,6 +5,19 @@
  * shared buses (chorus, tempo delay, reverb). Mono buses, stereo dry mix; the delay's PING-PONG and the reverb's HALL
  * return stereo (their left - right in dly_side). */
 #include "audio_profile.h"
+#if FELUCCA_HEADPHONE_AUDIO
+/* The upper half of the echo line is a stereo DAC FIFO only while aligned.
+ * Change ownership in the audio thread, before mixing the next block. */
+static volatile unsigned align_frames;
+static unsigned align_pos, align_filled;
+static volatile uint8_t align_click, align_peer;
+#define ECHO_HALF (align_frames != 0)
+#define CAL_CLICK (align_click || (align_peer & 2u))
+#else
+#define ECHO_HALF 0u
+#define CAL_CLICK 0
+#endif
+#define ECHO_LEN (DLY_LEN >> ECHO_HALF)
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 at 40 BPM fits */
 #define CHO_LEN 2048u
 static int16_t dly_buf[DLY_LEN] __attribute__((section(".pool")));
@@ -256,7 +269,7 @@ static uint32_t div_samples(uint32_t div)
 static uint32_t delay_samples(void)
 {
     uint32_t s = div_samples((uint32_t)song.g[G_DTIME]);
-    return s < 16u ? 16u : s >= DLY_LEN ? DLY_LEN - 1u : s;
+    return s < 16u ? 16u : s >= ECHO_LEN ? ECHO_LEN - 1u : s;
 }
 
 /* m / 2^sh rounded towards zero (Skiff's, HALL's and ROOM's): a product that feeds back must not floor (a loop of
@@ -655,7 +668,7 @@ static __attribute__((noinline)) void cho_block(const int32_t *in, int32_t *wet,
  * other side. The low-passes run at the half rate with NORMAL's corner (1 - (1 - col)^2); the decimation and the
  * interpolation soften the top end a little (an echo -3 dB near 7 kHz against NORMAL). n even (CTL); the delay's
  * left - right into dly_side, the right added to wet (the master and USB 10 CH FX add dly_side on the left) */
-#define DLY_HM (DLY_LEN - 1u)
+#define DLY_HM (ECHO_LEN - 1u)
 _Static_assert(CTL % 2u == 0u, "PING-PONG: a block is whole pairs");
 static __attribute__((noinline)) void dly_pp(const int32_t *dly_in, int32_t *wet, uint32_t n)
 {
@@ -692,21 +705,21 @@ static __attribute__((noinline)) void dly_pp(const int32_t *dly_in, int32_t *wet
 #define DLY_CLR 4096u
 static __attribute__((noinline)) void dly_alt(const int32_t *dly_in, int32_t *wet, uint32_t n)
 {
-    uint32_t i, m = song.g[G_DMODE] == 1;
+    uint32_t i, m = (song.g[G_DMODE] == 1) | (ECHO_HALF << 1);
     if (m != dpp.mode) {
         dpp.mode = (uint8_t)m;
-        dpp.clr = DLY_LEN;
+        dpp.clr = ECHO_LEN;
         dpp.lp1 = dpp.lp2 = dpp.s = 0;
         fx.dly_lp = 0;
     }
     if (dpp.clr) {
-        int16_t *p = dly_buf + (DLY_LEN - dpp.clr);
+        int16_t *p = dly_buf + (ECHO_LEN - dpp.clr);
         for (i = 0; i < DLY_CLR; i++)
             p[i] = 0;
         dpp.clr -= DLY_CLR;
         return;
     }
-    if (m)
+    if (m & 1u)
         dly_pp(dly_in, wet, n);
 }
 
@@ -718,16 +731,16 @@ static void fx_buses(const int32_t *cho_in, const int32_t *dly_in, const int32_t
     int32_t rt;
     cho_block(cho_in, wet, n);
     dpp.side = 0;
-    if (song.g[G_DMODE] | dpp.mode | dpp.clr)
+    if (song.g[G_DMODE] | (dpp.mode ^ (ECHO_HALF << 1)) | dpp.clr)
         dly_alt(dly_in, wet, n);                       /* PING-PONG or a mode change's clearing */
     else {
         uint32_t dl = delay_samples(), w = fx.dly_w;
         int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
         int32_t dmix = song.g[G_DMIX] * 258, lp = fx.dly_lp;
         for (i = 0; i < n; i++, w++) {
-            int32_t x = dly_buf[(w - dl) & (DLY_LEN - 1u)];
+            int32_t x = dly_buf[(w - dl) & DLY_HM];
             lp += mulq15(x - lp, col);
-            dly_buf[w & (DLY_LEN - 1u)] = (int16_t)clamp((dly_in[i] >> 1) + mulq15(lp, fb), -32768, 32767);
+            dly_buf[w & DLY_HM] = (int16_t)clamp((dly_in[i] >> 1) + mulq15(lp, fb), -32768, 32767);
             wet[i] += mulq15(x * 2, dmix);
         }
         fx.dly_w = w;
@@ -927,10 +940,11 @@ static __attribute__((noinline)) void metro_block(int32_t *l, int32_t *r, uint32
 {
     static const int32_t LVL[4] = {0, 2230, 6330, 19400};
     uint32_t i, s = n;
+    unsigned level = CAL_CLICK ? 1u : fx_metro;
     if (metro.due) {
         uint32_t p = metro.due - 1u, a = metro.adv;
         metro.due = 0;
-        if (fx_metro)                                   /* following a clock, the advance maps onto the block */
+        if (level)                                   /* following a clock, the advance maps onto the block */
             s = p < a ? (a - 1u - p) * n / a : 0u;
     }
     for (i = 0; i < n; i++) {
@@ -938,7 +952,7 @@ static __attribute__((noinline)) void metro_block(int32_t *l, int32_t *r, uint32
         if (i == s) {
             metro.ph = 0;
             metro.inc = metro.bar ? 155826478u : 97391549u;   /* 1.6 kHz, 1 kHz: f * 2^32 / FS */
-            metro.env = LVL[fx_metro & 3u] << 8;
+            metro.env = LVL[level & 3u] << 8;
         }
         if (!metro.env)
             continue;

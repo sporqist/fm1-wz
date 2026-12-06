@@ -60,7 +60,7 @@ def split(folder, libs, latency=False):
 
     def layout(dev, direction):
         dev.device_open_session_row()
-        select_row(dev, b"LAYOUT", 12)
+        select_row(dev, b"LAYOUT")
         dev.device_turn(K1, direction)
 
     until(guest.replica_test_clock)
@@ -206,7 +206,7 @@ def split(folder, libs, latency=False):
     # should follow once both units see the request.
     for index, owner in enumerate((guest, host)):
         owner.device_open_session_row()
-        select_row(owner, b"MODE", 12)
+        select_row(owner, b"MODE")
         owner.device_turn(K1, 1)
         until(lambda: all(d.device_time_only() and not d.mode() for d in (guest, host)))
         assert guest.knob(0) == 22 and host.knob(0) == 47
@@ -228,7 +228,7 @@ def split(folder, libs, latency=False):
         until(lambda: host.playing() and guest.playing())
         assert not drop
         owner.device_open_session_row()
-        select_row(owner, b"MODE", 12)
+        select_row(owner, b"MODE")
         owner.device_button(OK)
         pump(2000)
         assert host.device_time_only() and guest.device_time_only()
@@ -241,7 +241,7 @@ def split(folder, libs, latency=False):
         guest.device_button(PLAY)
         until(lambda: not host.playing() and not guest.playing())
         owner.device_open_session_row()
-        select_row(owner, b"MODE", 12)
+        select_row(owner, b"MODE")
         owner.device_turn(K1, -1)
         until(lambda: not host.device_time_only() and not guest.device_time_only())
         for d in (host, guest):

@@ -328,7 +328,7 @@ static void con_exec(const char *p)
         con_puts("status  dbg  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
 #if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
         con_puts(session_help);
-        con_puts("phones [digital-only | signal | stop | reconnect | pair]\r\n");
+        con_puts("phones [digital-only | signal | stop | reconnect | pair | sync MODE MS]\r\n");
 #endif
 #if !FELUCCA_COMPACT_DIAGNOSTICS
         con_puts("bench yes\r\n");
@@ -352,6 +352,20 @@ static void con_exec(const char *p)
             con_kv("speaker_mode", speaker_mode());
             con_kv("local_dac_muted", dac_gain == 0);
             con_kv("wired", jack_halves == JACK_HALVES);
+            con_kv("sync_mode", ALIGN_MODE);
+            con_kv("delay_ms", ALIGN_TICKS * 5);
+            con_kv("dac_frames", align_frames);
+            con_kv("peer_media", align_peer & 1u);
+        } else if (con_word(&p, "sync")) {
+            int a, b;
+            unsigned mode = con_num(&p, &a);
+            unsigned ms = con_num(&p, &b);
+            if (a && b && !*p && mode <= ALIGN_AUTO && ms <= 300u && !(ms % 5u)) {
+                ALIGN_TICKS = (uint8_t)(ms / 5u);
+                ALIGN_MODE = (uint8_t)mode;
+                bt_st_save();
+                con_puts("OK\r\n");
+            } else con_puts("phones sync 0|1|2 MS\r\n");
         } else if (con_word(&p, "digital-only") && !*p)
             con_puts(speaker_save_digital_only() ? "OK\r\n" : "NOT SAVED: STOP AND RETRY\r\n");
         else if (con_word(&p, "signal") && !*p)

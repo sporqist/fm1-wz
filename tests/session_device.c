@@ -190,6 +190,7 @@ int device_save_done(void) { return ws.menu.done; }
 int device_save_slot(void) { return ws.menu.cursor.target; }
 int mode(void) { return ws.mode; }
 int panel_menu(void) { return ui.menu; }
+unsigned device_menu_rows(void) { return bt_page_rows(); }
 const char *device_menu_row(void)
 {
     if (ui.menu == 1u && ui.menu_sel < MI_COUNT)
@@ -231,6 +232,15 @@ void device_set_tempo(int bpm) { song.g[G_BPM] = bpm; }
 int device_split_base(void) { return ws_split_base(); }
 int device_link_icon(void) { return bt_head_icon(); }
 int device_layout(void) { return ws_host_layout(); }
+unsigned device_delay(void) { return output_delay(); }
+unsigned device_click(void) { return !!CAL_CLICK; }
+void device_media(unsigned active) { test_media = active; }
+void device_hello(void)
+{
+    bt_fml.next_hello = fm1_ticks();
+    bt_fml_frame();
+    bt_st_poll();
+}
 int device_speaker_mode(void) { return speaker_mode(); }
 int device_radio_on(void) { return btp.on; }
 int device_save_digital_only(void) { return speaker_save_digital_only(); }

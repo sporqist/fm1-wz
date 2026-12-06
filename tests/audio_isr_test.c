@@ -18,6 +18,8 @@ static uint32_t dma_blocks;
 static int32_t *dma_expected;
 static int route_tone, jack_in, play_speaker, headset_open;
 static int fm1_audio_jack_in(void) { return jack_in; }
+static unsigned test_delay;
+static unsigned output_delay(void) { return test_delay; }
 static unsigned saved_speaker;
 static void bt_st_load(void) { play_speaker = saved_speaker; }
 static unsigned speaker_mode(void) { return play_speaker; }
@@ -197,6 +199,57 @@ static void check_dac_half(int from, int to)
     }
 }
 
+static void test_alignment(void)
+{
+    int32_t out[2*CTL];
+    /* Non-block-aligned stereo impulse at both limits and through ring wrap. */
+    for (unsigned ms = 5; ms <= 300; ms += 5) {
+        align_frames = (FS * ms + 500u) / 1000u;
+        align_filled = 0;
+        for (unsigned i = 0; i < 2 * ALIGN_CAP; ++i) {
+            int32_t v = (int32_t)i - 16384;
+            out[0] = v;
+            out[1] = -v;
+            align_dac(out, 1);
+            int32_t expected = i < align_frames ? 0 : v - (int32_t)align_frames;
+            assert(out[0] == expected && out[1] == -expected);
+        }
+    }
+    /* Changing FX modes cannot clear the DAC queue. Returning the memory to
+     * the echo must clear it before any monitor audio can leak to the mix. */
+    int32_t dry[CTL] = {0}, wet[CTL] = {0};
+    dly_buf[DLY_LEN-1] = 1234;
+    for (int mode = 0; mode <= 1; ++mode) {
+        song.g[G_DMODE] = mode;
+        for (int i = 0; i < 32; ++i) fx_buses(dry, dry, dry, wet, CTL);
+        assert(dly_buf[DLY_LEN-1] == 1234);
+    }
+    align_frames = song.g[G_DMODE] = 0;
+    for (int i = 0; i < 16; ++i) fx_buses(dry, dry, dry, wet, CTL);
+    assert(!dly_buf[DLY_LEN-1] && !dpp.clr && !dpp.mode);
+    test_delay = 221;
+    route_tone = 1;
+    dac_gain = dac_target = 128;
+    for (unsigned i = 0; i < 256; i += CTL) {
+        audio_block(out, CTL);
+        for (unsigned j = 0; j < CTL; ++j) {
+            assert(out[2*j] == (i+j < 221 ? 0 : 4000 * 128));
+            assert(out[2*j+1] == (i+j < 221 ? 0 : -8000 * 128));
+        }
+    }
+    test_delay = 13230;
+    for (unsigned i = 0; i < 128; i += CTL) {
+        audio_block(out, CTL);
+        assert(out[0] == (int)(4000 * (128 - i)));
+    }
+    assert(!align_fade);
+    mute_local_dac();
+    assert(!align_filled);
+    test_delay = route_tone = 0;
+    dac_gain = dac_target = 128;
+    puts("DAC sync: 5-300 ms stereo, wrap, echo isolation and mute passed");
+}
+
 static void test_speaker_routing(void)
 {
     route_tone = fx_usb_fixed = 1;
@@ -329,6 +382,7 @@ int main(void)
     fail |= shed_threshold();
 #if FELUCCA_HEADPHONE_AUDIO
     fail |= pending_during_render();
+    test_alignment();
     test_speaker_routing();
     test_headphone_audio();
 #endif

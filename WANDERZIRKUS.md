@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ23 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ24 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz23/Wanderzirkus-FM1-WZ23.fwsc
+python tools/fm1_install.py build/headphone-session-wz24/Wanderzirkus-FM1-WZ24.fwsc
 ```
 
-WZ23 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ24 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -55,7 +55,7 @@ In Split, **TRACKS** shows four taller rows with the original track numbers and 
 
 These assignments apply to track controls on the two panels. Project changes, tempo, global effects and transport still affect the whole session. External MIDI and the USB editor retain their original routing. For **SOLO**, turn **K1** left on the active **SESSION** row to leave. Clock-only FM-Link can still be active.
 
-The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ23 on both devices for two-way transport and guest PRESETS turns.
+The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ24 on both devices for two-way transport and guest PRESETS turns.
 
 ## Open a session
 
@@ -83,6 +83,24 @@ If the host is already playing when the guest comes back, the guest can show **N
 On a stopped FM-1, the USB serial console accepts `session host` to share its current working project when a peer arrives. This request survives a power cycle while waiting for the cable swap. On the other unit, use `session browse`, then `session peers`. Copy the desired FM-1’s 12-digit ID into `session join PEER_ID`. The list includes the already-connected FM-1 and recent FM-1 advertisements. The panel’s Bluetooth and Role controls can cancel a pending request.
 
 `session info` shows the radio state, local address and pending request. In `status`, `session 1` identifies the host, `session 2` identifies the guest, and `session_ready 1` confirms that the local session is ready. Use `session play` on the ready host for a shared start and `session stop` to stop. Both units report the track 1 step and a running step count in `session info`.
+
+## Align the speaker or wired output with Bluetooth
+
+A headset buffers audio after it leaves the FM-1. On the unit whose speaker or wired output sounds early, open **MENU → BLUETOOTH → AUDIO SYNC**. Each FM-1 remembers its own setting. Leave the headphone-only unit on **OFF**.
+
+| Mode | When the local speaker and wired jack are delayed |
+| --- | --- |
+| OFF (default) | Never. The saved delay is retained. |
+| MANUAL | Whenever the analogue output is enabled. |
+| AUTO | When this unit or its FM-Link peer has a Bluetooth media connection. **AUTO ON** indicates a nonzero delay is applied. |
+
+1. Keep MASTER low. Play a shared pattern with a clear beat. To hear both outputs on a single FM-1, use **SPEAKER → PLAY WITH BT**. **DIGITAL ONLY** always keeps the speaker and jack muted.
+2. On the earlier unit choose **AUTO**, then select **DELAY MS**. Press **OCT+** to add a quiet quarter-note click on both linked players during playback. The display shows **CLICK** beside the delay. Allow a moment for the other player to pick up the change.
+3. Turn **K1** in 5 ms steps from 0 to 300 ms. Increase the delay if the speaker leads, decrease it if the headphones lead. Listen for a single click. Press **OCT+** again or leave the row to end the click. Stop playback once to persist the settings.
+
+Auto detects a media connection and applies the value you calibrated. It cannot measure when a headset plays a sample. Recheck after changing headsets or reconnecting. The delay applies to all local analogue sound, including live pad hits. Bluetooth, USB and the sequencer receive no added delay. This does not align two different Bluetooth headsets with each other.
+
+While a nonzero delay is active, half the echo memory holds stereo output. The longest echo drops from about 1.49 s to 0.74 s. Switching the buffer in or out clears the echo tail. Shorter echo times keep their timing. The USB console reports `sync_mode`, `delay_ms`, `dac_frames` and `peer_media` under `phones`. Use `phones sync 2 150` for Auto with a 150 ms example offset, or substitute mode 0 for Off or 1 for Manual.
 
 ## Listen on Bluetooth headphones
 
@@ -192,7 +210,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ23 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ24 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -202,7 +220,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ23 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ24 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package

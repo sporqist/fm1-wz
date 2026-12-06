@@ -175,8 +175,11 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     fm1_irq_off();
     fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
-    if (len >= 3 && p[0] == 'H' && p[1] == 1)
-        bt_time_peer = len == 4 && p[3] == BT_TIME_ONLY;
+    if (len >= 3 && p[0] == 'H' && p[1] == 1) {
+        unsigned flags = len == 4 ? p[3] : 0;
+        bt_time_peer = !!(flags & BT_TIME_ONLY);
+        align_peer = flags & 3u;
+    }
     if (bt_fml.role == FML_FOLLOWER && len >= 16 && p[0] == 'S') {
         if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
         else {
@@ -219,9 +222,12 @@ static void bt_fml_frame(void)
         bt_fml.msg_follow = 0;
         ui_message("FOLLOWING LINK");                /* (a linked follower's own PLAY / STOP: the leader's count) */
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!fml_linked(&bt_fml, fm1_ticks())) align_peer = 0;
+#endif
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
 #if FELUCCA_HEADPHONE_AUDIO
-        bt_time_peer = bt_offer = BT_NO_OFFER;
+        align_peer = bt_time_peer = bt_offer = BT_NO_OFFER;
         memset(&ctl, 0, sizeof ctl);
 #endif
         bt_fo.len = 0;
@@ -236,8 +242,10 @@ static void bt_fml_frame(void)
 #if FELUCCA_HEADPHONE_AUDIO
             if (len == 6 && bt_fo.b[0] == 'P') len = link_ping(bt_fo.b);
             if (len == 10 && bt_fo.b[0] == 'Q' && ctl.ack) bt_fo.b[len++] = ctl.ack;
-            if (len == 3 && bt_fo.b[0] == 'H' && (bt_st.r.set & BT_TIME_ONLY))
-                bt_fo.b[len++] = BT_TIME_ONLY;
+            if (len == 3 && bt_fo.b[0] == 'H') {
+                unsigned flags = (bt_st.r.set & BT_TIME_ONLY) | headphone_radio_has_media() | (align_click << 1);
+                if (flags) bt_fo.b[len++] = (uint8_t)flags;
+            }
             if (len == 16 && bt_fo.b[0] == 'S') {
                 /* Repeat the same start tick while it is still ahead. A lost
                  * notification must not defer it to the one-second beacon. */

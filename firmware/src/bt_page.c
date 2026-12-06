@@ -22,12 +22,12 @@
 #endif
 enum { BTR_ON, BTR_AUTO, BTR_ROLE, BTR_MODE, BTR_RATE, BTR_SESSION,
 #if FELUCCA_HEADPHONE_AUDIO
-       BTR_PHONES, BTR_VOLUME, BTR_SPEAKER, BTR_RECOVER, BTR_LAYOUT,
+       BTR_PHONES, BTR_VOLUME, BTR_SPEAKER, BTR_RECOVER, BTR_LAYOUT, BTR_ALIGN, BTR_DELAY,
 #endif
        BT_SET_ROWS };
 static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE", "MODE", "RECONNECT", "SESSION",
 #if FELUCCA_HEADPHONE_AUDIO
-       "HEADPHONES", "BT VOL", "SPEAKER", "RECOVERY", "LAYOUT",
+       "HEADPHONES", "BT VOL", "SPEAKER", "RECOVERY", "LAYOUT", "AUDIO SYNC", "DELAY MS",
 #endif
 };
 #define BT_SHOW 8u                                  /* the ADD list's lines (the scan keeps 12) */
@@ -409,7 +409,9 @@ static void bt_page_open(void)                      /* MENU > BLUETOOTH, OCT+ */
 
 static void bt_page_close(void)                     /* OCT- or HOME held: the page's scan and list end */
 {
-#if !FELUCCA_HEADPHONE_AUDIO
+#if FELUCCA_HEADPHONE_AUDIO
+    align_click = 0;
+#else
     if (ws.mode == WS_EDIT)
         ws_mode(WS_OFF);
 #endif
@@ -473,6 +475,9 @@ static void bt_page_input(uint32_t pressed)
     }
     if (sel)                                        /* one row per detent, wrapping */
         btp.sel = (uint8_t)row_turn(btp.sel, sel, (int)rows);
+#if FELUCCA_HEADPHONE_AUDIO
+    if (btp.sel != BTR_DELAY) align_click = 0;
+#endif
     switch (btp.sel) {
 #if FELUCCA_HEADPHONE_AUDIO
     case BTR_LAYOUT:
@@ -514,6 +519,19 @@ static void bt_page_input(uint32_t pressed)
     case BTR_VOLUME:
         if (btp.on && s)
             headphone_radio_volume(s);
+        break;
+    case BTR_ALIGN:
+        if (s || ok) {
+            ALIGN_MODE = (uint8_t)bt_step(ALIGN_MODE, s, ok, ALIGN_AUTO);
+            bt_st_save();
+        }
+        break;
+    case BTR_DELAY:
+        if (ok) align_click ^= 1;
+        if (s) {
+            ALIGN_TICKS = (uint8_t)clamp(ALIGN_TICKS + s, 0, ALIGN_MAX);
+            bt_st_save();
+        }
         break;
     case BTR_SPEAKER:
         speaker_set_mode(bt_step(speaker_mode(), s, ok, SPEAKER_DIGITAL_ONLY));
@@ -727,6 +745,8 @@ static void bt_page_draw(void)
     static const char *const SKEYS[] = {"K1<", "LEAVE", "OCT+", "OPEN", "OCT-", "BACK"};
     static const char *const LKEYS[] = {"K1", "HOST", "OCT+", "PEEK", "OCT-", "BACK"};
     static const char *const PKEYS[] = {"K1", "PICK", "OCT+", "OK", "OCT-", "BACK"};
+    static const char *const SYNC_NAMES[] = {"OFF", "MANUAL", "AUTO"};
+    static const char *const DELAY_KEYS[] = {"K1", "MS", "OCT+", "CLICK", "OCT-", "BACK"};
     static const char *const SPEAKER_NAMES[] = {"MUTE WITH BT", "PLAY WITH BT", "DIGITAL ONLY"};
 #endif
     char st[40], err[24], lb[24], t[8];
@@ -778,6 +798,8 @@ static void bt_page_draw(void)
         keys = SKEYS;
     else if (btp.sel == BTR_LAYOUT && ws_layout)
         keys = LKEYS;
+    else if (btp.sel == BTR_DELAY)
+        keys = DELAY_KEYS;
     else if (btp.sel == BTR_PHONES)
         keys = PKEYS;
 #endif
@@ -790,6 +812,10 @@ static void bt_page_draw(void)
     h = bt_hash(h, ds, n);
 #if FELUCCA_HEADPHONE_AUDIO
     const char *phones = btp.on ? headphone_radio_label() : "OFF";
+    char delay[12] = "CLICK ";
+    fmt_int(delay + 6, ALIGN_TICKS * 5);
+    unsigned applied = align_frames != 0;
+    h ^= (applied << 23) | (ALIGN_TICKS << 1) | (ALIGN_MODE << 7) | align_click;
     int vol = btp.on ? headphone_radio_volume(0) : -2;
     if (vol >= 0)
         fmt_int(t, vol);
@@ -888,6 +914,9 @@ static void bt_page_draw(void)
 #if FELUCCA_HEADPHONE_AUDIO
                                   : i == BTR_PHONES ? phones
                                   : i == BTR_VOLUME ? (vol == -2 ? "N/A" : vol < 0 ? "K1 SET" : t)
+                                  : i == BTR_ALIGN ? (ALIGN_MODE == ALIGN_AUTO && applied ? "AUTO ON" :
+                                      SYNC_NAMES[ALIGN_MODE <= ALIGN_AUTO ? ALIGN_MODE : 0])
+                                  : i == BTR_DELAY ? delay + (align_click ? 0 : 6)
                                   : i == BTR_SPEAKER ? SPEAKER_NAMES[speaker_mode()]
                                   : i == BTR_RECOVER ? "TO SLOT"
                                   : i == BTR_LAYOUT ? (song.g[G_CLOCK] == CLK_LINK && !ws.mode ? "BY HOST" :

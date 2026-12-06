@@ -206,7 +206,21 @@ enum { BT_MODE_AUTO, BT_MODE_SMC, BT_MODE_MIDI, BT_MODE_LINK };   /* LINK: FM-Li
 enum { BT_RATE_AUTO, BT_RATE_FAST, BT_RATE_SLOW };   /* RECONNECT: a host link's rest after a drop (bt_set_slow) */
 #if FELUCCA_HEADPHONE_AUDIO
 #include "ble/headphone_audio.h"
+#include "ble/headphone_radio.h"
 static void mute_local_dac(void);
+
+/* Bytes after the RF calibration and its marker were zero-filled on WZ23.
+ * Local preferences stay out of project and session snapshots. */
+#define ALIGN_MODE bt_st.r.rf[69]
+#define ALIGN_TICKS bt_st.r.rf[70]
+enum { ALIGN_OFF, ALIGN_MANUAL, ALIGN_AUTO, ALIGN_MAX = 60 };
+static unsigned output_delay(void)
+{
+    if (ALIGN_MODE == ALIGN_MANUAL ||
+        (ALIGN_MODE == ALIGN_AUTO && ((align_peer & 1u) || headphone_radio_has_media())))
+        return ALIGN_TICKS <= ALIGN_MAX ? (ALIGN_TICKS * FS + 100u) / 200u : 0;
+    return 0;
+}
 
 /* Loaded before DMA starts. The audio IRQ only reads the local mode. */
 static unsigned speaker_mode(void)

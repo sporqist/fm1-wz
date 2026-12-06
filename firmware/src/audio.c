@@ -18,6 +18,34 @@
 #include "ble/headphone_radio.h"
 static void bt_st_load(void);
 static unsigned speaker_mode(void);
+static unsigned output_delay(void);
+
+enum { ALIGN_CAP = DLY_LEN / 4u };
+_Static_assert(FS * 300u / 1000u < ALIGN_CAP, "300 ms stereo must fit in half the echo line");
+
+/* Crossfade adjacent knob settings over 128 frames instead of jumping from
+ * one place in a live waveform to another. Never read unwritten history. */
+static unsigned align_old, align_fade;
+static void align_dac(int32_t *out, unsigned n)
+{
+    int16_t *fifo = dly_buf + DLY_LEN / 2u;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned w = align_pos, r = (w - align_frames) & (ALIGN_CAP - 1u);
+        for (unsigned ch = 0; ch < 2; ++ch) {
+            fifo[2*w + ch] = (int16_t)*out;
+            int v = align_filled >= align_frames ? fifo[2*r + ch] : 0;
+            if (align_fade) {
+                unsigned prev = (w - align_old) & (ALIGN_CAP - 1u);
+                int old = align_filled >= align_old ? fifo[2*prev + ch] : 0;
+                v += ((old - v) * (int)align_fade) >> 7;
+            }
+            *out++ = v;
+        }
+        if (align_fade) --align_fade;
+        if (align_filled < ALIGN_CAP) ++align_filled;
+        align_pos = (w + 1u) & (ALIGN_CAP - 1u);
+    }
+}
 static volatile int dac_gain = 1 << OUT_SHIFT; /* Current render gain, also reported by the console. */
 static int dac_target = 1 << OUT_SHIFT;
 enum { JACK_HALVES = (FS * 150u / 1000u + HALF_FRAMES - 1u) / HALF_FRAMES };
@@ -45,6 +73,7 @@ static void mute_local_dac(void)
     /* A settings-sector erase can hold off rendering while DMA continues.
      * Clear both already-rendered halves before the mode can be saved. */
     fm1_irq_off();
+    align_filled = align_fade = 0;
     dac_gain = dac_target = 0;
     memset(abuf, 0, sizeof abuf);
     fm1_irq_on();
@@ -90,9 +119,21 @@ static uint32_t scope_w;
 static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
 {
     uint32_t i;
+#if FELUCCA_HEADPHONE_AUDIO
+    unsigned requested = dac_target ? output_delay() : 0;
+    if (requested != align_frames) {
+        align_old = align_frames;
+        align_frames = requested;
+        if (align_old && requested) align_fade = 128;
+        else align_filled = align_fade = 0;
+    }
+#endif
     mix_block(out, n);
 #if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
-    if (session_quiet) memset(out, 0, n * 2 * sizeof *out);
+    if (session_quiet) {
+        align_filled = align_fade = 0;
+        memset(out, 0, n * 2 * sizeof *out);
+    }
 #endif
 #if FELUCCA_UAC
 #if USB8_OK
@@ -108,6 +149,7 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
 #if FELUCCA_HEADPHONE_AUDIO
     if (!BENCH_RUNNING)
         headphone_audio_tap(out, n);
+    if (align_frames) align_dac(out, n);
     int gain = dac_gain, step = (gain < dac_target) - (gain > dac_target);
 #else
     const int gain = 1 << OUT_SHIFT;

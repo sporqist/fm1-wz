@@ -62,12 +62,65 @@ def saved_fixture_variation(unit):
     assert (unit.device_step_note(0, 5), unit.device_step_micro(0, 5)) == (-5, 3)
 
 
-def select_row(dev, label, rows):
-    for _ in range(rows):
+def select_row(dev, label):
+    for _ in range(dev.device_menu_rows()):
         if dev.device_menu_row() == label:
             return
         dev.device_turn(SELECT, 1)
     raise AssertionError((label, dev.device_menu_row(), dev.panel_menu()))
+
+
+def monitor_alignment(folder, libs):
+    a, b = (device(folder, lib, f"monitor-{i}", bool(i)) for i, lib in enumerate(libs))
+    def exchange(src, dst):
+        for _ in range(10):
+            src.device_hello()
+            packet = take(src)
+            if packet:
+                dst.device_rx(packet, len(packet))
+                if packet[:1] == b"H":
+                    return
+        raise AssertionError("missing hello")
+
+    assert a.device_delay() == b.device_delay() == 0
+    select_row(b, b"AUDIO SYNC")
+    b.device_button(OK)  # manual
+    b.device_turn(SELECT, 1)
+    assert b.device_menu_row() == b"DELAY MS"
+    for tick in range(1, 62):
+        b.device_turn(K1, 1)
+        assert b.device_delay() == (min(tick, 60) * 44100 + 100) // 200
+    for _ in range(30):
+        b.device_turn(K1, -1)
+    b.device_button(OK)
+    assert b.device_click() and b.device_delay() == 6615
+    exchange(b, a)
+    assert a.device_click() and a.device_delay() == 0
+    b.device_turn(SELECT, -1)  # leaving calibration ends both clicks
+    exchange(b, a)
+    assert not a.device_click() and not b.device_click()
+    b.device_button(OK)  # auto
+    assert not b.device_delay()
+    a.device_media(1)
+    exchange(a, b)
+    assert b.device_delay() == 6615
+    b.device_link(0)
+    b.device_hello()
+    assert not b.device_delay()
+    b.device_media(1)
+    assert b.device_delay() == 6615
+    saved = FLASH()
+    b.device_flash(saved)
+    c = device(folder, libs[1], "monitor-reboot", True, saved)
+    assert not c.device_delay() and not c.device_click()
+    c.device_media(1)
+    assert c.device_delay() == 6615
+    c.device_media(0)
+    c.device_rx(b"H\x01\x01\x43", 4)
+    assert c.device_time_only() and c.device_click() and c.device_delay() == 6615
+    c.device_rx(b"H\x01\x01", 3)
+    assert not c.device_time_only() and not c.device_click() and not c.device_delay()
+    print("Monitor alignment: panel, bounds, peer headset, calibration, disconnect, time sync and reboot passed")
 
 
 def native_knob_conflict(folder, libs):
@@ -160,10 +213,10 @@ def home_navigation(folder, libraries):
 
     def session_row(dev):
         assert dev.panel_menu() == 1
-        select_row(dev, b"BLUETOOTH", 11)
+        select_row(dev, b"BLUETOOTH")
         dev.device_button(OK)
         assert dev.panel_menu() == 3
-        select_row(dev, b"SESSION", 8)
+        select_row(dev, b"SESSION")
 
     settings = []
     rows = (b"COLOR", b"SPEAKER EQ", b"USB LEVEL", b"PERFORM", b"ZOOM", b"ACCEL",
@@ -831,9 +884,9 @@ def automatic_checkpoint_panel(folder, libs):
     offline.device_panel()
     offline.device_button_state(HOME, 0)
     assert offline.panel_menu() == 1 and not offline.device_radio_on(), (offline.panel_menu(), offline.device_radio_on())
-    select_row(offline, b"BLUETOOTH", 11)
+    select_row(offline, b"BLUETOOTH")
     offline.device_button(OK)
-    select_row(offline, b"RECOVERY", 10)
+    select_row(offline, b"RECOVERY")
     before_offline = project_objects(offline)
     offline.device_button(OK)
     assert offline.panel_menu() == 4
@@ -1251,11 +1304,11 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
         second.replica_test_patch(47)
     first.replica_test_patch(22)
     assert first.device_speaker_mode() == second.device_speaker_mode() == 0
-    select_row(first, b"BT VOL", 12)
+    select_row(first, b"BT VOL")
     first.device_turn(K1, 1)
     assert first.device_volume_turns() == 1 and second.device_volume_turns() == 0
     assert first.device_speaker_mode() == second.device_speaker_mode() == 0
-    select_row(first, b"SPEAKER", 12)
+    select_row(first, b"SPEAKER")
     first.device_button(OK)
     assert first.device_speaker_mode() == 1 and second.device_speaker_mode() == 0
     first.device_turn(K1, -1)
@@ -1274,7 +1327,7 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
     writes = second.flash_ops()
     assert second.device_save_digital_only() and second.flash_ops() == writes
     assert first.device_speaker_mode() == 1 and second.device_speaker_mode() == 2
-    select_row(first, b"SESSION", 12)
+    select_row(first, b"SESSION")
     bonds = [(C.c_uint8 * 32)(*[seed+i for i in range(32)]) for seed in (12, 72)]
     for dev, bond in zip((first, second), bonds):
         assert dev.device_bond(0, bond, 1) == 32
@@ -1428,6 +1481,7 @@ if __name__ == "__main__":
             recovery_checkpoint_storage(folder, libs[0])
             automatic_checkpoint_panel(folder, libs)
             raise SystemExit(0)
+        monitor_alignment(folder, libs)
         automatic_session_restore(folder, libs)
         if args.restore_only:
             raise SystemExit(0)
