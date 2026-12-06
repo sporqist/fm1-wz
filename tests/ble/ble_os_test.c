@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <string.h>
 static uint32_t test_ms;
+#if FELUCCA_HEADPHONE_AUDIO
+#define FM1_TICKS_PER_US 24u
+static uint32_t fm1_ticks(void) { return test_ms * 1000u * FM1_TICKS_PER_US; }
+#endif
 uint32_t ble_os_now_ms(void) { return test_ms; }
 static unsigned irq_enabled = 1;
 static void (*pending_irq)(void);
@@ -76,6 +80,16 @@ static void waiter(void *p)                     /* waits on the semaphore with a
 static int fired;
 static void tick(void *p) { (void)p; fired++; }
 static void hog(void *p) { (void)p; for (;;) os_time_dly(0); }   /* yields without sleeping */
+#if FELUCCA_HEADPHONE_AUDIO
+static void slow_task(void *p)
+{
+    for (;;) {
+        ++*(unsigned *)p;
+        test_ms += 2;
+        os_time_dly(0);
+    }
+}
+#endif
 static uint8_t mtx[BLE_SDK_OS_SEM_SIZE], core_sem[BLE_SDK_OS_SEM_SIZE];
 static int mtx_got;
 static int pairing_lock_step;
@@ -332,12 +346,31 @@ int main(void)
         task_create(checkpoint_job, &task, "btstack");
         test_ms += 10;
         uint32_t before = test_ms;
-        unsigned ran = ble_os_service(1000);
+        unsigned ran = ble_os_service(20000);
         CHECK(ran == 1 && direct.checkpoints == 1 && fallback.checkpoints == 2 && task.checkpoints == 3 &&
               direct.ms == before && fallback.ms == before + 6 && task.ms == before + 12 && !checkpoints_in_task,
               "checkpoint precedes direct timers and ready tasks with fresh time on the core");
         CHECK(!ble_os_service(1000) && checkpoints == 3, "idle scheduler does not call the checkpoint");
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    {
+        unsigned calls[3] = {0};
+        checkpoint_observation_t a = {0}, b = {0};
+        ble_os_init(heap, sizeof heap);
+        test_ms = UINT32_MAX - 1u;
+        sys_timeout_add(&a, checkpoint_job, 0);
+        sys_timeout_add(&b, checkpoint_job, 0);
+        task_create(slow_task, &calls[0], "app_core");
+        task_create(slow_task, &calls[1], "btctrler");
+        task_create(slow_task, &calls[2], "btstack");
+        CHECK(ble_os_service(1500) == 1 && a.checkpoints && !b.checkpoints,
+              "late timer yields without dropping a pending timer across wrap");
+        for (unsigned i = 1; i < 6; ++i)
+            CHECK(ble_os_service(1500) == 1, "streaming slice stops after a slow dispatch");
+        CHECK(b.checkpoints && calls[0] == 2 && calls[1] == 2 && calls[2] == 2,
+              "timer and all three ready tasks progress across short slices");
+    }
+#endif
     printf(fails ? "ble_os: %d FAILED\n" : "ble_os: all checks passed\n", fails);
     return fails != 0;
 }

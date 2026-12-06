@@ -1197,10 +1197,13 @@ static void graph_scope(void)
 {
     cv_oy = 0;
     cv_wz_background(132, 8);
-    if (neon_theme())
-        for (int32_t y = SCOPE_CY - 48; y <= SCOPE_CY + 48; y += 16)
-            for (int32_t col = 8; col < 238; col += 16)
+    if (neon_theme()) {
+        int left = cv_wx + ((8 - cv_wx) & 15);
+        int top = cv_wy + ((SCOPE_CY - cv_wy) & 15);
+        for (int y = top; y < cv_wy + (int)cv_h; y += 16)
+            for (int col = left; col < cv_wx + (int)cv_w; col += 16)
                 cv_pset(col, y, NEON_ACCENTS.edge);
+    }
     if (cv_wy <= SCOPE_CY && (int)cv_h + cv_wy > SCOPE_CY)
         cv_hdot(clamp((cv_wx + 1) & ~1, 2, 238), clamp(cv_wx + (int)cv_w - 1, 1, 237),
                 SCOPE_CY, neon_theme() ? NEON_ACCENTS.edge : C_INK);
@@ -1262,15 +1265,16 @@ static void graph_slots(void)
 
 /* TRACKS mixer: one 15 px row per track: number (+ REC-armed dot), model, the 16 steps of the bank
  * its playhead is in (stopped: the first bank; the selected track: the bank STEP shows), and the
- * level fader over the output meter (MUTE when muted). A row redraws whole when its body (all but the level, the
- * meter and the playhead) changes; else only the level cell, the meter's mark (old to new) and the playhead's cells. */
+ * level fader over the output meter (MUTE when muted). Cache the visible cells separately from the row label so
+ * crossing into a new bank only redraws the steps whose appearance changes. */
 #define MX_RH 14u
 #define MX_ROW_Y(r) (Y_GRAPH + 4u + (r) * MX_RH)
 #define MX_CELL_X(k) (62u + (k) * 8u + (k) / 4u * 3u)   /* 16 cells of 6 px, a gap per beat */
 #define MX_LX 203                                       /* level: fader + meter */
 #define MX_LW 34
 static struct {
-    uint32_t sig[NTRK];          /* the body shown */
+    uint32_t cells[NTRK];        /* low bits: gates; high bits: accents, or absent cells when the gate is off */
+    uint16_t label[NTRK];        /* model, selection and REC dot */
     uint8_t meter[NTRK];
     uint8_t lvl[NTRK];           /* the level cell shown: the level + 1, 0 MUTE */
     uint8_t mk[NTRK];            /* the meter's mark shown: its x in the fader + 1, 0 none */
@@ -1288,8 +1292,39 @@ static int32_t meter_px(int32_t a)                   /* |sample| (Q15) -> px, 6 
     return clamp((v - 48) * MX_LW / 80, 0, MX_LW);
 }
 
-/* row c in the canvas (or a window of it): bank's steps, the playhead in cell ph - 1 (0: none), the meter mx.meter */
-static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint32_t gates)
+static uint32_t mix_cells(const track_t *t, unsigned bank, unsigned count, uint32_t gates)
+{
+    uint32_t cells = 0xffff0000u << count;
+    for (unsigned k = 0; k < count; ++k) {
+        step_t s = view_step(t, bank * 16u + k);
+        unsigned on = gates == UINT32_MAX ? s.on : (gates >> k) & 1u;
+        if (on) {
+            cells |= 1u << k;
+            if (s.on && s.acc) cells |= 1u << (16u + k);
+        }
+    }
+    return cells;
+}
+
+/* A gate, accent or length change affects rows 1..11 of its cell. The
+ * underline has its own windows, even when a bank change erases a cell. */
+static void mix_changed_cells(uint32_t diff)
+{
+    uint32_t changed = (diff | (diff >> 16)) & 0xffffu;
+    for (unsigned k = 0; changed; ++k, changed >>= 1) {
+        if (!(changed & 1u)) continue;
+        unsigned first = MX_CELL_X(k);
+        while (changed & 2u) {
+            ++k;
+            changed >>= 1;
+        }
+        rg_add(first, 1, MX_CELL_X(k) + 6u - first, 11);
+    }
+}
+
+/* Draw the same snapshot used to plan the windows, even if a DMA yield
+ * between them crossed a pattern or song boundary. */
+static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
 {
     /* A moving playhead invalidates only its two underline cells. */
     if (cv_wy == 12 && cv_h == 2 && cv_wx >= (int32_t)MX_CELL_X(0) && cv_wx + (int32_t)cv_w <= MX_LX) {
@@ -1305,7 +1340,7 @@ static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint
     int32_t lw;
     cv_rect(0, 0, 1, MX_RH, C_INK);
     cv_rect(239, 0, 1, MX_RH, C_INK);
-    if (cv_wx < MX_LX) {
+    if (cv_wx < (int32_t)MX_CELL_X(0)) {
         const char *mn = N_MODEL[(uint32_t)t->p[P_MODEL] % NMODELS];
         if (sel)                                      /* the cursor: number + model inverted */
             cv_rect(2, 0, 20 + md_text_w(&MD_F3, 2, mn), 13, accent);
@@ -1317,21 +1352,19 @@ static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint
                 cv_frame(12, 5, 4, 4, pen);
         }
         md_text(18, 2, &MD_F3, 2, mn, pen);
+    }
+    if (cv_wx < MX_LX) {
         for (k = 0; k < count; k++) {                 /* the bank's steps: an accent tall, a step short, dithered
                                                        * when muted; none a baseline; the playhead underlined */
-            uint32_t si = bank * 16u + k;
             int32_t x = (int32_t)MX_CELL_X(k);
-            step_t sv = view_step(t, si);
-            if (gates != UINT32_MAX) {
-                sv.acc &= sv.on;
-                sv.on = (uint8_t)((gates >> k) & 1u);
-            }
-            const step_t *st = &sv;
-            if (st->on) {
+            if (x >= cv_wx + (int32_t)cv_w) break;
+            if (x + 6 <= cv_wx) continue;
+            if (mx.cells[c] & (1u << k)) {
+                int accented = (mx.cells[c] >> (16u + k)) & 1u;
                 if (mute)
-                    cv_dither(x, st->acc ? 1 : 4, 6, st->acc ? 11 : 7, accent);
+                    cv_dither(x, accented ? 1 : 4, 6, accented ? 11 : 7, accent);
                 else
-                    cv_rect(x, st->acc ? 1 : 4, 6, st->acc ? 10 : 7, accent);
+                    cv_rect(x, accented ? 1 : 4, 6, accented ? 10 : 7, accent);
             } else {
                 cv_rect(x, 10, 6, 1, C_INK);
             }
@@ -1347,7 +1380,10 @@ static void mix_row(uint32_t c, uint32_t bank, uint32_t ph, uint32_t count, uint
                                                    * 1 px mark (BG on the bar, ink past it) */
         lw = (int32_t)lvl * (MX_LW - 2) / 127;
         cv_frame(MX_LX, 1, MX_LW, 11, C_INK);
-        cv_dither(MX_LX + 1, 2, MX_LW - 2, 9, C_INK);
+        int32_t x0 = MX_LX + 1 + lw, x1 = cv_wx + (int32_t)cv_w;
+        if (x0 < cv_wx) x0 = cv_wx;
+        if (x1 > MX_LX + MX_LW - 1) x1 = MX_LX + MX_LW - 1;
+        if (x1 > x0) cv_dither(x0, 2, x1 - x0, 9, C_INK);
         cv_rect(MX_LX + 1, 2, lw, 9, accent);
         if (mx.meter[c]) {
             int32_t px = mx.meter[c] * (MX_LW - 2) / MX_LW;
@@ -1383,7 +1419,7 @@ static void draw_mix(void)
 #endif
         track_t *t = &trk[c];
         uint32_t sel = c == song.sel, lvl = (uint32_t)t->p[P_LEVEL] & 127u, mute = !lvl || trk_silent(t);
-        uint32_t arm = (song.rec >> c) & 1u, len = view_len(t), bank, sig, vi, ph, lv, mk;
+        uint32_t arm = (song.rec >> c) & 1u, len = view_len(t), bank, vi, ph, lv, mk;
         int32_t m = mute ? 0 : meter_px(t->peak);
         t->peak = 0;
         if (m < mx.meter[c] - 1)
@@ -1406,19 +1442,24 @@ static void draw_mix(void)
         ph = song.playing && vi >= bank * 16u && vi < bank * 16u + count ? vi - bank * 16u + 1u : 0u;
         lv = mute ? 0u : lvl + 1u;
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;
-        sig = 1u + sel + arm * 2u + mute * 4u + (uint32_t)song.playing * 8u + bank * 65536u +
-              (uint32_t)t->p[P_MODEL] * 7919u + steps_hash(t) * 131u;
-        if (gates != UINT32_MAX)
-            sig ^= (gates | count << 16) * 2654435761u;
+        uint32_t cells = mix_cells(t, bank, count, gates);
+        uint16_t label = (uint16_t)((unsigned)t->p[P_MODEL] << 3 | (arm && song.playing) << 2 | arm << 1 | sel);
         rg_region(0, (int32_t)MX_ROW_Y(c), 240, MX_RH);
-        if (ui.force || sig != mx.sig[c]) {
+        if (ui.force || !!lv != !!mx.lvl[c]) {
             rg_whole();
         } else {
+            if (label != mx.label[c]) rg_add(0, 0, MX_CELL_X(0), MX_RH);
+            mix_changed_cells(cells ^ mx.cells[c]);
             if (lv != mx.lvl[c])                       /* the level cell (the fader, MUTE) */
                 rg_add(MX_LX, 1, 239 - MX_LX, 11);
-            else if (mk != mx.mk[c]) {                /* the mark alone: from its old place to the new */
-                int32_t a = (int32_t)(mk ? mk : mx.mk[c]), z = (int32_t)(mx.mk[c] ? mx.mk[c] : mk);
-                rg_add(MX_LX + (a < z ? a : z), 2, (a < z ? z - a : a - z) + 1, 9);
+            else if (mk != mx.mk[c]) {
+                unsigned old = mx.mk[c];
+                if (old && mk && (old + 1u == mk || mk + 1u == old))
+                    rg_add(MX_LX + (old < mk ? old : mk), 2, 2, 9); /* decay: one LCD window */
+                else {
+                    if (old) rg_add(MX_LX + old, 2, 1, 9);
+                    if (mk) rg_add(MX_LX + mk, 2, 1, 9);
+                }
             }
             if (ph != mx.ph[c]) {                     /* the playhead: its old cell and its new */
                 if (mx.ph[c])
@@ -1428,13 +1469,14 @@ static void draw_mix(void)
             }
             rg_damaged();
         }
-        mx.sig[c] = sig;
+        mx.cells[c] = cells;
+        mx.label[c] = label;
         mx.lvl[c] = (uint8_t)lv;
         mx.mk[c] = (uint8_t)mk;
         mx.ph[c] = (uint8_t)ph;
         for (i = 0; i < rg.n; i++) {
             rg_win(i, MX_ROW_Y(c), C_BG);
-            mix_row(c, bank, ph, count, gates);
+            mix_row(c, ph, count);
             cv_blit(0, MX_ROW_Y(c));
         }
     }
@@ -2332,8 +2374,10 @@ static void draw_scope(uint32_t sig, int fresh)
     if (partial) {
         ui.graph_sig = sig;
         rg_region(0, 69, 240, 112);
-        for (int x = 0; x < SCOPE_WIDTH; x += 16) {
-            int end = clamp(x+16, 0, SCOPE_WIDTH);
+        enum { STRIP = 6 };
+        _Static_assert(STRIP * RG_WIN >= SCOPE_WIDTH, "scope windows fit without popup exclusions");
+        for (int x = 0; x < SCOPE_WIDTH; x += STRIP) {
+            int end = clamp(x+STRIP, 0, SCOPE_WIDTH);
             int lo = 112, hi = 0, changed = 0;
             for (int i = x ? x-1 : 0; i < SCOPE_WIDTH && i <= end; ++i) {
                 int old_y = before[i], new_y = scope_trace[i];
@@ -2343,8 +2387,22 @@ static void draw_scope(uint32_t sig, int fresh)
                 if (old_y > hi) hi = old_y;
                 if (new_y > hi) hi = new_y;
             }
-            if (changed)
-                rg_add(SCOPE_LEFT+x, lo, end-x, hi-lo+1);
+            if (!changed) continue;
+            /* Join neighbouring strips when filling the gap costs less
+             * than another LCD window and another pass over the artwork. */
+            if (rg.n) {
+                rc_t *p = &rg.win[rg.n-1];
+                int y = p->y < lo ? p->y : lo;
+                int bottom = p->y + p->h > hi ? p->y + p->h : hi+1;
+                int w = SCOPE_LEFT + end - p->x;
+                if (w * (bottom-y) <= p->w * p->h + (end-x) * (hi-lo+1) + 24) {
+                    p->w = w;
+                    p->y = y;
+                    p->h = bottom-y;
+                    continue;
+                }
+            }
+            rg_add(SCOPE_LEFT+x, lo, end-x, hi-lo+1);
         }
     } else {
         rg_plan(&ui.graph_sig, sig, 0, 69, 240, 112);

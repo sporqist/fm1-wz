@@ -17,6 +17,7 @@ typedef struct {               /* 1-bit Machinedrum-style font (assets/fonts/md_
  * instrument screen draws from at most sixteen inks. Expand only rows about
  * to be sent over SPI, preserving the original RGB565 values. */
 static uint8_t cv_px[(CV_MAX + 1) / 2] __attribute__((section(".pool")));
+static uint16_t cv_stage[240] __attribute__((section(".pool")));
 static uint16_t cv_palette[16];
 static unsigned cv_colours, cv_last;
 #else
@@ -145,7 +146,9 @@ static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
     uint16_t sb = swap16(bg);
     if (w * h > CV_MAX)
         h = CV_MAX / w;
-    lcd_sync();                     /* the last blit may still read cv_px */
+#if !FELUCCA_HEADPHONE_AUDIO
+    lcd_sync();                     /* only direct RGB565 DMA reads cv_px */
+#endif
     cv_w = w;
     cv_h = h;
     cv_sy = 0;
@@ -181,22 +184,25 @@ static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
     if (!cv_w || r0 >= cv_h)
         return;
     lcd_window(x, y + r0, x + cv_w - 1u, y + cv_h - 1u);
+    /* lcd_window drains the previous window. Expand the next chunk while
+     * DMA reads its neighbour. lcd_data waits before starting a new DMA. */
+    uint16_t *dst = lcd_fillbuf;
     for (unsigned i = r0 * cv_w, end = cv_h * cv_w; i < end;) {
         unsigned n = end - i < 240u ? end - i : 240u;
-        lcd_sync();
         unsigned j = 0;
         if (i & 1u) {
-            lcd_fillbuf[0] = cv_pixel(i);
+            dst[0] = cv_pixel(i);
             j = 1;
         }
         for (; j + 1 < n; j += 2) {
             unsigned pair = cv_px[(i + j) >> 1];
-            lcd_fillbuf[j] = cv_palette[pair & 15u];
-            lcd_fillbuf[j + 1] = cv_palette[pair >> 4];
+            dst[j] = cv_palette[pair & 15u];
+            dst[j + 1] = cv_palette[pair >> 4];
         }
         if (j < n)
-            lcd_fillbuf[j] = cv_pixel(i + j);
-        lcd_data(lcd_fillbuf, n * 2u);
+            dst[j] = cv_pixel(i + j);
+        lcd_data(dst, n * 2u);
+        dst = dst == lcd_fillbuf ? cv_stage : lcd_fillbuf;
         ble_headphone_render_yield();
         i += n;
     }
@@ -230,6 +236,7 @@ static void cv_mark(int x, int y, const uint8_t *bits, int stride, int height, u
     x -= cv_wx;
     y += cv_oy - cv_wy;
     int right = (int)cv_w - x, bottom = (int)cv_h - y;
+    if (right <= 0 || x <= -stride * 8 || bottom <= 0 || y <= -height) return;
     if (right > stride * 8) right = stride * 8;
     if (bottom > height) bottom = height;
     uint16_t pen = cv_pen(ink);

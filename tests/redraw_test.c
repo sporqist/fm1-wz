@@ -501,12 +501,78 @@ static void scope_updates(void)
     }
 }
 
+static void tracks_bank_updates(void)
+{
+    ui_host_init();
+    home_tracks();
+    song.playing = 1;
+    rg.dmg.w = rg.nex = 0;
+    for (unsigned k = 0; k < NTRK; ++k) {
+        track_t *t = &trk[k];
+        t->p[P_SRC] = 0;
+        t->p[P_SLEN] = 64;
+        t->seq_idx = 15;
+        memset(t->step, 0, sizeof t->step);
+        t->step[0].on = t->step[16].on = 1;
+    }
+    ui.force = 1;
+    draw_mix();
+    ui.force = 0;
+    unsigned before = host_blit_px;
+    for (unsigned k = 0; k < NTRK; ++k) trk[k].seq_idx = 16;
+    draw_mix();
+    printf("     TRACKS matching bank crossing: %u px\n", host_blit_px - before);
+    check("identical banks transfer only the moving underlines", host_blit_px - before == 24u * NTRK);
+    before = host_blit_px;
+    for (unsigned k = 0; k < NTRK; ++k) trk[k].step[45].on = 1;
+    draw_mix();
+    check("hidden bank edits leave all visible rows intact", host_blit_px == before);
+    before = host_blit_px;
+    for (unsigned k = 0; k < NTRK; ++k) trk[k].step[16].acc = 1;
+    draw_mix();
+    printf("     TRACKS eight simultaneous accents: %u px\n", host_blit_px - before);
+    check("accent changes touch only their cells", host_blit_px - before <= 6u * 11u * NTRK);
+    memcpy(fb_inc, fb, sizeof fb);
+    ui.force = 1;
+    draw_mix();
+    check("incremental bank and accent drawing matches a full repaint", !memcmp(fb_inc, fb, sizeof fb));
+    /* Exercise the label boundary, clipped last banks, muted dither and
+     * both sides of the level bar as the meter moves from left to right. */
+    int exact = 1;
+    for (unsigned i = 0; i < 16; ++i) {
+        int16_t peak = (int16_t)(96u + i * 2100u);
+        song.sel = i % NTRK;
+        song.rec = 1u << ((i + 1u) % NTRK);
+        for (unsigned k = 0; k < NTRK; ++k) {
+            track_t *t = &trk[k];
+            t->p[P_MODEL] = (i * NTRK + k) % NMODELS;
+            t->p[P_SLEN] = 17 + i;
+            t->p[P_LEVEL] = 13 * (k + 1);
+            t->p[P_MUTE] = k == 3;
+            t->seq_idx = 16 + i;
+            t->step[16 + i].on = 1;
+            t->peak = peak;
+        }
+        ui.force = 0;
+        draw_mix();
+        memcpy(fb_inc, fb, sizeof fb);
+        for (unsigned k = 0; k < NTRK; ++k) trk[k].peak = peak;
+        ui.force = 1;
+        draw_mix();
+        if (memcmp(fb_inc, fb, sizeof fb)) exact = 0;
+    }
+    check("TRACKS labels, short banks and moving meters match full repaints", exact);
+    ui.force = 0;
+    song.playing = 0;
+}
+
 int main(void)
 {
     st_t s;
     uint32_t i;
     fr_t f;
 
+    tracks_bank_updates();
     scope_updates();
     lock_turn_partial();
     sound_plot_partial();

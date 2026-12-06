@@ -93,8 +93,36 @@ static uint32_t headphone_stream(enum headphone_schedule schedule, unsigned *fra
     return hash;
 }
 
+static void test_high_rate_packets(void)
+{
+    uint8_t setup[] = {0,0,0,0,SBC_FREQ_44K1,3,1,SBC_MODE_JOINT_STEREO,0,53};
+    uint8_t packet[700];
+    int32_t pcm[256 * 2];
+    int16_t left[128], right[128];
+    sbc_t decoder;
+    struct sbc_frame parsed;
+    int size;
+    assert(!a2dp_sbc_encoder_init(setup));
+    sbc_reset(&decoder);
+    for (unsigned half = 0; half < 512; ++half) {
+        for (unsigned i = 0; i < 512; ++i)
+            pcm[i] = (int)((i * 331 + half) % 12000) - 6000;
+        headphone_audio_tap(pcm, 256);
+        headphone_audio_service();
+        int n = a2dp_sbc_encoder_get_data(packet, sizeof packet, &size);
+        assert(size == 119 && n == ((half & 1) ? 476 : 0));
+        for (int i = 0; i < n; i += size) {
+            assert(!sbc_decode(&decoder, packet+i, size, &parsed, left, 1, right, 1));
+            assert(parsed.freq == SBC_FREQ_44K1 && parsed.bitpool == 53);
+        }
+    }
+    assert(headphone_audio_packets() == 256);
+    assert(!a2dp_sbc_encoder_init(NULL));
+}
+
 static void test_headphone_audio(void)
 {
+    test_high_rate_packets();
     uint8_t setup[16] = {0}; /* flags, frequency, blocks, subbands, mode, allocation, bitpool, endian */
     uint8_t packet[700];
     int32_t dac[2 * CTL];

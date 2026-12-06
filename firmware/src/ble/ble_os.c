@@ -20,6 +20,9 @@
                                                     * (SDK demo_ble task_info_table); a 4th slot's 2.5 KB went to the heap */
 #define QWORDS 96                                  /* message words per task queue */
 #define NTIMER 16
+#if FELUCCA_HEADPHONE_AUDIO
+static uint8_t next_timer, next_task;
+#endif
 #define STACK_WORDS BLE_STACK_WORDS
 
 typedef struct {
@@ -75,6 +78,9 @@ void ble_os_init(uint8_t *heap, uint32_t heap_len)
     for (i = 0; i < NTIMER; i++)
         timers[i].used = 0;
     cur = -1;
+#if FELUCCA_HEADPHONE_AUDIO
+    next_timer = next_task = 0;
+#endif
 }
 
 void *ble_malloc(unsigned int n)
@@ -514,10 +520,18 @@ int sys_timer_modify(unsigned short id, unsigned int msec)
     return 0;
 }
 
-static uint32_t run_timers(void)
+static void run_timers(uint32_t start, uint32_t budget)
 {
-    uint32_t i, checkpoint_ticks = 0, now = ble_os_now_ms();
-    for (i = 0; i < NTIMER; i++) {
+    uint32_t now = ble_os_now_ms();
+    (void)start;
+    (void)budget;
+    for (unsigned slot = 0; slot < NTIMER; slot++) {
+#if FELUCCA_HEADPHONE_AUDIO
+        unsigned i = next_timer;
+        next_timer = (i + 1u) % NTIMER;
+#else
+        unsigned i = slot;
+#endif
         tmr_t *t = &timers[i];
         if (t->used && (int32_t)(now - t->due) >= 0) {
             void (*fn)(void *) = t->fn;
@@ -535,11 +549,14 @@ static uint32_t run_timers(void)
                 if (os_taskq_post_type(task, BLE_SDK_Q_CALLBACK, 3, w) != 14)
                     continue;
             }
-            checkpoint_ticks += BLE_OS_CHECKPOINT(ble_os_now_ms());
+            (void)BLE_OS_CHECKPOINT(ble_os_now_ms());
             fn(priv);                              /* a timer without a task runs on the core */
+#if FELUCCA_HEADPHONE_AUDIO
+            if (fm1_ticks() - start >= budget)
+                break; /* Leave the next timer pending. Give one ready task a turn below. */
+#endif
         }
     }
-    return checkpoint_ticks;
 }
 
 /* ---- the scheduler, called from the core's main loop ---- */
@@ -551,16 +568,25 @@ uint32_t ble_os_service(uint32_t budget_us)
     uint32_t ran = 0, progress = 1;
 #ifdef BLE_OS_HOST
     uint32_t switches = 0;
+#endif
+#if defined(BLE_OS_HOST) && !FELUCCA_HEADPHONE_AUDIO
     (void)budget_us;
-    run_timers();
+    run_timers(0, 0);
 #else
-    uint32_t t0 = fm1_ticks();
-    t0 += run_timers();                            /* keep the SDK's budget for timers and tasks */
+    uint32_t t0 = fm1_ticks(), budget = budget_us * FM1_TICKS_PER_US;
+    run_timers(t0, budget);
 #endif
     while (progress) {
-        int i;
         progress = 0;
-        for (i = 0; i < NTASK; i++) {
+        for (int slot = 0; slot < NTASK; slot++) {
+#if FELUCCA_HEADPHONE_AUDIO
+            /* Rotate after a short slice so a busy controller cannot
+             * repeatedly take the stack's turn. Include encoder time. */
+            int i = next_task;
+            next_task = i + 1 == NTASK ? 0 : i + 1;
+#else
+            int i = slot;
+#endif
             task_t *t = &tasks[i];
             uint32_t now = ble_os_now_ms();
             if (!t->name)
@@ -571,11 +597,7 @@ uint32_t ble_os_service(uint32_t budget_us)
             }
             if (!t->ready && !(t->waiting_q && q_used(t)))
                 continue;
-#ifdef BLE_OS_HOST
             (void)BLE_OS_CHECKPOINT(now);
-#else
-            t0 += BLE_OS_CHECKPOINT(now);
-#endif
 #if defined(BLE_OS_HOST) || (defined(BLE_CONSOLE) && !BLE_CONSOLE)
             run(i);
 #else
@@ -592,8 +614,9 @@ uint32_t ble_os_service(uint32_t budget_us)
 #ifdef BLE_OS_HOST
             if (++switches >= BLE_OS_HOST_SWITCHES)
                 return ran;
-#else
-            if (fm1_ticks() - t0 >= budget_us * FM1_TICKS_PER_US)
+#endif
+#if !defined(BLE_OS_HOST) || FELUCCA_HEADPHONE_AUDIO
+            if (fm1_ticks() - t0 >= budget)
                 return ran;
 #endif
         }

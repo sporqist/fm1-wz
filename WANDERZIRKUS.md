@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ17 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ18 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz17/Wanderzirkus-FM1-WZ17.fwsc
+python tools/fm1_install.py build/headphone-session-wz18/Wanderzirkus-FM1-WZ18.fwsc
 ```
 
-WZ17 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ18 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -123,6 +123,10 @@ To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **S
 
 ### Hardware playback and sync
 
+WZ18 keeps the negotiated SBC rate and bitpool. For frames over 100 bytes the FM-1 limits the audio payload to 498 bytes, leaving room for up to 14 bytes of media headers within 512 bytes. With the WH-1000XM5's 119-byte frames, the packetizer waits for four complete frames (512 stereo samples). A native test decodes 256 of these packets. STREAMING indicates that the stack is consuming packets. Only a listening test verifies sound at the headset.
+
+In a 30-second WZ18 run on slot A at 140 BPM, TRACKS averaged 49.3 UI loops/s on the streaming host and 56.9 on the guest. Each logged three late audio halves and 52 voice-shedding requests. The host handed off 2,585 packets with no additional dropped PCM frames during that window. Its drop counter had already recorded 2,048 frames earlier. A local capture decoded as nonzero 44.1 kHz joint stereo, but the listener heard silence on the WH-1000XM5. Headset playback remains unresolved.
+
 On a WZ17 pair playing slot A at 142 BPM, the host streamed to a headset and the guest had no headset connected. The eight tracks and musical settings matched. Both advanced 95 steps in about ten seconds. UI loops averaged 42 Hz on the host and 57 Hz on the guest. The host recorded one late audio half in this interval. These are short observations, not guarantees of frame rate or headphone latency.
 
 WZ17 uses the shared beat for the PLAY light and takes one snapshot of all eight TRACKS cursors before painting. Routine clock corrections change a 32-frame block's sequencer advance by at most one sample. A late start or a gap of at least 192 presentation frames can trigger faster catch-up. The paired simulator checks the limit under alternating interrupt delays and verifies recovery after a 70 ms guest stall.
@@ -141,6 +145,8 @@ On WZ14, the same Pixel Buds and host played slot A at 140 BPM in two 48-second 
 
 ### Display and audio-render costs
 
+WZ18 alternates two 240-pixel transfer buffers so the CPU can prepare the next chunk during LCD DMA. The HOME test waveform averaged 4,146 pixels per update versus 6,231 on WZ17. In the eight-track test, switching banks with identical visible content moved 192 pixels instead of 26,880. The scheduler rotates through pending Bluetooth work and uses a 1.5 ms target while streaming. A single SDK callback can still exceed that target.
+
 In a 15.9-second WZ13 sample during shared playback, the guest averaged 56 UI frames/s. The median sampled audio-render load was 69% of the buffer deadline. Three of 2,748 audio buffers crossed a DMA boundary during rendering, and the overload protection requested voice shedding 29 times. A separate 2,048-buffer profile put the longest render at 5.625 ms against a 5.805 ms budget. In that project, track 5 and track 1 inserts had the highest average cost among the measured stages.
 
 The display regression compares partial updates with a full repaint pixel by pixel. A K909 knob turn on the first SOUND page now transfers an average of 3,630 pixels per frame, down from 32,192. An update of the TRACKS playhead averages 118 pixels, or 261 with all eight meters moving. WZ14 could transfer 28,496 pixels in one HOME frame. WZ15 considers a new scope trace every available UI frame and redraws only the strips that changed. In a moving-wave regression, the scope itself transferred an average of 6,231 pixels per update and a maximum of 10,816, compared with 26,880 for a full scope repaint. A stationary trace transferred zero pixels. Each incremental frame matched a full redraw in the NEON and Wanderzirkus themes.
@@ -155,7 +161,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ17 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ18 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -165,7 +171,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ17 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ18 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package

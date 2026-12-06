@@ -108,24 +108,32 @@ static int encode_one(unsigned write)
 {
     unsigned need = frame_samples;
     if (rate != MIX_RATE) {
-        need = (phase + (frame_samples - 1) * MIX_RATE) / rate + 2;
-        unsigned advance = (phase + frame_samples * MIX_RATE) / rate;
-        if (advance > need) need = advance;
+        /* Taking the later phase before division includes both inputs
+         * for the last output and every sample the cursor advances past. */
+        unsigned end = phase + frame_samples * MIX_RATE;
+        int extra = 2 * (int)rate - MIX_RATE;
+        need = (end + (extra > 0 ? (unsigned)extra : 0)) / rate;
     }
     if (write - pcm_read < need)
         return 0;
-    if (ENCODED_BYTES - (encoded_write - encoded_read) < frame_bytes) {
+    unsigned encoded_at = encoded_write, bytes = frame_bytes;
+    if (ENCODED_BYTES - (encoded_at - encoded_read) < bytes) {
         ++encoded_stalled;
         return 0;
     }
     int16_t pcm[SBC_MAX_SAMPLES][2];
     uint8_t frame[MAX_FRAME];
+    unsigned offset = encoded_at % ENCODED_BYTES;
+    /* A contiguous frame can be encoded in place. The packetizer cannot
+     * see it until the write cursor advances. */
+    uint8_t *dst = offset + bytes <= ENCODED_BYTES ? buffers.encoded + offset : frame;
     read_pcm(pcm);
-    if (sbc_encode(&buffers.encoder, &pcm[0][0], 2, &pcm[0][1], 2, &format, frame, sizeof frame))
+    if (sbc_encode(&buffers.encoder, &pcm[0][0], 2, &pcm[0][1], 2, &format, dst, bytes))
         return 0;
-    for (unsigned i = 0; i < frame_bytes; i++)
-        buffers.encoded[(encoded_write + i) % ENCODED_BYTES] = frame[i];
-    encoded_write += frame_bytes;
+    if (dst == frame)
+        for (unsigned i = 0; i < bytes; i++)
+            buffers.encoded[(offset + i) % ENCODED_BYTES] = frame[i];
+    encoded_write = encoded_at + bytes;
     return 1;
 }
 
@@ -170,6 +178,11 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
      * times this packet's frame count times 128. For a negotiated MTU,
      * wait for a complete packet so an early pull cannot rewind the clock. */
     unsigned bytes = capacity < ENCODED_BYTES ? capacity : ENCODED_BYTES;
+    /* High bitrate sinks like the XM5 negotiate 119-byte stereo frames.
+     * Four fit in 512 bytes with the 14-byte media header, and correspond
+     * to exactly two DAC halves. Preserve the negotiated codec and rate. */
+    if (frame_bytes > 100 && bytes > 498)
+        bytes = 498;
     if (bytes > 15 * frame_bytes)
         bytes = 15 * frame_bytes; /* Four bits for frame count in an SBC media payload. */
     bytes -= bytes % frame_bytes;

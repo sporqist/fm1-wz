@@ -22,7 +22,7 @@ import gen_tables
 import pack_factory_samples
 
 
-EDITION = "WZ17"
+EDITION = "WZ18"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -114,7 +114,8 @@ def measure(codec, sources, energy, package, audio_profile=False):
         unit_flags = [f for f in flags if f != "-flto"] if src == "felucca" else flags
         if src == "felucca":
             unit_flags += ["-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
-                           "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true"]
+                           "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true",
+                           "-mllvm", "-tail-merge-size=1"]
         else:
             unit_flags += ["-mllvm", "-enable-global-merge=false"]
         build.tc("cc", *unit_flags, *extra, "-c", build.FW / "src" / (src + ".c"), "-o", dest)
@@ -145,7 +146,7 @@ def measure(codec, sources, energy, package, audio_profile=False):
     tc = build.toolchain() / "pi32v2/bin"
     cmd = [tc / "ld", "--plugin", tc / "LLVMgold.so", "--plugin-opt=mcpu=r3", "--plugin-opt=-inline-threshold=-40",
            "--plugin-opt=-pi32v2-large-program=true", "--plugin-opt=-pi32v2-always-use-itblock=false",
-           "--plugin-opt=-pi32v2-enable-rep-memop=true",
+           "--plugin-opt=-pi32v2-enable-rep-memop=true", "--plugin-opt=-tail-merge-size=1",
            "--plugin-opt=-dont-used-symbol-list=" + ",".join(ble_libs.LOG_FUNCS), "--orphan-handling=error",
            "-e", "_start", "--gc-sections", "--wrap=memcpy", "-Map", OUT / "fit.map", "-T", linker,
            *(build.OUT / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")), *objects,

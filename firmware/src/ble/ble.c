@@ -107,10 +107,9 @@ static uint32_t ble_media_checkpoint(uint32_t now)
 {
     if (now - media_encoded_at < 5u || !headphone_audio_active())
         return 0;
-    uint32_t started = fm1_ticks();
     ble_media_encode(now);
     WZ_BT_MARK(WZ_BT_TASKS);
-    return fm1_ticks() - started;
+    return 0;
 }
 
 static void ble_media_service(uint32_t now, uint32_t radio_us)
@@ -127,7 +126,9 @@ static void ble_media_service(uint32_t now, uint32_t radio_us)
     headphone_audio_retry_wake(now);
     WZ_BT_MARK(WZ_BT_TASKS);
     uint32_t radio_at = active ? core_ms() : 0;
-    ble_os_service(radio_us);
+    /* While streaming, return to controls between short bursts of radio
+     * work. The LCD already supplies a tighter 1 ms budget. */
+    ble_os_service(active && radio_us > 1500u ? 1500u : radio_us);
     now = core_ms();
     if (active) {
         uint32_t radio_ms = now - radio_at;
