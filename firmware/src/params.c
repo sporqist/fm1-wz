@@ -140,7 +140,7 @@ static const param_desc_t GP[G_COUNT] = {
     [G_SYNC] = PE("SYNC", N_SYNC, 0),
     [G_ROUTE] = PE("ROUT", N_ROUTE, 0),
     [G_INFO] = PD("CPU", F_INT, 0, 0, 0),
-    [G_SLOT] = {"SLOT", F_ENUM, UNIT_NONE, 1, 4, 1, N_SLOT},
+    [G_SLOT] = PN("SLOT", F_ENUM, 1, 4, 1, N_SLOT, UNIT_NONE),
     [G_NAME] = PE("NAME", N_DASH, 0),
     [G_LOAD] = PE("LOAD", N_GO, 0),
     [G_SAVE] = PE("SAVE", N_GO, 0),
@@ -180,17 +180,16 @@ static const param_desc_t GP_ACT[8] = {PE("CLR*", N_GO, 0), PE("INIT*", N_GO, 0)
                                        PE("THRU", N_ONOFF, 0), PE("QUANT", N_QUANT, 0)};
 
 /* RESON STRCT on CHORD: the chord type, 0..127 split evenly over N_RCHORD (reson.c rs_chord) */
-static const param_desc_t RS_CHORD_DESC = {"CHORD", F_INT, UNIT_NONE, 0, 127, 0, N_RCHORD};
+static const param_desc_t RS_CHORD_DESC = PN("CHORD", F_INT, 0, 127, 0, N_RCHORD, UNIT_NONE);
 
 /* the INSERT's A B C as its TYPE names them (Skiff 1.3, from Felucca 1.5; insert.c): the drives, CRUSH, the swept
  * ones; OFF: TP's A B C */
-#define PU(l, f, df, n, u) {l, f, u, 0, 127, df, n}
 static const param_desc_t INS_DESC[3][3] = {
-    {PU("DRIVE", F_PCT, 64, 0, 0), PU("TONE", F_CUTOFF, 96, 0, 0), PU("LEVEL", F_DB, 96, 0, 0)},
-    {PU("BITS", F_INT, 64, N_IBITS, 0), PU("RATE", F_INT, 96, N_IRATE, UNIT_HZ), PU("LPF", F_CUTOFF, 96, 0, 0)},
-    {PU("RATE", F_LFOHZ, 64, 0, 0), PU("DEPTH", F_PCT, 96, 0, 0), PU("FDBK", F_PCT, 96, 0, 0)},
+    {PD("DRIVE", F_PCT, 0, 127, 64), PD("TONE", F_CUTOFF, 0, 127, 96), PD("LEVEL", F_DB, 0, 127, 96)},
+    {PN("BITS", F_INT, 0, 127, 64, N_IBITS, UNIT_NONE), PN("RATE", F_INT, 0, 127, 96, N_IRATE, UNIT_HZ),
+     PD("LPF", F_CUTOFF, 0, 127, 96)},
+    {PD("RATE", F_LFOHZ, 0, 127, 64), PD("DEPTH", F_PCT, 0, 127, 96), PD("FDBK", F_PCT, 0, 127, 96)},
 };
-#undef PU
 static const param_desc_t *ins_desc(int32_t type, uint32_t k)
 {
     if (type <= IT_OFF || type >= IT_N)
@@ -217,7 +216,8 @@ static const uint8_t DTIME_ORDER[15] = {9, 8, 7, 6, 11, 0, 12, 10, 1, 13, 4, 2, 
                                                                        * 1/4D 1/4 1/8D 4T 1/8 1/16D 8T 1/16 16T 1/32 32T */
 static const uint8_t *enum_order(const param_desc_t *d)
 {
-    return d->names == N_DIV ? DIV_ORDER : d->names == N_DTIME ? DTIME_ORDER : 0;
+    const char *const *names = param_names(d);
+    return names == N_DIV ? DIV_ORDER : names == N_DTIME ? DTIME_ORDER : 0;
 }
 static int32_t enum_rank(const param_desc_t *d, int32_t v)   /* v's place in the shown order (+ min): the gauges */
 {
@@ -267,7 +267,8 @@ static const char *lfo_dest_label(const track_t *t, int32_t dest)
     if (dest >= 11 && dest <= 18)
         return N_RDEST[dest - 11];
     d = track_desc(t, lfo_dest_param((uint32_t)clamp(dest, 1, 27)));
-    return d->label && d->label[0] != '-' ? d->label : "--";
+    const char *label = param_label(d);
+    return label && label[0] != '-' ? label : "--";
 }
 
 /* value string (<= 5 chars) and unit for a parameter value */
@@ -409,7 +410,7 @@ static void param_format_track(const track_t *track, const param_desc_t *d, int3
         *unit = "st";
         break;
     case F_ENUM:
-        str_cpy(val, d->names[v < d->min ? d->min : v > d->max ? d->max : v], 6);
+        str_cpy(val, param_names(d)[v < d->min ? d->min : v > d->max ? d->max : v], 6);
         if (param_unit(d))
             *unit = param_unit(d);
         break;
@@ -427,18 +428,20 @@ static void param_format_track(const track_t *track, const param_desc_t *d, int3
         fmt_int(val, v);
         *unit = "STEP";
         break;
-    default:
-        if (d->names) {                               /* F_INT with a 0-terminated name list: the range */
+    default: {
+        const char *const *names = param_names(d);
+        if (names) {                                  /* F_INT with a 0-terminated name list: the range */
             uint32_t k = 0;                           /* split evenly over the names (engine desc hooks) */
-            while (d->names[k])
+            while (names[k])
                 k++;
-            str_cpy(val, d->names[(uint32_t)(clamp(v, d->min, d->max) - d->min) * k / (uint32_t)(d->max - d->min + 1)], 6);
+            str_cpy(val, names[(uint32_t)(clamp(v, d->min, d->max) - d->min) * k / (uint32_t)(d->max - d->min + 1)], 6);
         } else {
             fmt_int(val, v);
         }
         if (param_unit(d))
             *unit = param_unit(d);
         break;
+    }
     }
 }
 

@@ -747,7 +747,7 @@ static void edit_param(uint32_t slot, int32_t steps)
         *vp = 0;                                      /* one detent arms, a second one within ~1.5 s acts */
         ui.arm = (uint8_t)id;
         ui.arm_t = 90;
-        ui_say("AGAIN: ", d->label);
+        ui_say("AGAIN: ", param_label(d));
         return;
     }
     ui.arm = 0;

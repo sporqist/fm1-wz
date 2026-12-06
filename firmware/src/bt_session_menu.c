@@ -243,7 +243,7 @@ static void ws_item(ws_cursor_t c, ws_item_t *x, uint32_t destination)
         }
         if (x->desc->fmt == F_CMKUP)
             x->identity ^= (unsigned)song.g[G_CTHR] * 65537u;
-        x->label = x->desc->label;
+        x->label = param_label(x->desc);
         x->v = global ? session_value(LIVE_GLOBAL, 0, id, song.g[id]) :
                         session_value(LIVE_KNOB, c.track, id, motion_rest(c.track, id));
         if (x->label && x->label[0] != '-' && x->desc->max > x->desc->min)

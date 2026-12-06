@@ -19,6 +19,30 @@ enum {
     F_NOTEO, F_RDECAY, F_FDEC, F_SRR, F_SLOT, F_LSLOT   /* SLOT: the SAMPLE model's (its SET), the LAYER's (LAYER SET) */
 };
 
+enum { UNIT_NONE, UNIT_HZ };
+#if FELUCCA_PACK_MODEL_EDITS
+/* Most controls only need a label. A named control points to both its label
+ * and its value labels, leaving one pointer in each descriptor. */
+typedef struct {
+    const char *label;
+    const char *const *names;
+} param_names_t;
+typedef struct {
+    const void *label_data;
+    unsigned fmt : 5, unit_code : 1, has_names : 1;
+    signed min : 8, max : 9, def : 8;
+} param_desc_t;
+static inline const char *param_label(const param_desc_t *d)
+{
+    return d->has_names ? ((const param_names_t *)d->label_data)->label : d->label_data;
+}
+static inline const char *const *param_names(const param_desc_t *d)
+{
+    return d->has_names ? ((const param_names_t *)d->label_data)->names : 0;
+}
+#define PD(l, f, mn, mx, df) {l, f, UNIT_NONE, 0, mn, mx, df}
+#define PN(l, f, mn, mx, df, n, u) {(const param_names_t[]){{l, n}}, f, u, 1, mn, mx, df}
+#else
 typedef struct {
     const char *label;
 #if FELUCCA_HEADPHONE_AUDIO
@@ -31,13 +55,16 @@ typedef struct {
 #endif
     const char *const *names;   /* F_ENUM */
 } param_desc_t;
-enum { UNIT_NONE, UNIT_HZ };
+static inline const char *param_label(const param_desc_t *d) { return d->label; }
+static inline const char *const *param_names(const param_desc_t *d) { return d->names; }
+#define PD(l, f, mn, mx, df) {l, f, UNIT_NONE, mn, mx, df, 0}
+#define PN(l, f, mn, mx, df, n, u) {l, f, u, mn, mx, df, n}
+#endif
 static inline const char *param_unit(const param_desc_t *d)
 {
     return d->unit_code == UNIT_HZ ? "Hz" : 0;
 }
-#define PD(l, f, mn, mx, df) {l, f, UNIT_NONE, mn, mx, df, 0}
-#define PE(l, n, df) {l, F_ENUM, UNIT_NONE, 0, (int16_t)(sizeof(n) / sizeof(n[0]) - 1), df, n}
+#define PE(l, n, df) PN(l, F_ENUM, 0, (int16_t)(sizeof(n) / sizeof(n[0]) - 1), df, n, UNIT_NONE)
 
 enum { LF_WAVE, LF_MODE, LF_RATE, LF_MORPH, LF_DEPTH, LF_DEST, LF_TRIG, LF_PHASE, LF_N };   /* an LFO's knobs */
 enum { LW_SQUARE, LW_SAW, LW_RSAW, LW_SINE, LW_TRI, LW_SH, LW_WANDER, LW_EXPUP, LW_EXPDN, LW_RWALK, LW_COUNT };   /* LFO waves (lfo.c) */
@@ -142,17 +169,22 @@ typedef struct {                 /* one drum voice; the fields' meaning is the m
 
 struct track;
 typedef struct {
+#if !FELUCCA_PACK_MODEL_EDITS
     const char *name;            /* <= 5 chars (UI value) */
+#endif
     uint8_t voices;              /* 1 or 2 */
     uint8_t choke;               /* default choke group, 0 = none */
 #if FELUCCA_PACK_MODEL_EDITS
+    uint8_t weight;              /* voice-pool cost: 0 / 1 = 1, 2 = heavy */
     uint8_t edit[8];             /* P_E0..P_E7: indices into MODEL_EDITS */
 #else
     param_desc_t edit[8];        /* P_E0..P_E7: TUNE DECAY TONE CHAR + 4 extras */
 #endif
     void (*trigger)(struct track *t, dvoice_t *v);
     void (*render)(struct track *t, dvoice_t *v, int32_t *out, uint32_t n);
+#if !FELUCCA_PACK_MODEL_EDITS
     uint8_t weight;              /* what a voice counts toward DRUM_MAXV: 0 / 1 = 1, 2 = a heavy model (M1-C) */
+#endif
     void (*glide)(struct track *t, dvoice_t *v);         /* ACID: the voice moves to the track's note, no restart */
     void (*gate)(struct track *t, dvoice_t *v, int open); /* ACID: 0 = the gate closes (release) */
 } dmodel_t;

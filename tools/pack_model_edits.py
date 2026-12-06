@@ -5,7 +5,7 @@ import re
 
 
 DEFINITION = re.compile(r'^#define (DM_\w+)_DEF (.+)$', re.M)
-ROW = re.compile(r'(?P<start>\{"[^"\n]+", \d+, \d+, \{)(?P<edits>[^{}]+)(?P<end>\}.*)')
+ROW = re.compile(r'\{"[^"\n]+", (?P<voices>\d+), (?P<choke>\d+), \{(?P<edits>[^{}]+)\}, (?P<hooks>.+)\}')
 EDIT = re.compile(r'(?:PD|PE)\("[^"\n]*"[^)\n]*\)')
 
 
@@ -32,7 +32,13 @@ def pack(source, dest):
             # knob_in distinguishes the SAMPLE END descriptor by its address.
             key = (edit, model == 'DM_SMPL' and i == 7)
             indices.append(str(pool.setdefault(key, len(pool))))
-        table.append(f'#define {model}_INDEX_DEF {row["start"]}{", ".join(indices)}{row["end"]}')
+        fields = [value.strip() for value in row['hooks'].split(',')]
+        if not 2 <= len(fields) <= 5:
+            raise ValueError(f'expected model trigger, render, and optional weight, glide and gate: {model}')
+        fields += ['0'] * (5 - len(fields))
+        trigger, render, weight, glide, gate = fields
+        table.append(f'#define {model}_INDEX_DEF {{{row["voices"]}, {row["choke"]}, {weight}, '
+                     f'{{{", ".join(indices)}}}, {trigger}, {render}, {glide}, {gate}}}')
     if len(pool) > 256:
         raise ValueError(f'model knob descriptors exceed uint8_t indices: {len(pool)}')
 

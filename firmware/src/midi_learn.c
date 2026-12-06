@@ -59,7 +59,11 @@ static int ml_code_ok(uint32_t k, uint32_t code)
 static int ml_src_ok(uint32_t s) { return (s >> 8) == ML_NOTE ? s < (ML_NOTE << 8 | 128u) : s < 128u && ml_free_cc(s); }
 
 /* d is a knob the model has (not "-", no range: lfo_track's test) */
-static int ml_knob_real(const param_desc_t *d) { return d->max > d->min && d->label && d->label[0] && d->label[0] != '-'; }
+static int ml_knob_real(const param_desc_t *d)
+{
+    const char *label = param_label(d);
+    return d->max > d->min && label && label[0] && label[0] != '-';
+}
 
 /* CC value v (0..127) -> lo..hi: a bipolar range (lo < 0 < hi) has its 0 at 64 */
 static int32_t ml_lin(int32_t lo, int32_t hi, uint32_t v)

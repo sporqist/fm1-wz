@@ -712,7 +712,7 @@ static void graph_model(const track_t *t, uint16_t c)
         uint32_t n = model_list_idx(mi) + 1u;
         char nb[] = {'#', (char)('0' + n / 10u), (char)('0' + n % 10u), '/',
                      (char)('0' + NMODELS / 10u), (char)('0' + NMODELS % 10u), 0};
-        md_text(4, 10, &MD_F3, 4, m->name, c);
+        md_text(4, 10, &MD_F3, 4, N_MODEL[mi], c);
         md_text(4, 34, &MD_F3, 2, nb, C_INK);
         md_text(4, 50, &MD_F3, 2, m->voices > 1 ? "2 VOICES" : "1 VOICE", C_INK);
         if (t->p[P_CHOKE]) {
@@ -3026,7 +3026,7 @@ static void draw_home_strip(void)
         int lk;
         l[c][0] = v[c][0] = 0;
         r[c] = md[c] = -1;
-        if (!d->label || d->label[0] == '-') {
+        if (!param_label(d) || param_label(d)[0] == '-') {
             if (c == ui.hot_col)                      /* touched, no parameter: no whole value in the breadcrumb */
                 ui.focus_l[0] = 0;
             continue;
@@ -3034,14 +3034,14 @@ static void draw_home_strip(void)
         sv = lock_shown(lock_id(c), *vp, &lk);        /* (a step held in STEPS: the macro's lock there) */
         inv |= (uint32_t)(lk || c == hot) << c;
         param_format(d, sv, val, &unit);
-        md_fit(l[c], abbr4(d->label, ab), sizeof l[c], 36);
+        md_fit(l[c], abbr4(param_label(d), ab), sizeof l[c], 36);
         md_fit(v[c], val, 5, 36);
         if (d->fmt != F_ENUM)
             r[c] = RATIO(d, sv);
         if (lfo_live(TSEL, P_E0 + c, &mv))
             md[c] = RATIO(d, mv);
         if (c == ui.hot_col) {                        /* the breadcrumb's whole value while touched */
-            str_cpy(ui.focus_l, d->label, 8);
+            str_cpy(ui.focus_l, param_label(d), 8);
             str_cpy(ui.focus_v, val, 8);
             str_cpy(ui.focus_u, unit, 8);
         }
@@ -3240,7 +3240,7 @@ static void draw_columns(void)
             draw_column(0, "SLOT", val, "/4", HOT(0u), -1);
             continue;
         }
-        if (!d || !d->label || d->label[0] == '-') {
+        if (!d || !param_label(d) || param_label(d)[0] == '-') {
             draw_column(c, "", "", "", CV_NORM, -1);
             continue;
         }
@@ -3266,7 +3266,7 @@ static void draw_columns(void)
             int32_t mv, mod = -1;
             if (pg->scope == SC_TRACK && lfo_live(TSEL, page_id(pg, c), &mv))
                 mod = RATIO(d, mv);
-            draw_column_m(c, d->label, val, unit, lk ? CV_HOT : HOT(c),
+            draw_column_m(c, param_label(d), val, unit, lk ? CV_HOT : HOT(c),
                           d->fmt == F_ENUM || d->fmt == F_LDEST ? -1 : RATIO(d, sv), mod);
         }
     }

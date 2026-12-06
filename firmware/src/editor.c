@@ -203,11 +203,12 @@ static uint32_t ed_names_n(const param_desc_t *d)
     uint32_t n = 0;
     if (d->fmt == F_LDEST)
         return 28u;
-    if (!d->names)
+    const char *const *names = param_names(d);
+    if (!names)
         return 0;
     if (d->fmt == F_ENUM)
         return (uint32_t)(d->max - d->min + 1);
-    while (d->names[n])
+    while (names[n])
         n++;
     return n;
 }
@@ -215,7 +216,7 @@ static const char *ed_name(const ed_knob_t *x, uint32_t i)
 {
     if (x->d->fmt == F_LDEST)
         return lfo_dest_label(x->t ? x->t : TSEL, (int32_t)i);
-    return x->d->fmt == F_ENUM ? x->d->names[x->d->min + (int32_t)i] : x->d->names[i];
+    return param_names(x->d)[x->d->fmt == F_ENUM ? x->d->min + (int32_t)i : (int32_t)i];
 }
 /* (scope, track, id) -> its knob; 0, or the rc 1 detail 45 reply sent */
 static int ed_knob(uint32_t cmd, uint32_t scope, uint32_t track, uint32_t id, ed_knob_t *x)
@@ -239,7 +240,7 @@ static int ed_knob(uint32_t cmd, uint32_t scope, uint32_t track, uint32_t id, ed
         ed_fail(cmd, ED_E_BAD, ED_D_RANGE, "OUT OF RANGE");
         return 0;
     }
-    if (x->d->names && x->d->fmt != F_ENUM)
+    if (param_names(x->d) && x->d->fmt != F_ENUM)
         x->flags |= ED_DF_SPLIT;
     x->nnames = ed_names_n(x->d);
     return 1;
@@ -446,7 +447,8 @@ static void ed_desc(const uint8_t *a)
     ed_v14(x.d->min);
     ed_v14(x.d->max);
     ed_v14(x.d->def);
-    ed_str(x.d->label ? x.d->label : "");
+    const char *label = param_label(x.d);
+    ed_str(label ? label : "");
     ed_str(param_unit(x.d) ? param_unit(x.d) : "");
     ed_b(x.nnames);
     ed_b(first);

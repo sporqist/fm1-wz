@@ -173,7 +173,8 @@ static inline __attribute__((always_inline)) void lfo_slot(track_t *t, uint32_t 
     if (pid == 0xFFu)
         return;
     d = track_desc(t, pid);
-    if (!d->label || d->label[0] == '-' || d->max <= d->min)
+    const char *label = param_label(d);
+    if (!label || label[0] == '-' || d->max <= d->min)
         return;                                       /* the engine has no such knob */
     for (k = 0; k < t->lnum && t->lpid[k] != pid; k++)
         ;

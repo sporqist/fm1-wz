@@ -80,7 +80,7 @@ static uint32_t snd_list(const track_t *t, uint8_t *ids)
     uint32_t n = 0, k;
     ids[n++] = P_MODEL;
     for (k = 0; k < 8u; k++)
-        if (k < 4u || (model_edit(m, k)->label && model_edit(m, k)->label[0] != '-'))
+        if (k < 4u || (param_label(model_edit(m, k)) && param_label(model_edit(m, k))[0] != '-'))
             ids[n++] = (uint8_t)(P_E0 + k);
     ids[n++] = P_LEVEL;
     ids[n++] = P_PAN;

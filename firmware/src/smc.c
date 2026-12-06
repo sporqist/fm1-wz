@@ -75,11 +75,12 @@ static void smc_fader(uint32_t n, uint32_t v)
 static void smc_knob(uint32_t k, int32_t delta)
 {
     const param_desc_t *d = track_desc(TSEL, P_E0 + k);
+    const char *label = param_label(d);
     char m[24], val[8];
     const char *unit;
     uint32_t n;
     int32_t v;
-    if (!d->label || !d->label[0] || d->label[0] == '-' || d->max <= d->min)
+    if (!label || !label[0] || label[0] == '-' || d->max <= d->min)
         return;                                       /* the model has no such knob */
     v = param_turn(d, TSEL->p[P_E0 + k], delta);
     if (v != TSEL->p[P_E0 + k])
@@ -90,7 +91,7 @@ static void smc_knob(uint32_t k, int32_t delta)
     m[0] = 'T';
     m[1] = (char)('1' + song.sel);
     m[2] = ' ';
-    str_cpy(m + 3, d->label, sizeof m - 3u);
+    str_cpy(m + 3, label, sizeof m - 3u);
     n = str_len(m);
     str_cpy(m + n, " ", sizeof m - n);
     n = str_len(m);
@@ -159,7 +160,7 @@ static void smc_learnable(uint32_t k, int32_t delta)
     m[0] = 'T';
     m[1] = (char)('1' + e->trk);
     m[2] = ' ';
-    str_cpy(m + 3, d->label, sizeof m - 3u);
+    str_cpy(m + 3, param_label(d), sizeof m - 3u);
     n = str_len(m);
     str_cpy(m + n, " ", sizeof m - n);
     n = str_len(m);

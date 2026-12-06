@@ -191,7 +191,7 @@ static void ml_name(char *b)
     b[1] = (char)('1' + k);
     b[2] = ' ';
     str_cpy(b + 3, pre, 4);
-    str_cpy(b + str_len(b), track_desc(&trk[k], id)->label, 8);
+    str_cpy(b + str_len(b), param_label(track_desc(&trk[k], id)), 8);
 }
 /* source s (num | src << 8) as "CC74" / "NOTE36" at b (8 bytes) */
 static void ml_src_name(char *b, uint32_t s)

@@ -790,7 +790,7 @@ static uint32_t lock_id(uint32_t slot)
         d = page_desc(pg, slot, &vp);
     else
         return P_COUNT;
-    if (!d || !vp || vp < TSEL->p || vp >= TSEL->p + P_COUNT || !d->label || d->label[0] == '-' || d->max <= d->min)
+    if (!d || !vp || vp < TSEL->p || vp >= TSEL->p + P_COUNT || !param_label(d) || param_label(d)[0] == '-' || d->max <= d->min)
         return P_COUNT;
     id = (uint32_t)(vp - TSEL->p);
     return motion_param(id) ? id : P_COUNT;
