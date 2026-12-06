@@ -34,7 +34,7 @@ typedef struct {
     uint16_t ver, len;                               /* BT_ST_VER, sizeof the record */
     uint32_t seq;                                    /* the newer valid copy wins (wrapping) */
     uint8_t set;                                     /* bit 0 ROLE DEVICE, bits 1-2 RECONNECT (0 AUTO 1 FAST 2 SLOW),
-                                                      * bit 3 MODE FM-LINK, bits 4-5 saved host layout (bt_split.c) */
+                                                      * bit 3 MODE FM-LINK, bits 4-5 host layout, bit 6 time sync */
     uint8_t rsv[3]; /* headphone builds: saved session role, pending host request, local speaker mode */
     bt_st_dev_t dev[BT_NDEV];                        /* the saved devices in the user's pick order (bt_devs.c) */
     uint8_t mac[8];                                  /* this FM-1's address, [6] 0xA5 when made (bt_mac) */

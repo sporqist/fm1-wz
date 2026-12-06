@@ -21,7 +21,8 @@ static void con_session(const char *p)
         con_puts("id "); con_puts(id); con_puts("\r\n");
         con_kv("radio", ble_ui_state());
         con_kv("advertiser", ble_ui_role_now());
-        con_kv("waiting", !ws.mode && (bt_st.r.rsv[1] || bt_join_wait));
+        con_kv("time_sync", bt_time_only());
+        con_kv("waiting", !bt_time_only() && !ws.mode && (bt_st.r.rsv[1] || bt_join_wait));
         con_kv("fm_link", ws_live());
         con_kv("clock_ok", bt_fml.off_ok);
         con_kv("step", trk[0].seq_idx);

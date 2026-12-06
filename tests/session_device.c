@@ -224,6 +224,8 @@ const char *guest_value(void) { return ws.menu.value; }
 
 #if FELUCCA_HEADPHONE_AUDIO
 void device_enable_radio(void) { btp.on = 0; bt_page_on(); }
+int device_time_only(void) { return bt_time_only(); }
+void device_set_tempo(int bpm) { song.g[G_BPM] = bpm; }
 int device_split_base(void) { return ws_split_base(); }
 int device_link_icon(void) { return bt_head_icon(); }
 int device_layout(void) { return ws_host_layout(); }

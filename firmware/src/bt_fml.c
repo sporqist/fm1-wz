@@ -26,7 +26,11 @@ static int bt_play_pulse(void)
 /* A shared host appends its song flag to STATE. Consume an offer once so
  * leaving the guest panel keeps the clock-only link until the next offer. */
 enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };
-static uint8_t bt_offer, ws_offer_layout;
+static uint8_t bt_offer, ws_offer_layout, bt_time_peer;
+enum { BT_TIME_ONLY = 64 };
+/* A local preference is sticky. The peer's request expires with its link.
+ * Both sides keep their session identity for a later return to sharing. */
+static int bt_time_only(void) { return (bt_st.r.set & BT_TIME_ONLY) || bt_time_peer; }
 static void ws_split_reset(void);
 #endif
 #ifndef BT_FML_HEARD_AUDIO
@@ -162,6 +166,8 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     fm1_irq_off();
     fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
+    if (len >= 3 && p[0] == 'H' && p[1] == 1)
+        bt_time_peer = len == 4 && p[3] == BT_TIME_ONLY;
     if (bt_fml.role == FML_FOLLOWER && len >= 16 && p[0] == 'S') {
         if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
         else {
@@ -205,7 +211,7 @@ static void bt_fml_frame(void)
     }
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
 #if FELUCCA_HEADPHONE_AUDIO
-        bt_offer = BT_NO_OFFER;
+        bt_time_peer = bt_offer = BT_NO_OFFER;
 #endif
         bt_fo.len = 0;
         return;
@@ -217,6 +223,8 @@ static void bt_fml_frame(void)
             fm1_irq_off();
             len = fml_poll(&bt_fml, fm1_ticks(), bt_fo.b);
 #if FELUCCA_HEADPHONE_AUDIO
+            if (len == 3 && bt_fo.b[0] == 'H' && (bt_st.r.set & BT_TIME_ONLY))
+                bt_fo.b[len++] = BT_TIME_ONLY;
             if (len == 16 && bt_fo.b[0] == 'S' && ws.mode == WS_SHARE) {
                 /* Repeat the same start tick while it is still ahead. A lost
                  * notification must not defer it to the one-second beacon. */

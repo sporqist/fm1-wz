@@ -278,7 +278,7 @@ static void ss_recovery_tick(void)
 {
     if (!ss_stop.initialized) ss_recovery_boot();
     unsigned remembered_host = bt_st.r.rsv[0] == 1u && bt_st.r.rsv[1] != BT_SESSION_NONE;
-    if (safe_start || song.g[G_CLOCK] == CLK_LINK || (!remembered_host && !(ws.mode == WS_SHARE && live.active)) ||
+    if (safe_start || bt_time_only() || song.g[G_CLOCK] == CLK_LINK || (!remembered_host && !(ws.mode == WS_SHARE && live.active)) ||
         transport_busy() || chain_busy() || UI_RESTORING() || ui.confirm || ws_file_active() ||
         cue.q_slot || cue.q_var || ss_import.active || ss_source <= 4u) { ss_stop.stable = 0; return; }
     if (fm1_ms - ss_stop.checked < 700u) return;

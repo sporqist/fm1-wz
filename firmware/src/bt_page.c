@@ -69,7 +69,8 @@ static uint32_t bt_head_icon(void)
     if (!btp.on)
         return 0;
 #if FELUCCA_HEADPHONE_AUDIO
-    if (ws.mode && ws_live() && (ws.mode == WS_SHARE ? live.active : replica.ready))
+    if (ws_live() && (bt_time_only() ? (bt_fml.role == FML_LEADER || bt_fml.off_ok)
+                                    : ws.mode == WS_SHARE ? live.active : replica.ready))
         return 2u + ((fm1_ms >> 9) & 1u);
 #endif
     if (st == BLE_ST_SUBSCRIBED || st == BLE_ST_RECEIVING)
@@ -312,6 +313,10 @@ static int ws_panel_open(void)
 static void bt_session_open(int editor)
 {
     int join = song.g[G_CLOCK] == CLK_LINK;
+    if (bt_time_only()) {
+        bt_say("TIME SYNC ONLY");
+        return;
+    }
     if (join && bt_session_busy(1)) {
         bt_say("STOP AND FINISH EDIT");
         return;
@@ -329,6 +334,17 @@ static void bt_session_open(int editor)
 
 static void bt_session_pending(void)
 {
+    if (bt_time_only()) {
+        if (ws.mode && !ws_file_active()) {
+            ws_mode(WS_OFF);
+            song.seq_mode = 0;
+            if (ui.menu == 4u) {
+                ui.menu = 0;
+                home_tracks();
+            }
+        }
+        return;
+    }
     unsigned intent = bt_st.r.rsv[1];
     if (!btp.on || (ws.mode && intent == BT_SESSION_REMEMBERED) || !ws_live()) return;
     uint8_t id[7];
@@ -369,7 +385,7 @@ __attribute__((noinline)) static void bt_autostart(void)
 #if FELUCCA_HEADPHONE_AUDIO
     user_request = bt_usb_wake;
     bt_usb_wake = 0;
-    s.autostart |= user_request || bt_st.r.rsv[1] == BT_SESSION_HOST_PENDING || bt_st.r.rsv[1] == BT_SESSION_REMEMBERED;
+    s.autostart |= user_request || (bt_st.r.set & BT_TIME_ONLY) || bt_st.r.rsv[1] == BT_SESSION_HOST_PENDING || bt_st.r.rsv[1] == BT_SESSION_REMEMBERED;
 #endif
     if (!s.autostart || safe_start || btp.on || ble_ui_state() != BLE_ST_OFF || (fm1_in.buttons & both) == both)
         return;
@@ -583,8 +599,16 @@ static void bt_page_input(uint32_t pressed)
     case BTR_RATE:
 #if FELUCCA_HEADPHONE_AUDIO
         if (btp.sel == BTR_MODE) {
-            if (ok || s)
-                bt_say("FM-LINK + HEADPHONES");
+            int current = !!(bt_st.r.set & BT_TIME_ONLY);
+            if ((ok || s) && (s ? s > 0 : !current) != current) {
+                if (transport_busy() || ws_file_active()) bt_say("STOP FIRST");
+                else {
+                    bt_st.r.set ^= BT_TIME_ONLY;
+                    bt_st_save();
+                    bt_fml.next_hello = fm1_ticks();
+                    bt_session_pending();
+                }
+            }
             break;
         }
 #endif
@@ -772,7 +796,7 @@ static void bt_page_draw(void)
     h ^= (uint32_t)(vol + 2) << 16;
     h = bt_hash(h ^ (uint32_t)song.g[G_CLOCK], phones, str_len(phones));
     unsigned layout = song.g[G_CLOCK] == CLK_LINK ? ws_layout : ws_host_layout();
-    h ^= (speaker_mode() << 9) | (layout << 12);
+    h ^= (speaker_mode() << 9) | (layout << 12) | ((bt_st.r.set & BT_TIME_ONLY) << 10) | (bt_time_peer << 17);
 #endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
     for (i = 0; btp.add && i < btp.an; i++) {
@@ -854,7 +878,12 @@ static void bt_page_draw(void)
 #else
                                   : i == BTR_ROLE ? (set.role ? "DEVICE" : "HOST")
 #endif
+#if FELUCCA_HEADPHONE_AUDIO
+                                  : i == BTR_MODE ? (bt_st.r.set & BT_TIME_ONLY ? "TIME SYNC" : bt_time_peer ? "PEER SYNC" : "SESSION")
+                                  : i == BTR_SESSION && bt_time_only() ? "CLOCK ONLY"
+#else
                                   : i == BTR_MODE ? BT_MODE_N[set.mode & 3u]
+#endif
                                   : i == BTR_RATE ? BT_RATE_N[set.rate % 3u]
 #if FELUCCA_HEADPHONE_AUDIO
                                   : i == BTR_PHONES ? phones

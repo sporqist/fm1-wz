@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ19 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ20 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz19/Wanderzirkus-FM1-WZ19.fwsc
+python tools/fm1_install.py build/headphone-session-wz20/Wanderzirkus-FM1-WZ20.fwsc
 ```
 
-WZ19 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ20 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -33,6 +33,14 @@ The track number, mixer level and active steps share a colour for each of the ei
 4. Open **SESSION** on the second FM-1. The first accepts the offer and opens the **TRACKS** view. On either unit, the shared editor shows **LOCAL MIX** when local rendering is ready. Press **PLAY** on the host’s normal HOME view to start. With SESSION off, the same FM-Link connection can synchronize two separate projects.
 5. To exchange roles, stop playback, turn **K1** left on the active Bluetooth **SESSION** row to leave, then do the same on the host if it is still sharing. Change both **ROLE** rows. On its first turn as Join, use **+ ADD A DEVICE** to save the new host. Open **SESSION** on the new host and guest. Each headset stays paired to its own FM-1.
 
+## Play separate projects in time
+
+With **ROLE** set to **HOST** on one unit and **JOIN** on the other, stop playback and choose **MENU → BLUETOOTH → MODE → TIME SYNC** on either FM-1. Turn **K1** right or press **OCT+**. The other panel shows **PEER SYNC** if only its partner requested this mode. **SESSION** shows **CLOCK ONLY**. If the pair was sharing a project, the guest returns to its personal working copy.
+
+Each player can now edit all eight tracks of their own project. The host sets tempo and controls PLAY and STOP. FM-Link carries timing without copying tracks, samples or edits. Each player keeps their own audio routing and headset. The top bar pulses when linked, once the guest has measured the clock offset.
+
+The setting persists on the instrument that requested it. To return to project sharing, stop playback and turn **K1** left on each unit that shows **TIME SYNC**. Previously paired sessions can resume automatically. If necessary open **SESSION** on the host and then the guest.
+
 ## Choose who controls each track
 
 Open **MENU → BLUETOOTH → LAYOUT** on the **host**. Turn **K1** to change the assignment, even during playback. The host stores the choice after playback stops. Each screen shows its own group. The selection travels with regular FM-Link clock messages.
@@ -47,7 +55,7 @@ In Split, **TRACKS** shows four taller rows with the original track numbers and 
 
 These assignments apply to track controls on the two panels. Project changes, tempo, global effects and transport still affect the whole session. External MIDI and the USB editor retain their original routing. For **SOLO**, turn **K1** left on the active **SESSION** row to leave. Clock-only FM-Link can still be active.
 
-The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready. A steady Bluetooth symbol alone does not confirm a shared session or audible headphone playback. Use WZ19 on both devices for Split.
+The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A steady Bluetooth symbol alone does not confirm a shared session or audible headphone playback. Use WZ20 on both devices for Split.
 
 ## Open a session
 
@@ -179,7 +187,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ19 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ20 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -189,7 +197,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ19 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ20 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package

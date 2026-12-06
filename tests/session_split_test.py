@@ -106,6 +106,40 @@ def split(folder, libs):
     layout(host, -1)
     until(lambda: guest.device_split_base() == -1)
     assert host.device_split_base() == -1
+    # Either panel can request clock-only playback. No project packets
+    # should follow once both units see the request.
+    for index, owner in enumerate((guest, host)):
+        owner.device_open_session_row()
+        select_row(owner, b"MODE", 12)
+        owner.device_turn(K1, 1)
+        until(lambda: all(d.device_time_only() and not d.mode() for d in (guest, host)))
+        assert guest.knob(0) == 22 and host.knob(0) == 47
+        assert guest.device_split_base() == host.device_split_base() == -1
+        owner.device_restore_service()
+        owner.device_flash(saved)
+        cold = device(folder, libs[index], f"clock-reboot-{index}", saved=saved)
+        assert cold.device_time_only()
+        host.device_set_tempo(137 + index)
+        until(lambda: guest.tempo() == 137 + index)
+        host.replica_test_start()
+        until(lambda: host.playing() and guest.playing())
+        owner.device_button(OK)
+        pump(2000)
+        assert host.device_time_only() and guest.device_time_only()
+        assert host.replica_test_step() == guest.replica_test_step() > 0
+        assert guest.knob(0) == 22 and host.knob(0) == 47
+        assert not host.mode() and not guest.mode()
+        host.replica_test_stop()
+        until(lambda: not host.playing() and not guest.playing())
+        owner.device_turn(K1, -1)
+        until(lambda: not host.device_time_only() and not guest.device_time_only())
+        for d in (host, guest):
+            if not d.mode():
+                d.device_open_session_row()
+                d.device_button(OK)
+        until(lambda: host.replica_test_live() and guest.replica_test_ready())
+        assert guest.knob(0) == host.knob(0) == 47
+    print("Time Sync from either panel: separate projects, tempo, play/stop, cold boot and return to sharing passed.")
     leave_session(guest)
     leave_session(host)
     assert not host.mode() and not guest.mode()
