@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ22 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ23 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz22/Wanderzirkus-FM1-WZ22.fwsc
+python tools/fm1_install.py build/headphone-session-wz23/Wanderzirkus-FM1-WZ23.fwsc
 ```
 
-WZ22 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ23 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -55,7 +55,7 @@ In Split, **TRACKS** shows four taller rows with the original track numbers and 
 
 These assignments apply to track controls on the two panels. Project changes, tempo, global effects and transport still affect the whole session. External MIDI and the USB editor retain their original routing. For **SOLO**, turn **K1** left on the active **SESSION** row to leave. Clock-only FM-Link can still be active.
 
-The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ22 on both devices for two-way transport and guest PRESETS turns.
+The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ23 on both devices for two-way transport and guest PRESETS turns.
 
 ## Open a session
 
@@ -97,6 +97,8 @@ On each FM-1, open **MENU → BLUETOOTH → SPEAKER**. Turn **K1** to choose a r
 | **PLAY WITH BT** | Bluetooth and the local analogue output play together. Plugging in wired headphones sends the local audio to the jack. |
 
 The choice is local to each FM-1 and takes effect immediately. Stop playback once to save it for the next power-on. **MASTER** controls the digital mix.
+
+During **START AUDIO**, the FM-1 waits 0.7 to 1.5 seconds for the headset to report its volume. Audio can still start if the headset never reports a level. If **STREAMING** is silent, keep MASTER low. The USB console command `phones reconnect` now suspends and restarts the active media stream without clearing the pairing or sending a volume command. This leaves FM-Link running. When disconnected, the same command retries the saved headset.
 
 For the headset's own volume, choose **MENU → BLUETOOTH → BT VOL** while streaming. Turn **K1** on that FM-1. This sends an AVRCP absolute volume request only to its local headset. Each turn changes the request by four on a 0–127 scale. Start low. **K1 SET** means the headset hasn't reported a level, so the first clockwise turn requests 4. **N/A** means no active remote control channel. The displayed value is the latest request or headset report. Some headsets ignore absolute volume even with the channel open. Reconnecting never reapplies an old level automatically.
 
@@ -190,7 +192,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ22 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ23 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -200,7 +202,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ22 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ23 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package

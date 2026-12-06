@@ -133,6 +133,17 @@ u32 user_send_cmd_prepare(USER_CMD_TYPE cmd, u16 len, u8 *p)
     return 0;
 }
 
+static void wait_media(void)
+{
+    assert(!media && headphone_radio_has_media());
+    now += 1499;
+    headphone_radio_service();
+    assert(!media);
+    now++;
+    headphone_radio_service();
+    assert(media);
+}
+
 static void test_existing_acl(unsigned channels)
 {
     unsigned sent = ncmd, sdp = discoveries, media_requests = media_connects;
@@ -149,6 +160,7 @@ static void test_existing_acl(unsigned channels)
     } else {
         assert(media_connects == media_requests);
     }
+    wait_media();
     assert(!strcmp(headphone_radio_label(), "START AUDIO") && media);
     assert(ncmd == sent && discoveries == sdp);
 
@@ -250,6 +262,7 @@ static void expect_scheduled_page(const u8 *addr, u32 delay)
 static void finish_media(void)
 {
     headphone_radio_service();
+    wait_media();
     assert(media && !strcmp(headphone_radio_label(), "START AUDIO"));
     encoder = 1;
     packets = 2;
@@ -401,6 +414,7 @@ int main(void)
     assert(!media && discoveries == 1 && !strcmp(headphone_radio_label(), "PAIRING"));
     channel |= A2DP_CH;
     headphone_radio_service();
+    wait_media();
     assert(media && !strcmp(headphone_radio_label(), "START AUDIO"));
     assert(!headphone_radio_reconnect());
     now += 2000;
@@ -426,6 +440,20 @@ int main(void)
     send_error = -1000;
     assert(headphone_radio_volume(1) == 0);
     send_error = 0;
+    unsigned old_sends = sends;
+    emitter_rx_vol_change(51);
+    assert(headphone_radio_reconnect());
+    assert(!media && headphone_radio_has_media() && !headphone_radio_reconnect());
+    now += 699;
+    headphone_radio_service();
+    assert(!media);
+    now++;
+    headphone_radio_service();
+    headphone_radio_service();
+    assert(media && !strcmp(headphone_radio_label(), "START AUDIO"));
+    packets++;
+    headphone_radio_service();
+    assert(headphone_radio_volume(0) == 51 && sends == old_sends && !disconnects);
     channel &= ~AVCTP_CH;
     /* A late duplicate clears the address record's channel mask even though
      * the live ACL and SDK media queue can still deliver packets. */
@@ -462,6 +490,7 @@ int main(void)
     sdk_conn_b = 1;
     channel = A2DP_SRC_CH | A2DP_CH;
     headphone_radio_service();
+    wait_media();
     for (unsigned i = 0; i < 4; i++) {
         now += 2000;
         headphone_radio_service();
@@ -479,6 +508,7 @@ int main(void)
     sdk_conn_b = 1;
     channel = A2DP_SRC_CH | A2DP_CH;
     headphone_radio_service();
+    wait_media();
     encoder = 1;
     packets = 2;
     headphone_radio_service();

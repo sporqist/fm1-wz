@@ -235,8 +235,20 @@ static int connect_peer(const uint8_t addr[6])
     return phones.state == CONNECTING;
 }
 
+static void wait_for_controls(void)
+{
+    phones.attempts = 0;
+    transition(OPENING);
+}
+
 int headphone_radio_reconnect(void)
 {
+    if (phones.state == STREAMING) {
+        /* Suspend only media. Keep the ACL, headset volume and speaker guard. */
+        __emitter_send_media_toggle(phones.target, 0);
+        wait_for_controls();
+        return 1;
+    }
     if (!phones.remembered || (phones.state != IDLE && phones.state != FAILED))
         return 0;
     headphone_radio_enable();
@@ -368,12 +380,17 @@ void headphone_radio_service(void)
             transition(FAILED);
         }
     } else if (state == CONNECTING && ready) {
-        phones.packets = 0;
+        wait_for_controls();
+    } else if ((state == OPENING || state == STREAMING) && !ready) {
+        stop_link();
+    } else if (state == OPENING && !phones.attempts) {
+        /* AVRCP may arrive after AVDTP. Bound the wait for audio-only sinks. */
+        if (elapsed < 700u || (remote_volume < 0 && elapsed < 1500u))
+            return;
+        phones.packets = headphone_audio_packets();
         __emitter_send_media_toggle(phones.target, 1);
         phones.attempts = 1;
         transition(OPENING);
-    } else if ((state == OPENING || state == STREAMING) && !ready) {
-        stop_link();
     } else if (state == OPENING || state == STREAMING) {
         unsigned packets = headphone_audio_packets();
         /* For our single peer, the SDK only pulls another payload after
