@@ -8,8 +8,8 @@ from session_pair import ALGO, BACK, EDIT, FLASH, HOME, K1, K2, OK, PLAY, PRESET
 from session_replica_test import choose, compile_pair, leave_session, select_row
 
 
-def split(folder, libs):
-    host, guest = [device(folder, lib, f"split-{i}") for i, lib in enumerate(libs)]
+def split(folder, libs, latency=False):
+    host, guest = [device(folder, lib, f"split-{int(latency)}-{i}") for i, lib in enumerate(libs)]
     choose(host, False)
     choose(guest, True)
     host.replica_test_patch(47)
@@ -19,6 +19,8 @@ def split(folder, libs):
     audio = [(C.c_int32 * 64)(), (C.c_int32 * 64)()]
     drop = False
     faults = set()
+    transit = []
+    delay = 0
 
     def pump(blocks=1, compare=False):
         nonlocal stamp, drop
@@ -37,9 +39,12 @@ def split(folder, libs):
                     if (p[:1], len(p)) in faults:
                         faults.remove((p[:1], len(p)))
                         continue
-                    dst.device_rx(p, len(p))
-                    if p[:1] == b"P" and len(p) == 10:
-                        dst.device_rx(p, len(p))  # retransmit the same control
+                    transit.append((stamp + delay, dst, p))
+            while transit and transit[0][0] <= stamp:
+                _, dst, p = transit.pop(0)
+                dst.device_rx(p, len(p))
+                if p[:1] == b"P" and len(p) == 10:
+                    dst.device_rx(p, len(p))  # retransmit the same control
             if compare:
                 assert host.playing() and guest.playing()
                 assert bytes(audio[0]) == bytes(audio[1]), stamp
@@ -74,6 +79,40 @@ def split(folder, libs):
         assert dev.track() == base + 3
         dev.device_turn(K1, -12)
         assert dev.track() == base
+    if latency:
+        # Keep initial pairing identical. Then optionally add a fixed radio
+        # transit time per direction, including retries and background reads.
+        delay = (latency - 1) * 24000
+        print("One-way simulated latency", latency - 1, "ms", flush=True)
+        for running in (False, True):
+            if running:
+                host.device_button(PLAY)
+                until(lambda: host.playing() and guest.playing())
+            pump(600)
+            for user, track in ((host, 0), (guest, 4)):
+                for change in ("step", "level", "lost step"):
+                    pump(300)
+                    start = stamp
+                    if change == "level":
+                        target = host.mixer_level(track) - 1
+                        user.device_turn(K2, -1)
+                        def done():
+                            return host.mixer_level(track) == guest.mixer_level(track) == target
+                    else:
+                        if change == "lost step":
+                            faults.add((b"e", 13) if user is guest else (b"\xb4", 19))
+                        target = 1 - host.gate(track, 3)
+                        user.device_step(3)
+                        def done():
+                            return host.gate(track, 3) == guest.gate(track, 3) == target
+                    until(done)
+                    ms = (stamp - start) / 24000
+                    print("playing" if running else "stopped", "guest" if track else "host",
+                          change, round(ms, 1), "ms", flush=True)
+                    assert not faults and ms < (140 if change == "lost step" else 95), (change, ms)
+                    if running:
+                        pump(120, compare=True)
+        return
     before = host.mixer_level(0), host.mixer_level(4)
     host.device_turn(K2, -2)
     guest.device_turn(K2, -3)
@@ -221,4 +260,7 @@ def split(folder, libs):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as d:
-        split(Path(d), compile_pair(Path(d)))
+        pair = compile_pair(Path(d))
+        split(Path(d), pair, latency=1)
+        split(Path(d), pair, latency=9)
+        split(Path(d), pair)

@@ -503,6 +503,13 @@ static void toggle_track_step(track_t *track, uint32_t si)
         s->tie = 0;                                   /* a TIE step turned on plays (acid_step reads TIE first) */
         s->nt = new_step_nt(track);
     }
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (!song.playing) {
+        int32_t value;
+        memcpy(&value, s, sizeof value);
+        session_control(LIVE_STEP, (unsigned)(track - trk), si, value, 0);
+    }
+#endif
 }
 
 static void step_tap(uint32_t k)

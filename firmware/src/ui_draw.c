@@ -278,6 +278,7 @@ static void draw_bt_icon(int32_t cx, uint32_t k)       /* the rune in BG lines, 
 }
 #endif
 #if FELUCCA_HEADPHONE_AUDIO
+#include "ble/headphone_radio.h"
 static int ws_native_grid(unsigned track, unsigned bank, unsigned *count, unsigned *mask);
 static unsigned ws_native_slot(void);
 #endif
@@ -303,6 +304,12 @@ static void draw_head(void)
                                   (proj_loaded() >= 0 && slot_dirty((uint32_t)proj_loaded())) * 4099u) * 2654435761u
                                : 0u);
     sig += cpu * 50021u + blink * 27u;
+#if FELUCCA_HEADPHONE_AUDIO
+    unsigned phones = headphone_radio_has_media();
+    sig ^= phones << 31;
+#else
+    unsigned phones = 0;
+#endif
 #if FELUCCA_BLE
     uint32_t link_icon = bt_head_icon();
     sig += link_icon * 2654435761u;               /* (the Bluetooth icon: none, struck, lit) */
@@ -353,15 +360,11 @@ static void draw_head(void)
 #endif
     if (usb.config && !usb.suspended)
         md_text(196, 3, &MD_ICON, 2, "u", C_BG);
-    if (ui.env) {                                     /* STEPS (parameter locks): a padlock, the icons' 5 x 5 at 2x,
-                                                       * between USB and the battery */
-        static const uint8_t PADLOCK[5] = {0x0E, 0x11, 0x1F, 0x1B, 0x1F};   /* .###. #...# ##### ##.## ##### */
-        uint32_t r, c;
-        for (r = 0; r < 5u; r++)
-            for (c = 0; c < 5u; c++)
-                if ((PADLOCK[r] >> (4u - c)) & 1u)
-                    cv_rect(207 + (int32_t)c * 2, 3 + (int32_t)r * 2, 2, 2, C_BG);
-    }
+    /* The steady media indicator is independent of the FM-Link pulse. */
+    if (phones)
+        md_text(207, 3, &MD_ICON, 2, "h", C_BG);
+    if (ui.env && (!phones || x + (blink ? 13 : 3) <= 169))
+        md_text(phones ? 169 : 207, 3, &MD_ICON, 2, "l", C_BG);
     lvl = batt_shown();                               /* the battery: outline, nub, up to 3 cells */
     cv_frame(220, 4, 14, 8, C_BG);
     cv_rect(234, 6, 2, 4, C_BG);

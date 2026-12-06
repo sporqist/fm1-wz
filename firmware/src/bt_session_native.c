@@ -56,7 +56,7 @@ static int ws_knob_frame(void)
         ws_knobs.count = ws_knobs.active = 0;
         return 0;
     }
-    if (fm1_ms - ws_knobs.sent >= 150u) {
+    if (fm1_ms - ws_knobs.sent >= 45u) {
         ws_knob_t k = ws_knobs.queue[0];
         uint8_t p[16] = {WS_QUERY, k.track, k.knob == 2 ? WS_PATTERN : WS_MIX, k.knob == 3, 1};
         if (!k.knob) {
@@ -94,7 +94,7 @@ static int ws_native_grid(unsigned track, unsigned bank, unsigned *count, unsign
         fm1_ms - ws.heard >= 1000u)
         return 0;
     *count = ws.view.count;
-    *mask = ws.view.mask;
+    *mask = ws.view.mask ^ ws.pending ^ ws.queued_steps;
     return 1;
 }
 

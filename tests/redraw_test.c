@@ -459,6 +459,15 @@ static void lock_icon_partial(void)
     home_tracks();
     settle(60);
     memset(&e, 0, sizeof e);
+#if FELUCCA_HEADPHONE_AUDIO
+    test_media = 1;
+    draw_head();
+    check("headset opens: headband, gap and earcups", fb[3*240+211] == C_BG && fb[7*240+211] != C_BG &&
+          fb[11*240+209] == C_BG && fb[11*240+213] == C_BG && fb[11*240+211] != C_BG);
+    test_media = 0;
+    draw_head();
+    check("headset disconnect clears the icon", fb[3*240+211] != C_BG && fb[11*240+209] != C_BG);
+#endif
     press(B_ENV);
     add(&e, frame());
     release_all();

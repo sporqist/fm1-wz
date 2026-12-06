@@ -7,7 +7,7 @@ typedef struct {
     uint16_t serial;
     uint8_t action, track, vel;
     int8_t nt;
-    uint8_t published;
+    uint8_t published, mirror;
 } session_note_t;
 static struct {
     session_note_t note[LIVE_COUNT];
@@ -35,7 +35,11 @@ static int live_absolute(unsigned action, unsigned id, int record)
 
 static void live_schedule(session_note_t e)
 {
-    e.at = bt_fml_heard + FML_START_DELAY;
+    /* PLAY still gets the full start window. Live edits get four 12 ms
+     * transmit opportunities, with extra room when the queue is busy. */
+    e.at = bt_fml_heard + (live.count >= 6 ? FML_START_DELAY : 48u * FML_MS);
+    if (live.count && (int32_t)(e.at - live.note[live.count-1].at) < 0)
+        e.at = live.note[live.count-1].at;
     e.serial = ++live.serial;
     live.note[live.count++] = e;
 }
@@ -61,13 +65,16 @@ static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt
     if (!live.active || ws.mode != WS_SHARE || fm1_ms - live.heard > 1500u) return 0;
     session_note_t e = {.action = (uint8_t)action, .track = (uint8_t)track, .vel = (uint8_t)vel,
                         .nt = (int8_t)nt, .owner = owner};
+    /* A stopped panel commits immediately. Send its copy to the guest,
+     * without replaying it on the host or writing the recovery scratch. */
+    e.mirror = !song.playing && (action == LIVE_STEP || action == LIVE_KNOB);
     /* An adjacent absolute turn may replace its unpublished predecessor.
      * Keep note edges, model changes and recorded motion in order. Never edit
      * the payload of a serial already visible to the other instrument. */
     if (live_absolute(action, vel, nt)) {
         session_note_t *tail = live.pending ? &live.waiting[(live.head + live.pending - 1u) % LIVE_WAIT] :
                                live.count ? &live.note[live.count - 1u] : 0;
-        if (tail && !tail->published && !tail->nt && tail->action == action &&
+        if (tail && tail->mirror == e.mirror && !tail->published && !tail->nt && tail->action == action &&
             tail->track == track && tail->vel == vel) {
             tail->owner = owner;
             return 1;
@@ -121,6 +128,7 @@ static void live_block(uint32_t time, unsigned n)
         --live.count;
         for (unsigned i = 0; i < live.count; ++i) live.note[i] = live.note[i+1];
         if (live.next) --live.next;
+        if (e.mirror) continue;
         if (e.action >= LIVE_CUE) session_event(e.action, e.track, e.vel, e.owner, e.nt);
         else live_voice(e.action, &trk[e.track], e.vel, e.nt, e.owner);
     }
@@ -134,7 +142,7 @@ static void live_receive(const uint8_t *p, unsigned n)
     uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
     int delta = (int16_t)(serial - live.newest);
     if (delta <= -16 || (delta <= 0 && (live.seen & (1u << -delta)))) return;
-    session_note_t e = {fml_rd32(p+7), fml_rd32(p+15), serial, p[11], p[12], p[13], (int8_t)p[14]};
+    session_note_t e = {fml_rd32(p+7), fml_rd32(p+15), serial, p[11], p[12], p[13], (int8_t)p[14], 0, 0};
     int32_t ahead = (int32_t)(e.at - (bt_fml_heard + (uint32_t)bt_fml.off));
     if (ahead > (int32_t)(FML_START_DELAY * 2) || ahead < -(int32_t)(FML_MS * 10)) return;
     fm1_irq_off();

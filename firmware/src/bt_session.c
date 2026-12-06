@@ -88,7 +88,6 @@ typedef struct {
 static ws_session_t ws;
 #if FELUCCA_HEADPHONE_AUDIO
 static void replica_mode(unsigned mode);
-static void replica_frame(void);
 static int ss_local_save(unsigned slot);
 static uint32_t ss_slot_stamp(unsigned slot);
 static uint32_t ss_recovery_stamp(void);
@@ -185,9 +184,11 @@ static void ws_reply(ws_peer_t *peer, const uint8_t *p, int edit, uint8_t reply[
 #endif
     if (edit && peer->valid && fml_rd32(p + 7) == peer->token && ws_same_bank(v, peer->view) &&
         !((v.mask ^ peer->view.mask) & bits) && fm1_ms - peer->heard < 1000u && bits && !(bits >> v.count)) {
+        ws.guarded = 1;
         for (unsigned i = 0; i < v.count; i++)
             if (bits & (1u << i))
                 toggle_track_step(&trk[v.track], v.bank * 16u + i);
+        ws.guarded = 0;
         v.mask ^= bits;
         peer->valid = 0;
         if (!mix_mode()) /* TRACKS already invalidates the edited row by step hash. */
@@ -227,7 +228,7 @@ static void ws_grid_result(const uint8_t *p)
     ws.view = received;
     ws.token = fml_rd32(p + 7);
     ws.heard = fm1_ms;
-    ws.pending = 0;
+    ws.pending = ws.queued_steps = 0;
     ws.valid = 1;
     if (next) {
         ws_refresh();
@@ -300,7 +301,7 @@ static void ws_editor_frame(void)
     }
     if ((ws.valid || ws.pending) && fm1_ms - ws.heard >= 1000u)
         ws_refresh();
-    if (fm1_ms - ws.sent < 150u)
+    if (fm1_ms - ws.sent < (ws.pending || !ws.valid ? 45u : 150u))
         return;
     uint8_t msg[13] = {ws.pending ? WS_EDIT_STEPS : WS_READ, ws.track, ws.bank};
     fml_wr32(msg + 3, ws.request);
@@ -323,11 +324,15 @@ static void ws_editor_frame(void)
 static void ws_frame(void)
 {
 #if FELUCCA_HEADPHONE_AUDIO
-    if (ws.mode == WS_SHARE) live_transmit();
+    if (ws.mode == WS_SHARE) {
+        /* Publish the new steps in this service pass, before background traffic. */
+        if (!ws_file_active()) rp_host_frame();
+        live_transmit();
+    }
 #endif
     ws_editor_frame();
 #if FELUCCA_HEADPHONE_AUDIO
-    if (ws.mode && ws_live() && !ws_file_frame()) replica_frame();
+    if (ws.mode && ws_live() && !ws_file_frame() && ws.mode == WS_EDIT) rp_join_frame();
     ss_recovery_tick();
 #endif
 }

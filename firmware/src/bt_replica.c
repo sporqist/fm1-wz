@@ -253,12 +253,6 @@ static void rp_host_frame(void)
     }
 }
 
-static void replica_frame(void)
-{
-    if (ws.mode == WS_SHARE) rp_host_frame();
-    else if (ws.mode == WS_EDIT) rp_join_frame();
-}
-
 static uint32_t rp_sample_length(unsigned k)
 {
     if (!usr_nz[k]) return 0;
@@ -796,12 +790,14 @@ static int session_control(unsigned action, unsigned track, unsigned id, int val
 {
     /* A guarded menu write already checked the requesting panel's role. */
     if (!ws.guarded && action != LIVE_GLOBAL && action != LIVE_FILL && !ws_owned(track, 0)) return 1;
-    if (!live.active || ws.mode != WS_SHARE || !song.playing || fm1_ms-live.heard > 1500u) return 0;
+    if (!live.active || ws.mode != WS_SHARE || fm1_ms-live.heard > 1500u) return 0;
+    int mirror = !song.playing;
+    if (mirror && action != LIVE_KNOB && action != LIVE_STEP) return 0;
     if (action == LIVE_GLOBAL && !rp_musical_global(id)) return 0;
     if (!ws.guarded) fm1_irq_off();
-    int queued = session_enqueue(action, track, id, record, (uint32_t)(int32_t)value);
+    int queued = session_enqueue(action, track, id, mirror ? 0 : record, (uint32_t)(int32_t)value);
     if (!ws.guarded) fm1_irq_on();
-    return queued;
+    return mirror ? 0 : queued;
 }
 
 static int session_value(unsigned action, unsigned track, unsigned id, int value)
@@ -862,7 +858,9 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
             step.nt = (int8_t)clamp(step.nt, NT_MIN, NT_MAX);
             step.micro = (int8_t)clamp(step.micro, -MICRO_MAX, MICRO_MAX);
             trk[track].step[id] = step;
-        } else {
+            if (ws.track == track && ws.bank == id / 16 && !ws.pending && !ws.menu.cursor.section)
+                ws.sent = fm1_ms - 150u;
+        } else if (session_steps_on) {
             session_steps[track][id] = step;
         }
     } else if (action == LIVE_KNOB && id < P_COUNT) {

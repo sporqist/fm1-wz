@@ -646,7 +646,7 @@ static void ws_menu_frame(void)
         ws_menu_reset();
         m->status = WS_TIMEOUT;
     }
-    if (fm1_ms - ws.sent < 150u)
+    if (fm1_ms - ws.sent < (m->op >= WS_TURN ? 45u : 150u))
         return;
     ws_cursor_t c = m->cursor;
     uint8_t msg[16] = {WS_QUERY, c.track, c.section, c.field, c.target};

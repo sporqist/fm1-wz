@@ -35,6 +35,8 @@ int ble_fml_send(const uint8_t *p, uint32_t n)
 #if FELUCCA_HEADPHONE_AUDIO
 /* The radio commands themselves run in headphone_radio_test. These panel
  * instances substitute only the air links. Persist keys via real NOR code. */
+static unsigned test_media;
+unsigned headphone_radio_has_media(void) { return test_media; }
 void headphone_radio_stop(void) {}
 void headphone_radio_enable(void) {}
 void headphone_radio_select(int dir, int press) { (void)dir; (void)press; }

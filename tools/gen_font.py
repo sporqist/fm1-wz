@@ -5,7 +5,7 @@
 """The Machinedrum-style pixel fonts (assets/fonts/md_font.txt) as C tables (run by tools/build.py):
   MD_F3   the MD's square 3x5 caps (drawn at 2x: 6x10), digits, signs
   MD_BIG  the MD's tempo digits, 5x8 with 2 px strokes
-  MD_ICON 5x5 state glyphs (play, stop, record on / armed, USB)
+  MD_ICON 5x5 state glyphs (play, stop, record on / armed, USB, headphones, padlock)
 md_font_t: per glyph a width (0: none) and h rows of bits (bit w-1-c = column c).
 """
 import sys
