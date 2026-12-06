@@ -637,7 +637,8 @@ static int tempo_turn(int delta)
     return queued;
 }
 
-static void edit_param(uint32_t slot, int32_t steps)
+/* Keep this large knob dispatch out of ui_input to reduce register spills. */
+static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
 {
     int16_t *vp;
     const page_t *pg = cur_page();

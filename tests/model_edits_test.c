@@ -16,6 +16,10 @@ static void dump_param(const param_desc_t *d)
 /* Compare the complete output of this program in packed and original builds. */
 int main(void)
 {
+    for (unsigned i = 0; i < 128; ++i) {
+        if (lr_hz_x100(i) != LR_HZ_X100[i] || effect_hz_x100(i) != LFO_HZ_X100[i])
+            return 1;
+    }
     for (unsigned model = 0; model < NMODELS; model++) {
         const dmodel_t *m = &DMODELS[model];
 #if FELUCCA_PACK_MODEL_EDITS

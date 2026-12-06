@@ -254,6 +254,18 @@ static void fmt_ms10(char *val, const char **unit, uint32_t ms10)   /* a time in
 }
 
 #include "lfo_tables.h"
+/* Recover Hz x 100 from the phase increments already used by the DSP.
+ * LR advances each sample and the effect LFO once per 32 samples. The
+ * host test compares all 256 values with their generated display tables. */
+static inline uint32_t lr_hz_x100(unsigned k)
+{
+    return (uint32_t)(((uint64_t)LR_HZ_INC[k] * (FS * 100u) + (1ull << 31)) >> 32);
+}
+static inline uint32_t effect_hz_x100(unsigned k)
+{
+    _Static_assert(CTL == 32, "effect LFO increment covers 32 samples");
+    return (uint32_t)(((uint64_t)LFO_INC[k] * (FS * 100u) + (1ull << 36)) >> 37);
+}
 #include "reson_tables.h"
 static uint32_t lfo_dest_param(uint32_t dest);    /* lfo.c */
 static uint32_t flt_dec_idx(int32_t v);           /* filter.c */
@@ -301,7 +313,7 @@ static void param_format_track(const track_t *track, const param_desc_t *d, int3
         if (mode == LM_SYNC) {
             str_cpy(val, N_LSYNC[k * 17u / 128u], 6);
         } else if (mode == LM_HZ) {                    /* "0.02" .. "9.99", "10.0" .. "40.0" (with the leading 0) */
-            uint32_t h = LR_HZ_X100[k], n;
+            uint32_t h = lr_hz_x100(k), n;
             fmt_int(val, (int32_t)(h / 100u));
             n = str_len(val);
             val[n++] = '.';
@@ -372,7 +384,7 @@ static void param_format_track(const track_t *track, const param_desc_t *d, int3
         fmt_ms10(val, unit, COMP_REL_MS_X10[clamp(v, 0, 127)]);
         break;
     case F_LFOHZ: {
-        uint32_t h = LFO_HZ_X100[v & 127];
+        uint32_t h = effect_hz_x100(v & 127);
         if (h < 1000u)
             fmt_fix(val, (int32_t)h, 2);
         else

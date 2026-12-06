@@ -249,37 +249,12 @@ static int32_t ed_value(const ed_knob_t *x, uint32_t scope, uint32_t id)   /* th
 {
     return scope == ED_SC_GLOBAL ? song.g[id] : motion_rest(x->k, id);
 }
-/* the device's text of v on knob d of track t (0: a global): param_format, which reads the selected track's RATE
- * MODE and DEST labels; another track's its own */
+/* Share the panel's formatter. Only the LFO fields historically follow
+ * the editor's addressed track. All other fields keep the panel context. */
 static void ed_format(const track_t *t, const param_desc_t *d, int32_t v, char *val, const char **unit)
 {
-    if (t && t != TSEL && d->fmt == F_LDEST) {
-        str_cpy(val, lfo_dest_label(t, v), 6);
-        *unit = "";
-        return;
-    }
-    if (t && t != TSEL && (d->fmt == F_LRATE1 || d->fmt == F_LRATE2)) {   /* params.c's F_LRATE text by t's MODE */
-        uint32_t mode = (uint32_t)clamp(t->p[(d->fmt == F_LRATE1 ? P_LFO1 : P_LFO2) + LF_MODE], 0, 2);
-        uint32_t k = (uint32_t)clamp(v, 0, 127);
-        *unit = "";
-        if (mode == LM_SYNC) {
-            str_cpy(val, N_LSYNC[k * 17u / 128u], 6);
-        } else if (mode == LM_HZ) {
-            uint32_t h = LR_HZ_X100[k], n;
-            fmt_int(val, (int32_t)(h / 100u));
-            n = str_len(val);
-            val[n++] = '.';
-            val[n++] = (char)('0' + h / 10u % 10u);
-            if (h < 1000u)
-                val[n++] = (char)('0' + h % 10u);
-            val[n] = 0;
-            *unit = "Hz";
-        } else {
-            fmt_ms10(val, unit, LR_TIME_MS[k] * 10u);
-        }
-        return;
-    }
-    param_format(d, v, val, unit);
+    int lfo = d->fmt == F_LDEST || d->fmt == F_LRATE1 || d->fmt == F_LRATE2;
+    param_format_track(t && lfo ? t : TSEL, d, v, val, unit);
 }
 static void ed_value_text(const ed_knob_t *x, int32_t v)   /* value v14, text str, unit str */
 {

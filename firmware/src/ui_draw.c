@@ -1929,7 +1929,7 @@ static void graph_reverb(void)
  * 30 ms tall; past ~8 Hz (over 34 cycles in 136 px) the band it fills, dithered */
 static void graph_chorus(void)
 {
-    uint32_t r = (uint32_t)song.g[G_CRATE] & 127u, hz = LFO_HZ_X100[r], x;
+    uint32_t r = (uint32_t)song.g[G_CRATE] & 127u, hz = effect_hz_x100(r), x;
     int32_t lo = 400, hi = 400 + song.g[G_CDEPTH] * 6, py = 0;   /* (cho_tick: 400 + up to cdepth samples) */
     int32_t ylo = 88 - lo * 80 / 1323, yhi = 88 - hi * 80 / 1323;   /* (30 ms = 1323 samples over 80 px) */
     char b[16];
