@@ -290,6 +290,16 @@ uint32_t ble_fail_rest(uint32_t n, int slow)
     n += slow ? 2u : 0u;
     return 2000u << (n < 3u ? n : 3u);
 }
+#if FELUCCA_HEADPHONE_AUDIO
+/* A live ACL can outlast a dead ATT path. Give first service discovery a
+ * longer window. An established pair exchanges HELLO every 500 ms. */
+static uint32_t fml_deadline;
+static void fml_watch(uint32_t now, int received)
+{
+    fml_deadline = now + (received ? 3500u : 12000u);
+}
+static int fml_stale(uint32_t now) { return ble_due(now, fml_deadline); }
+#endif
 /* the next action and its slot (*slot) */
 uint32_t ble_host_step(const ble_host_t *h, uint32_t now_ms, uint32_t *slot)
 {
@@ -396,6 +406,9 @@ static void fml_put(const uint8_t *p, uint32_t len)
         fq_lost++;
         return;
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    fml_watch(core_ms(), 1);
+#endif
     fq[fq_h & 15u].t = t;
     fq[fq_h & 15u].len = (uint8_t)len;
     memcpy(fq[fq_h & 15u].b, p, len);
@@ -465,6 +478,7 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
             memcpy(peer, &packet[8], 6);
 #if FELUCCA_HEADPHONE_AUDIO
             peer_type = packet[7];
+            fml_watch(core_ms(), 0);
 #endif
             ble_midi_reset(&bm);
             ble_op_multi_att_send_conn_handle(con_handle, 0, 0);   /* (index 0, the server's) */
@@ -517,6 +531,17 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
                     sl[i].nfail = 0;               /* before the link), from 2 s */
                 ble_slot_failed((uint32_t)i);
             }
+#if FELUCCA_HEADPHONE_AUDIO
+            if (i == 1) {
+                fq_t = fq_h;
+                /* A fresh advertisement is required before every redial.
+                 * Skip the old scan cooldown when an established link drops. */
+                if (hs.s[i].st == HS_UP) {
+                    hs.scan_rest = core_ms();
+                    if (!core_fml_slow()) hs.s[i].rest_ms = hs.scan_rest + 500u;
+                }
+            }
+#endif
             sl[i].drops += hs.s[i].st == HS_UP;
             sl[i].last_reason = packet[5];
             sl[i].con = sl[i].midi = sl[i].fml = 0;
@@ -536,6 +561,7 @@ static void cbk_packet_handler(uint8_t type, uint16_t channel, uint8_t *packet, 
         multi_att_clear_ccc_config(con_handle);
         ble_op_multi_att_send_conn_handle(0, 0, 0);
         con_handle = 0;
+        fq_t = fq_h;
         fml_heard = 0;
         ble_ev(EV_DISCONNECTED);                   /* (IDLE, then ble_dev advertises again) */
         break;
@@ -641,6 +667,9 @@ void user_client_report_search_result(search_result_t *r)
             sl[0].nfail = 0;
             ctrl_up = 1;
         } else if (i == 1 && sl[1].fml) {
+#if FELUCCA_HEADPHONE_AUDIO
+            fml_watch(core_ms(), 0);
+#endif
             hs.s[1].st = HS_UP;
             sl[1].nfail = 0;                    /* (FM-Link: the FM-1 notifies once written to) */
         } else if (!hs.s[i].dropping) {
@@ -795,7 +824,11 @@ static void ble_adv_on(void)                       /* le_trans_data.c 800-865: c
 static void ble_dev(void)                          /* ble_service, the device role: the step applied */
 {
     static uint8_t dropping;
-    switch (ble_dev_step(want && role_want, st)) {
+    int keep = want && role_want;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ble_linked() && fml_stale(core_ms())) keep = 0;
+#endif
+    switch (ble_dev_step(keep, st)) {
     case BV_ADV_ON:
         ble_adv_on();
         break;
@@ -846,6 +879,12 @@ static void ble_host(void)                         /* ble_service, the host role
         s->tried = sl[i].fail;
         s->mismatch = s->st != HS_IDLE && (!s->target || sl[i].type != sl[i].tgt_type || memcmp(sl[i].addr, sl[i].tgt, 6));
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (hs.s[1].st == HS_UP && !hs.s[1].dropping && !hs.s[1].mismatch && hs.want && fml_stale(now)) {
+        ble_slot_failed(1);
+        hs.s[1].mismatch = 1; /* BH_DROP once, wait for the real disconnect event */
+    }
+#endif
     act = ble_host_step(&hs, now, &i);
     switch (act) {
     case BH_SCAN_ON:                               /* continuous with no link, 8 ms in 24 beside one (multi_demo) */

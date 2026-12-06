@@ -207,7 +207,7 @@ static void ws_panel_draw(void)
     ws_menu_t *m = &ws.menu;
     ws_cursor_t c = m->cursor;
     static const char *const feedback[] = {"",        "CHANGED - CHECK VALUE", "BUSY",
-                                           "REFUSED", "LOCK BANK FULL",        "LINK TIMEOUT"};
+                                           "REFUSED", "LOCK BANK FULL",        "REFRESHING"};
     char track[] = "TRACK 1", target[28] = "", grid[17] = {0};
     const char *name = "", *value = "", *hint = "";
     int online = ws.mode && ws_live();
@@ -294,6 +294,12 @@ static void ws_panel_draw(void)
         name = "SESSION OFFLINE";
         value = "";
         hint = "RECONNECT   OCT+ REJOIN";
+#if FELUCCA_HEADPHONE_AUDIO
+        if (bt_st.r.rsv[1] == BT_SESSION_REMEMBERED && btp.on) {
+            name = "RELINKING";
+            hint = "WAIT FOR PEER";
+        }
+#endif
     }
     int pads = multicolour && online && !c.section && (ws.valid || ws.pending) && ws.view.count;
     uint32_t layout = (uint32_t)settings.palette << 16 | c.section << 8 | (unsigned)online << 1 | (unsigned)!!pads;

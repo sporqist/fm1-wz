@@ -4,16 +4,16 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ24 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same WZ25 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz24/Wanderzirkus-FM1-WZ24.fwsc
+python tools/fm1_install.py build/headphone-session-wz25/Wanderzirkus-FM1-WZ25.fwsc
 ```
 
-WZ24 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+WZ25 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
 
 ## Read the colour display
 
@@ -32,6 +32,16 @@ The track number, mixer level and active steps share a colour for each of the ei
 3. For first-time pairing, use **+ ADD A DEVICE** on the **first** FM-1, pick the second unit (`Felucca FM-1`) and press **OCT+**. A saved peer can reconnect automatically. Keep the units powered as you move the USB cable.
 4. Open **SESSION** on the second FM-1. The first accepts the offer and opens the **TRACKS** view. On either unit, the shared editor shows **LOCAL MIX** when local rendering is ready. Press **PLAY** on the host’s normal HOME view to start. With SESSION off, the same FM-Link connection can synchronize two separate projects.
 5. To exchange roles, stop playback, turn **K1** left on the active Bluetooth **SESSION** row to leave, then do the same on the host if it is still sharing. Change both **ROLE** rows. On its first turn as Join, use **+ ADD A DEVICE** to save the new host. Open **SESSION** on the new host and guest. Each headset stays paired to its own FM-1.
+
+## Recover after an FM-Link timeout
+
+Leave both units on with the saved roles. **REFRESHING** means the panel is reading a field again. A delayed reply to a knob turn can be retried for up to 1.8 seconds with its original request ID. If **CHECK TRACKS VALUE** appears, check the current value before turning again. A missing reply can mean the host already applied the turn.
+
+**RELINKING** means a remembered session is waiting for its peer. Neither player needs to rescan or re-pair. The guest returns to its personal project on a full disconnect. The pair checks the saved peer identity, measures the clock again and reloads the shared tracks. Explicitly leaving a session still cancels automatic rejoin. Headset pairings stay separate.
+
+If FM-Link stops delivering packets for 3.5 seconds while Bluetooth still reports a connection, the firmware closes the stalled FM-Link connection. Initial service discovery gets 12 seconds. After an established link drops, **RECONNECT → AUTO** and **FAST** allow the first retry after 0.5 seconds and a fresh advertisement. Failed connection attempts still back off. **SLOW** retains the longer pause. These are retry intervals, not a guarantee of time to playable audio.
+
+The host can continue playing. If the guest shows **NEXT PLAY** after rejoining a running session, stop and restart from either unit once the project and clock are ready. This avoids starting a different part of a song or guessing the state of probability steps.
 
 ## Play separate projects in time
 
@@ -55,7 +65,7 @@ In Split, **TRACKS** shows four taller rows with the original track numbers and 
 
 These assignments apply to track controls on the two panels. Project changes, tempo, global effects and transport still affect the whole session. External MIDI and the USB editor retain their original routing. For **SOLO**, turn **K1** left on the active **SESSION** row to leave. Clock-only FM-Link can still be active.
 
-The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ24 on both devices for two-way transport and guest PRESETS turns.
+The Bluetooth symbol on the normal top bar pulses about once per second when a session is linked and ready or Time Sync is active with a live clock link. A separate, steady **headphones icon** between USB and the battery appears when this FM-1 has a Bluetooth media connection. It clears on disconnect. The icon cannot confirm audible sound at the headset. Install WZ25 on both devices for two-way transport and guest PRESETS turns.
 
 ## Open a session
 
@@ -210,7 +220,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ24 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+WZ25 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
 
@@ -220,7 +230,7 @@ FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
 
 Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
 
-After building the regular firmware, build the common WZ24 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+After building the regular firmware, build the common WZ25 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
 
 ```sh
 python3 tools/build_headphone.py --package

@@ -47,6 +47,9 @@ uint32_t core_audio_gap_us(void)                /* the longest gap between two a
 }
 uint32_t core_ui_frames(void) { return felucca_dbg.ui_frames; }
 #endif
+#if FELUCCA_HEADPHONE_AUDIO
+int core_fml_slow(void) { return bt_set_slow(0); }
+#endif
 int core_ble_slow(void) { return bt_set_slow(song.playing); }
 void core_con_puts(const char *s)
 {

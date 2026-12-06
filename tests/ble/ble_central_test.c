@@ -28,6 +28,15 @@ int main(void)
 {
     static const uint32_t live[] = {BLE_CONNECTING, BLE_DISCOVERING, BLE_SUBSCRIBED, BLE_RECEIVING};
     uint32_t i;
+#if FELUCCA_HEADPHONE_AUDIO
+    fml_watch(0xfffff000u, 0);
+    CHECK(!fml_stale(0xfffff000u + 11999u) && fml_stale(0xfffff000u + 12000u),
+          "initial FM-Link discovery grace survives tick wrap");
+    fml_watch(6000, 1);
+    CHECK(!fml_stale(9499) && fml_stale(9500), "silent FM-Link expires after seven missed hellos");
+    fml_watch(9400, 1);
+    CHECK(!fml_stale(9500) && fml_stale(12900), "incoming traffic refreshes FM-Link deadline");
+#endif
     CHECK(ble_next(BLE_STARTING, EV_INIT_OK) == BLE_IDLE, "start ok -> idle");
     /* the device role (a host connects to the FM-1) */
     CHECK(ble_next(BLE_ADVERTISING, EV_CONNECTED) == BLE_SUBSCRIBED, "device: a host connects while advertising -> linked");

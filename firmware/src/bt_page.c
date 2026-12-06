@@ -323,6 +323,7 @@ static void bt_session_open(int editor)
     }
     if (join && ui.menu && ui.menu != 4u) settings_save();
     ws_mode(join ? WS_EDIT : WS_SHARE);
+    if (!join && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED) bt_fml.announce = 1;
     if (join) {
         bt_offer = BT_OFFER_USED;
         bt_join_wait = 0;

@@ -642,7 +642,8 @@ static void ws_menu_receive(const uint8_t *p, unsigned n)
 static void ws_menu_frame(void)
 {
     ws_menu_t *m = &ws.menu;
-    if ((m->labelled || m->valued || m->op >= WS_TURN) && fm1_ms - ws.heard >= 1000u) {
+    if ((m->labelled || m->valued || m->op >= WS_TURN) &&
+        fm1_ms - ws.heard >= (m->op >= WS_TURN ? 1800u : 1000u)) {
         ws_menu_reset();
         m->status = WS_TIMEOUT;
     }

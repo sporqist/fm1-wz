@@ -61,7 +61,11 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
     bt_fml.shared = ws.mode != WS_OFF;
     live_block(BT_FML_HEARD, n);
     session_quiet = ws.mode == WS_EDIT;
-    if (ui.menu == 4u && ws.mode == WS_OFF && clock == CLK_LINK) {
+    /* Do not let an early STATE play the guest's personal kit while the
+     * remembered host is still reopening its shared project. */
+    if (ws.mode == WS_OFF && clock == CLK_LINK &&
+        (ui.menu == 4u || (!bt_time_only() && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED &&
+                          fml_linked(&bt_fml, BT_FML_HEARD)))) {
         session_quiet = 1;
         transport_req = song.playing ? 2 : 0;
         return;
@@ -223,7 +227,24 @@ static void bt_fml_frame(void)
         ui_message("FOLLOWING LINK");                /* (a linked follower's own PLAY / STOP: the leader's count) */
     }
 #if FELUCCA_HEADPHONE_AUDIO
-    if (!fml_linked(&bt_fml, fm1_ticks())) align_peer = 0;
+    if (!ble_fml_ready() || !fml_linked(&bt_fml, fm1_ticks())) {
+        /* Never mix the previous peer's clock samples or unacknowledged
+         * transport with a new link, even if its address is unchanged. */
+        align_peer = 0;
+        if (bt_fo.said || bt_fml.seen) {
+            fm1_irq_off();
+            if (role == FML_FOLLOWER) {
+                fml_init(&bt_fml, role);
+            } else {
+                bt_fml.seen = bt_fml.pong_due = 0;
+                bt_fml.announce = 1;
+            }
+            fm1_irq_on();
+            memset(&ctl, 0, sizeof ctl);
+            bt_offer = bt_fo.len = bt_fo.said = 0;
+            if (ws.mode) ui_message("RELINKING");
+        }
+    }
 #endif
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
 #if FELUCCA_HEADPHONE_AUDIO

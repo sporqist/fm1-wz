@@ -51,9 +51,11 @@ static int ws_knob_frame(void)
         ws_knobs.started = fm1_ms;
         ws_knobs.sent = fm1_ms - 150u;
     }
-    if (fm1_ms - ws_knobs.started >= 1000u) {
-        ui_message("KNOB LINK TIMEOUT");
-        ws_knobs.count = ws_knobs.active = 0;
+    if (fm1_ms - ws_knobs.started >= 1800u) {
+        /* The host may have applied the turn. Never replay it with a new
+         * grant. Leave other tracks' queued turns available for service. */
+        ui_message("CHECK TRACKS VALUE");
+        ws_knob_finish();
         return 0;
     }
     if (fm1_ms - ws_knobs.sent >= 45u) {

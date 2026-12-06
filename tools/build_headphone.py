@@ -24,7 +24,7 @@ import pack_factory_samples
 import pack_model_edits
 
 
-EDITION = "WZ24"
+EDITION = "WZ25"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",

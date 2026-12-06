@@ -131,23 +131,31 @@ def native_knob_conflict(folder, libs):
         dev.device_button(HOME)
     start = host.mixer_level(0)
 
-    def transfer(change_after_grant):
+    def transfer(change_after_grant, lost_ms=0):
         guest.device_turn(K1 + 1, -3)
         wrote = False
-        for _ in range(250):
+        before = host.mixer_level(0)
+        for turn in range(500):
             for src, dst in ((guest, host), (host, guest)):
                 src.device_tick(4)
                 p = take(src)
                 if not p:
                     continue
                 write = src == guest and p[0] == ord("j") and p[4] == 1 and p[13] == 2
+                if src == host and wrote and p[0] == ord("k") and turn * 4 < lost_ms:
+                    continue
                 dst.device_rx(p, len(p))
                 if write:
+                    if not wrote:
+                        first_value = host.mixer_level(0)
+                        if lost_ms:
+                            assert first_value < before, (before, first_value, p.hex())
                     wrote = True
                     # Re-delivery of this turn must produce the prior result.
                     dst.device_rx(p, len(p))
                 if src == host and p[0] == ord("k") and p[9] & 128:
                     if wrote:
+                        assert host.mixer_level(0) == first_value, (before, first_value, host.mixer_level(0))
                         return (p[9] >> 4) & 7
                     if change_after_grant:
                         host.device_turn(K1 + 1, -5)
@@ -157,6 +165,7 @@ def native_knob_conflict(folder, libs):
     assert host.mixer_level(0) == start - 5
     assert transfer(False) == 0
     assert host.mixer_level(0) == start - 8
+    assert transfer(False, 1300) == 0
     print("A stale guest TRACKS turn preserved the host's newer level; a retried fresh turn applied once.", flush=True)
 
 
@@ -173,7 +182,7 @@ def home_navigation(folder, libraries):
     monitor = False
     sounding = False
 
-    def pump(blocks=1):
+    def pump(blocks=1, blackout=False):
         nonlocal stamp, sounding
         for _ in range(blocks):
             stamp += 32 * 544
@@ -183,7 +192,7 @@ def home_navigation(folder, libraries):
                 dev.replica_test_wire()
             for src, dst in ((host, guest), (guest, host)):
                 packet = take(src)
-                if packet:
+                if packet and not blackout:
                     dst.device_rx(packet, len(packet))
             if monitor:
                 assert host.mode() == 1 and guest.mode() == 2
@@ -266,6 +275,9 @@ def home_navigation(folder, libraries):
         assert not dev.device_save_digital_only() and dev.flash_ops() == writes
         assert dev.device_speaker_mode() == 0
     monitor = True
+    pump(1800, blackout=True)
+    pump(500)
+    print("Both playing engines stayed sample-aligned through a 1.3 second packet blackout.")
 
     guest.device_button(HOME)
     assert guest.panel_menu() == 0 and guest.device_native_page() == b"TRACKS"
@@ -508,6 +520,20 @@ def automatic_session_restore(folder, libs):
             check_bond(unit, i)
         print(f'{"Host" if first == 0 else "Guest"}-first boot restored the paired Slot A session when its peer returned.', flush=True)
 
+        if first == 0:
+            # Keep the BLE handles up, but black-hole every FM-Link packet.
+            # A resumed connection needs a fresh timeline and a fresh grid.
+            assert guest.replica_test_clock()
+            air.linked = air.link_available = False
+            air.pump(3100)
+            assert not host.mode() and not guest.mode() and not guest.replica_test_clock()
+            assert tracks(guest) == personal
+            air.linked = air.link_available = True
+            air.until(lambda: shared_ready(host, guest))
+            assert tracks(guest) == tracks(host) and guest.replica_test_clock()
+            for i, unit in enumerate((host, guest)):
+                check_bond(unit, i)
+            print("Silent ATT recovery reacquired the clock, eight tracks and original headset bonds.")
         if first == 1:
             air.linked = air.link_available = False
             for unit in (host, guest):

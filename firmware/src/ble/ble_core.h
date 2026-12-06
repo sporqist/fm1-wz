@@ -38,6 +38,9 @@ uint32_t core_audio_gap_us(void);
 /* RECONNECT SLOW, or AUTO while the transport plays (bt_set.c bt_set_slow): a host link rests longer after a drop
  * or a failed connect (ble_fail_rest) */
 int core_ble_slow(void);
+#if FELUCCA_HEADPHONE_AUDIO
+int core_fml_slow(void); /* only an explicit SLOW delays the first FM-1 redial */
+#endif
 #if BLE_CONSOLE
 /* the core's UI frame counter (felucca_dbg.ui_frames: once per main-loop pass), for the loop period */
 uint32_t core_ui_frames(void);
