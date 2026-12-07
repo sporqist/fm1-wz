@@ -2,6 +2,12 @@
 
 **Test build.** Use the same verified installer on both FM-1s. The [build procedure](experiments/report.md) produces a local USB installer. Physical qualification is still open. Keep separate, verified backups of each instrument, including your pre-upgrade projects, samples and personal settings. Keep the [original installer and USB rescue procedure](experiments/cloud.md) available. Before upgrading, save any needed recovery copy to a named slot using the current firmware. An [older sampler lock](experiments/sample-dependencies.md) can reference a bank omitted from its recorded checksum, in which case RC1 will reject that recovery copy. Older firmware cannot play LAYER projects correctly. [Wireless installation remains disabled](experiments/ota.md).
 
+| Session | Live sound browser | Eight-track mixer |
+| --- | --- | --- |
+| ![Session menu with Host highlighted and a 4+4 layout](experiments/panel/session.png) | ![Track 1 sound list with Hardsnap playing](experiments/panel/sounds.png) | ![Eight track levels with track 1 selected and stereo master meters](experiments/panel/mixer.png) |
+
+These are [emulator captures](experiments/emulator.md) of the packaged firmware with an empty project. For this palette, open **MENU → COLOR** and turn K1 to **NEON**. The original colour preference stays local.
+
 ## Set up a pair
 
 1. Lower MASTER on both units. For a silent room open **MENU → AUDIO OUTPUT → ROUTE**, choose **DIGITAL ONLY** and confirm **Apply Route** on each. This also silences the wired jack. Bluetooth and USB remain available. **Mute with BT** allows the speaker to return when the headset disconnects.
