@@ -71,4 +71,5 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] Exercise click direction, comparison, cancellation and the muted-output guard. Test the [console analysis](experiments/soak.md) and [common-recorder skew checker](experiments/skew.md) with synthetic input.
 - [ ] Finish integration measurements, physical listening tests and release packaging.
 - [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
+- [x] Keep a rejoining guest in headset pairing and drain the playing edit queue before a stopped panel commits. Both have simulated regression tests. The Wi-Fi app grew 112 bytes.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

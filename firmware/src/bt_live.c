@@ -20,6 +20,7 @@ static struct {
 #if WZ_WIFI_SESSION
     volatile uint32_t scope; /* project revision:16, run generation:8, zero until agreed */
     uint32_t project;
+    volatile uint8_t stopping;
 #endif
     uint16_t serial, seen, newest;
     uint8_t count, next, active, overflow;
@@ -79,11 +80,50 @@ static void live_project_sync(void)
 {
     if (ws.mode != WS_SHARE || !live.scope || live.project == ws_project_generation) return;
     live.project = ws_project_generation;
-    live.count = live.pending = live.next = 0;
+    live.count = live.pending = live.next = live.stopping = 0;
     replica.release_start = 0;
     replica.valid = 0;
     live_boundary((live.scope + 256u) & 0xffffffu);
     bt_fml.announce = 1;
+}
+
+/* Foreground only. Enter and leave with IRQs masked. */
+static void live_drain(int stopping)
+{
+    /* Retire the wire queue before releasing the IRQ. Keep accepted
+     * project changes in order, without replaying notes, cue requests
+     * or new performance presses. Honor releases. Process one change
+     * per critical section, never a whole backlog with audio masked. */
+    unsigned count = live.count, waiting = live.pending;
+    unsigned active = live.active;
+    live.count = live.pending = live.next = live.active = 0;
+    fm1_irq_on();
+    for (unsigned i = 0; i < count + waiting; ++i) {
+        const session_note_t *e = i < count ? &live.note[i] :
+            &live.waiting[(live.head + i - count) % LIVE_WAIT];
+        if (e->mirror || e->action < LIVE_RELEASE || e->action == LIVE_CUE ||
+            e->action == LIVE_STEP || (e->action == LIVE_PERF && e->owner)) continue;
+        /* Never record a scheduled sweep into a stopped or later run. */
+        if (stopping && ((e->action == LIVE_KNOB && e->nt) || e->action == LIVE_BAR_MUTE ||
+                         (e->action == LIVE_FILL && e->owner))) continue;
+        fm1_irq_off();
+        if (e->action == LIVE_RELEASE || e->action == LIVE_KEY_OFF)
+            live_voice(e->action, &trk[e->track], e->vel, e->nt, e->owner);
+        else session_event(e->action, e->track, e->vel, e->owner, e->nt);
+        fm1_irq_on();
+    }
+    fm1_irq_off();
+    live.active = (uint8_t)active;
+    live.stopping = 0;
+}
+
+static void live_settle(void)
+{
+    if (!live.stopping) return;
+    fm1_irq_off();
+    live_project_sync();
+    if (live.stopping) live_drain(1);
+    fm1_irq_on();
 }
 #else
 #define live_key() live.epoch
@@ -97,25 +137,7 @@ static void live_reset(uint32_t epoch)
     if (ws.mode == WS_SHARE && live.epoch && epoch != live.epoch) {
         live_retired[1] = live_retired[0];
         live_retired[0] = live.epoch;
-        /* Retire the wire queue before releasing the IRQ. Keep accepted
-         * project changes in order, without replaying notes, cue requests
-         * or new performance presses. Honor releases. Process one change
-         * per critical section, never a whole backlog with audio masked. */
-        unsigned count = live.count, waiting = live.pending;
-        live.count = live.pending = live.active = 0;
-        fm1_irq_on();
-        for (unsigned i = 0; i < count + waiting; ++i) {
-            const session_note_t *e = i < count ? &live.note[i] :
-                &live.waiting[(live.head + i - count) % LIVE_WAIT];
-            if (e->mirror || e->action < LIVE_RELEASE || e->action == LIVE_CUE ||
-                e->action == LIVE_STEP || (e->action == LIVE_PERF && e->owner)) continue;
-            fm1_irq_off();
-            if (e->action == LIVE_RELEASE || e->action == LIVE_KEY_OFF)
-                live_voice(e->action, &trk[e->track], e->vel, e->nt, e->owner);
-            else session_event(e->action, e->track, e->vel, e->owner, e->nt);
-            fm1_irq_on();
-        }
-        fm1_irq_off();
+        live_drain(live.stopping);
     }
 #endif
     memset(&live, 0, sizeof live);
@@ -164,6 +186,12 @@ static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt
     /* The guest's normal keyboard is a remote editor; other local live input
      * must not add unshared voices to the replicated output. */
     if (ws.mode == WS_EDIT) return 1;
+#if WZ_WIFI_SESSION
+    if (live.stopping) {
+        ++ws.rejected;
+        return -1;
+    }
+#endif
     if (ws.mode == WS_SHARE && action == LIVE_PERF && owner) {
         unsigned effect = perf_key(vel);
         if (effect >= PF_T1 && effect < PF_N && !ws_owned(effect - PF_T1, 0)) return 1;
@@ -234,6 +262,7 @@ static void live_block(uint32_t time, unsigned n)
 {
 #if WZ_WIFI_SESSION
     live_project_sync();
+    if (live.stopping) return;
 #endif
     if (ws.mode == WS_EDIT) time += (uint32_t)bt_fml.off;
     while (live.count && (int32_t)(time - live.note[0].at) >= -(int32_t)(n * FML_TPS / 2)) {

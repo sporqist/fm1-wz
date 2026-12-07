@@ -45,3 +45,20 @@ int state_accepts_time(uint32_t at)
     int32_t ahead = (int32_t)(at - (bt_fml_heard + (uint32_t)bt_fml.off));
     return ahead >= -(int32_t)(FML_MS * 10) && ahead <= (int32_t)(FML_START_DELAY * 2);
 }
+int state_offer(void) { return ws_handover_start(4); }
+int state_answer(void) { return ws_handover_answer(1); }
+unsigned state_phase(void) { return wh.phase; }
+unsigned state_mask(void) { return wh.mask; }
+unsigned state_rev(void) { return wh.rev; }
+int state_wait(void) { return (int32_t)(wh.at - fm1_ticks()) / (int32_t)FML_MS; }
+int state_set_local(unsigned track, unsigned value)
+{
+    return !remote_track_set(track, P_LEVEL, value);
+}
+int state_queue_variation(void) { return cue_var(3); }
+unsigned state_variation(void) { return var_cur; }
+unsigned state_cue_ready(void) { return !!replica.cue_armed; }
+
+unsigned state_age(void) { return dvage; }
+int state_capture(void) { return session_enqueue(LIVE_KNOB, 2, P_PAN, 1, 41); }
+int state_pan(void) { return trk[2].p[P_PAN]; }

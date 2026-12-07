@@ -26,7 +26,7 @@ class Session:
             d.device_known_peer()
             d.device_open_session_row()
             d.replica_test_patch(47 if not i else 22)
-        if name == "scope":
+        if name in ("scope", "cue"):
             assert self.h.device_shared_save_fixture(0, 47)
         if name == "assets":
             self.h.state_banks()
@@ -53,6 +53,9 @@ class Session:
             p = take(src)
             if p[:1] == b"S" and len(p) == 20:
                 self.beacon = p
+            if "yes" in self.hold and p[:2] == b"g\xff" and p[3] == 3:
+                self.hold["yes"] = p
+                continue
             if (p[:1], len(p)) in self.hold:
                 self.hold[p[:1], len(p)] = p
                 continue
@@ -128,6 +131,109 @@ class Session:
             assert h.mixer_level(1 + i % 7) == i
         print("PASS all 80 accepted edits survive link loss in order before presentation")
 
+    def exchange(self, p):
+        # Deliver a survey response already in the one-packet outbox first.
+        prior = take(self.h)
+        if prior:
+            self.g.device_rx(prior, len(prior))
+        self.h.device_rx(p, len(p))
+        return take(self.h)
+
+    def delay_acceptance(self):
+        h, g = self.pair
+        rev = h.state_rev()
+        assert h.state_mask() == g.state_mask() == 15 and h.state_offer()
+        self.until(lambda: g.state_phase() == 2)
+        self.hold["yes"] = None
+        assert g.state_answer()
+        self.until(lambda: self.hold["yes"] is not None)
+        for _ in range(320):
+            self.tick()
+            assert h.state_rev() == g.state_rev() == rev
+        answer = self.hold.pop("yes")
+        h.device_rx(answer, len(answer))
+        self.until(lambda: h.state_phase() == g.state_phase() == 4 and h.state_wait() <= 42)
+        return answer
+
+    def fill_at_boundary(self):
+        h = self.h
+        def control(track, request, turn=0, token=0):
+            return struct.pack("<c4BIIBh", b"j", track, 2, 0, 0, request, token,
+                               2 if turn else 1, turn)
+        assert not h.state_queued()
+        for i in range(79):
+            assert h.state_set_local(i % 4, 16 + i)
+        assert h.state_queued() == 79
+        grant = self.exchange(control(4, 340))
+        assert grant[:1] == b"k" and grant[9] & 1, grant
+        before = h.mixer_level(4)
+        reply = self.exchange(control(4, 341, 3, int.from_bytes(grant[5:9], "little")))
+        assert reply[9] >> 4 == 0 and h.state_queued() == 80
+        expected = h.live_level(4)
+        assert expected != before
+        busy = self.exchange(control(5, 342))
+        refused = self.exchange(control(5, 343, 1, int.from_bytes(busy[5:9], "little")))
+        assert refused[9] >> 4 == 2 and h.state_queued() == 80
+        last = self.exchange(control(4, 344))
+        stale = control(4, 345, 7, int.from_bytes(last[5:9], "little"))
+        return expected, stale
+
+    def saturated(self, stop=False):
+        h, g = self.pair
+        rev = h.state_rev()
+        ack = self.delay_acceptance()
+        accepted, stale = self.fill_at_boundary()
+        self.until(lambda: h.state_mask() == g.state_mask() == 31)
+        assert 16 < h.state_queued() < 80
+        assert h.state_rev() == g.state_rev() == rev + 1
+        assert h.live_level(4) == accepted and h.mixer_level(4) != accepted
+        h.device_rx(ack, len(ack))
+        assert self.exchange(stale)[9] >> 4 == 3
+        if stop:
+            assert h.state_capture() == 1 and h.state_hit() == 1
+            old_pan, locks = h.state_pan(), h.state_locks()
+            h.replica_test_stop()
+            self.until(lambda: not h.playing() and not g.playing())
+        age = h.state_age()
+        assert h.state_set_local(4, 89)
+        assert h.live_level(4) == 89
+        self.until(lambda: not h.state_queued())
+        assert h.mixer_level(4) == 89, (stop, accepted, h.mixer_level(4))
+        self.until(lambda: g.mixer_level(4) == 89)
+        if stop:
+            for _ in range(600):
+                self.tick()
+            assert h.state_pan() == old_pan and h.state_locks() == locks and h.state_age() == age
+        assert self.ready() and h.state_rev() == g.state_rev() == rev + 1
+        for i in range(75, 79):
+            assert h.mixer_level(i % 4) == i + 16
+        print("PASS saturated handover, stopped" if stop else "PASS saturated handover, playing")
+
+    def stopped(self):
+        self.saturated(True)
+
+    def cue(self):
+        h, g = self.pair
+        assert h.state_offer()
+        self.until(lambda: g.state_phase() == 2)
+        self.hold["yes"] = None
+        assert g.state_answer()
+        self.until(lambda: self.hold["yes"] is not None)
+        now = h.state_scope()
+        bpm = h.state_tempo()
+        assert g.state_turn(3) and not h.state_queue_variation()
+        self.until(lambda: h.state_tempo() == g.state_tempo() == bpm + 3)
+        self.until(lambda: h.state_cue_ready() and g.state_cue_ready())
+        assert h.state_mask() == g.state_mask() == 15
+        self.until(lambda: h.state_variation() == 3)
+        self.until(lambda: now != h.state_scope() == g.state_scope())
+        assert h.gate(0, 2) == g.gate(0, 2) == 0 and h.gate(0, 5) == g.gate(0, 5) == 1
+        late = self.hold.pop("yes")
+        h.device_rx(late, len(late))
+        self.until(lambda: h.state_mask() == g.state_mask() == 31 and self.ready())
+        assert h.playing() and g.playing() and h.state_tempo() == g.state_tempo() == bpm + 3
+        print("PASS tempo and cued variation while handover acceptance is in flight")
+
     def scope(self):
         h, g = self.pair
         start = h.state_scope()
@@ -163,28 +269,24 @@ class Session:
             self.tick()
         assert h.state_tempo() == tempo
 
-        def send(p):
-            h.device_rx(p, len(p))
-            return take(h)
-
         # Reload the very same named slot, with unchanged values and mask.
         # Grants remain within their one second lifetime in both cases.
         read = struct.pack("<cBBI", b"g", 4, 0, 801)
-        result = send(read)
+        result = self.exchange(read)
         assert result[0:1] == b"v" and result[11]
         edit = b"e" + read[1:] + result[7:11] + b"\x01\x00"
         before = h.gate(4, 0)
         scope = h.state_scope()
         assert h.device_load_saved_slot(0)
-        assert send(edit)[:1] == b"v"
+        assert self.exchange(edit)[:1] == b"v"
         assert h.gate(4, 0) == before and h.state_scope() >> 8 != scope >> 8
         query = struct.pack("<c4BIIBh", b"j", 4, 2, 0, 0, 802, 0, 1, 1)
-        result = send(query)
+        result = self.exchange(query)
         assert result[:1] == b"k" and result[9] & 1
         edit = query[:9] + result[5:9] + b"\x02\x01\x00"
         level = h.mixer_level(4)
         assert h.device_load_saved_slot(0)
-        assert send(edit)[9] >> 4 == 1
+        assert self.exchange(edit)[9] >> 4 == 1
         assert h.mixer_level(4) == level and not h.state_queued()
         self.until(lambda: g.state_scope() == h.state_scope())
         # Current-scope control remains available after the refusals.
@@ -193,6 +295,17 @@ class Session:
         assert g.state_turn(0)
         self.until(lambda: h.playing() and g.playing())
         assert g.state_scope() == h.state_scope()
+        # This time the guest has the future hit in RAM at STOP.
+        self.until(lambda: not h.state_queued() and not g.state_queued())
+        assert h.state_hit() == 1
+        self.until(lambda: g.state_queued())
+        h.replica_test_stop()
+        self.until(lambda: not h.playing() and not g.playing())
+        ages = h.state_age(), g.state_age()
+        for _ in range(180):
+            self.tick()
+        assert not h.state_queued() and not g.state_queued()
+        assert ages == (h.state_age(), g.state_age())
         print("PASS scoped STATE, hit, transport, tempo, menu and grid across STOP and identical slot reload")
 
     def assets(self):
@@ -209,8 +322,7 @@ class Session:
                 request += 1
                 packet = struct.pack("<c4BIIBh", b"j", track, section, field, target,
                                      request, token, op, turn)
-                h.device_rx(packet, len(packet))
-                reply = take(h)
+                reply = self.exchange(packet)
                 assert reply[:5] == b"k" + struct.pack("<I", request), reply
                 token = int.from_bytes(reply[5:9], "little")
                 assert token and (op != 1 or reply[9] & (1 if turn else 2)), reply
@@ -236,7 +348,7 @@ class Session:
 
 
 def run(folder, lib):
-    for name in ("repair", "replay", "disconnect", "assets", "scope"):
+    for name in ("repair", "replay", "disconnect", "assets", "scope", "saturated", "stopped", "cue"):
         getattr(Session(folder, lib, name), name)()
 
 

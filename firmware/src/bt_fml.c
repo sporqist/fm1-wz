@@ -124,6 +124,10 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
                                        song.playing, transport_req, seq_n);
 #if FELUCCA_HEADPHONE_AUDIO
 #if WZ_WIFI_SESSION
+    /* A stopped panel commits immediately. Retire the playing queue
+     * in foreground first so an older turn cannot overwrite it. */
+    if (ws.mode == WS_SHARE && transport_req == 2 && (live.count || live.pending))
+        live.stopping = 1;
     if (ws.mode == WS_SHARE && live.scope &&
         (old_run != bt_fml.run || old_playing != (unsigned)(bt_fml.playing || bt_fml.pending)))
         live_boundary((live.scope + 1u) & 0xffffffu);
@@ -195,6 +199,7 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     }
 #endif
 #if WZ_WIFI_SESSION
+    live_settle();
     if (ws.mode == WS_SHARE && live.scope && live.project != ws_project_generation) {
         fm1_irq_off();
         live_project_sync();

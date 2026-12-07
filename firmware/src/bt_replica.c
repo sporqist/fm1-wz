@@ -378,6 +378,9 @@ static void rp_join_frame(void)
 }
 static void rp_host_frame(void)
 {
+#if WZ_WIFI_SESSION
+    live_settle();
+#endif
     static uint32_t last;
     if (live.overflow) {
         live.overflow = 0;
@@ -1124,10 +1127,19 @@ static int session_control(unsigned action, unsigned track, unsigned id, int val
     /* A guarded menu write already checked the requesting panel's role. */
     if (!ws.guarded && action != LIVE_GLOBAL && action != LIVE_FILL && !ws_owned(track, 0)) return 1;
     if (ws.mode != WS_SHARE) return 0;
+#if WZ_WIFI_SESSION
+    if (!ws.guarded) live_settle();
+#endif
     int mirror = !song.playing;
     if (action == LIVE_GLOBAL && !rp_musical_global(id)) return 0;
     if (!ws.guarded) fm1_irq_off();
     int result = 0;
+#if WZ_WIFI_SESSION
+    if (live.stopping) {
+        ++ws.rejected;
+        result = -1;
+    } else
+#endif
     if (!ws.guarded && (action == LIVE_KNOB || action == LIVE_LOCK) &&
         !session_asset_ok(track, id, action == LIVE_LOCK ? (int8_t)value : value)) {
         result = -1;
