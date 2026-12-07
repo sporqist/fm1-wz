@@ -62,8 +62,10 @@ _Static_assert(320 + sizeof wifi_bond <= 352 && 352 + sizeof phone_card <= 408, 
  * Older records and an interrupted extension retain the Classic detector. */
 static struct {
     uint8_t version, guard, manual, name;
-    uint8_t left, reserved[3];
+    uint8_t left, dim, motion, no_resume;
     struct { uint8_t id[6], mode, ticks; } delay[3];
+    uint8_t page, track, home, has_view;
+    char label[16];
     uint32_t crc;
 } wz_pref;
 _Static_assert(408 + sizeof wz_pref <= 512, "local controls overlap headphone data");
@@ -91,6 +93,9 @@ static void phone_db_load(uint32_t base)
         wz_pref.crc != st_crc32(&wz_pref, sizeof wz_pref - 4u))
         memset(&wz_pref, 0, sizeof wz_pref);
     master_guard_set(wz_pref.guard == 1);
+    wz_dim = wz_pref.dim <= 2 ? wz_pref.dim : 0;
+    wz_motion = wz_pref.motion <= 2 ? wz_pref.motion : 0;
+    wz_pref.label[NAME_LEN] = 0;
 #endif
     if (st_read(base + PHONE_DB_OFFSET, &phone_db, sizeof phone_db) ||
         phone_db.crc != st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc))

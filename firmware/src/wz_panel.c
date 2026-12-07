@@ -2,7 +2,7 @@
 /* Task pages share a frame and the existing menu's input and sleep rules.
  * Their cursor never issues a command. Radio startup stays in bt_page_input. */
 enum { WZ_ROOT, WZ_SESSION, WZ_OUTPUT, WZ_PHONES, WZ_OVERVIEW, WZ_CODE, WZ_TIME,
-       WZ_WARN, WZ_ALIGN, WZ_FORGET, WZ_LEAVE, WZ_RESUME };
+       WZ_WARN, WZ_ALIGN, WZ_FORGET, WZ_LEAVE, WZ_RESUME, WZ_MIXER, WZ_CONTROLS, WZ_DISPLAY, WZ_PROJECTS };
 static uint8_t wz_sel, wz_choice, wz_return;
 static uint32_t wz_sig;
 static void wz_start_radio(void) { wz_radio_request = 1; }
@@ -65,24 +65,38 @@ static int wz_resume_prompt(uint32_t pressed)
 static const char *wz_player_name(int remote)
 {
     static const char *const nick[8] = {"FM-1","LUNA","ORBIT","NOVA","ECHO","NEON","FLUX","VELA"};
-    return nick[(remote ? wz_peer_name : wz_pref.name) & 7u];
+    const char *custom = remote ? wz_peer_label : wz_pref.label;
+    return *custom ? custom : nick[(remote ? wz_peer_name : wz_pref.name) & 7u];
 }
 #if WZ_HANDOVER
 #include "wz_overview.c"
 #endif
 #include "wz_phones.c"
+#include "wz_mixer.c"
+#if FELUCCA_FLASH
+#include "wz_projects.c"
+#endif
 static void wz_open(unsigned which)
 {
     bt_st_load();
     ui.menu = 3;
     btp.msg_t = 0;
     wz_go(which == MI_OUTPUT ? WZ_OUTPUT : which == MI_BT ? WZ_PHONES : WZ_SESSION, 0);
+    if (which == MI_MIXER) { wz_go(WZ_MIXER, 0); desk_open(); }
+    if (which == MI_CONTROLS) wz_go(WZ_CONTROLS, 0);
+    if (which == MI_DISPLAY) wz_go(WZ_DISPLAY, 0);
+#if FELUCCA_FLASH
+    if (which == MI_PROJECTS) { wz_go(WZ_PROJECTS, 0); projects_open(); }
+#endif
     if (wz_route == WZ_PHONES) phones_open();
 }
 
 static void wz_close(void)
 {
     if (wz_route == WZ_PHONES) phones_close();
+#if FELUCCA_FLASH
+    if (wz_route == WZ_PROJECTS) projects_close();
+#endif
     align_click = 0;
     calibration.active = 0;
     wz_route = WZ_ROOT;
@@ -93,7 +107,7 @@ static void wz_back(void)
     if (wz_route == WZ_WARN || wz_route == WZ_ALIGN) {
         calibration.active = align_click = 0;
         wz_go(WZ_OUTPUT, wz_return);
-    } else if (wz_route == WZ_OUTPUT || wz_route == WZ_PHONES || wz_route == WZ_SESSION) {
+    } else if (wz_route == WZ_OUTPUT || wz_route == WZ_PHONES || wz_route == WZ_SESSION || wz_route >= WZ_MIXER) {
         bt_page_close();
         ui.menu = 1;
         ui.force = 1;
@@ -182,6 +196,7 @@ static void wz_session_action(unsigned a, int s, int ok)
 {
     if (s && a == WA_NAME) {
         wz_pref.name = row_turn(wz_pref.name & 7u, s, 8);
+        wz_name_save("");
         bt_fml.next_hello = fm1_ticks();
         bt_st_save();
     } else if (s && a == WA_AUTO) {
@@ -196,6 +211,11 @@ static void wz_session_action(unsigned a, int s, int ok)
         }
     } else if (ok) switch (a) {
     case WA_HOST: case WA_JOIN: wz_connect(a == WA_JOIN, wz_route == WZ_TIME, 0); break;
+    case WA_NAME:
+        wz_close();
+        ui.menu = 0;
+        name_open(NK_DEVICE, 0);
+        break;
     case WA_TIME: wz_go(WZ_TIME, 0); break;
     case WA_RETRY:
         if (pair_active) wz_go(WZ_CODE, 0);
@@ -294,6 +314,10 @@ static void wz_audio_action(int s, int ok)
 static void wz_input(uint32_t pressed)
 {
     if (wz_route == WZ_PHONES) { phones_input(pressed); return; }
+    if (wz_route == WZ_MIXER) { desk_input(pressed); return; }
+#if FELUCCA_FLASH
+    if (wz_route == WZ_PROJECTS) { projects_input(pressed); return; }
+#endif
 #if WZ_HANDOVER
     if (wz_route == WZ_OVERVIEW) { overview_input(pressed); return; }
 #endif
@@ -318,11 +342,22 @@ static void wz_input(uint32_t pressed)
     if (!move && !s && !ok) return;
     uint8_t rows[14];
     unsigned count = wz_route == WZ_SESSION ? wz_actions_for(rows) :
-        wz_route == WZ_OUTPUT ? 5 : wz_route == WZ_ALIGN ? 7 : 2;
+        wz_route == WZ_OUTPUT ? 5 : wz_route == WZ_ALIGN ? 7 : wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS ? 3 : 2;
     wz_sel = row_turn(wz_sel < count ? wz_sel : 0, move, count);
     ui.force = 1;
     if (!s && !ok) return;
     switch (wz_route) {
+    case WZ_DISPLAY:
+        if (!wz_sel) wz_pref.dim = wz_dim = bt_step(wz_dim, s, ok, 2);
+        else if (wz_sel == 1) wz_pref.motion = wz_motion = bt_step(wz_motion, s, ok, 2);
+        else wz_pref.no_resume = !bt_step(!wz_pref.no_resume, s, ok, 1);
+        bt_st_save();
+        break;
+    case WZ_CONTROLS: {
+        uint32_t *setting = !wz_sel ? &settings.perfpage : wz_sel == 1 ? &settings.zoom : &settings.accel;
+        *setting = bt_step(*setting, s, ok, 1);
+        break;
+    }
     case WZ_SESSION: wz_session_action(rows[wz_sel], s, ok); break;
     case WZ_TIME: if (ok) wz_connect(wz_sel, 1, 0); break;
     case WZ_LEAVE: case WZ_FORGET:
@@ -340,6 +375,10 @@ static void wz_input(uint32_t pressed)
 static void wz_draw(void)
 {
     if (wz_route == WZ_PHONES) { phones_draw(); return; }
+    if (wz_route == WZ_MIXER) { desk_draw(); return; }
+#if FELUCCA_FLASH
+    if (wz_route == WZ_PROJECTS) { projects_draw(); return; }
+#endif
 #if WZ_HANDOVER
     if (wz_route == WZ_OVERVIEW) { overview_draw(); return; }
 #endif
@@ -355,10 +394,27 @@ static void wz_draw(void)
     uint32_t sig = wz_route + 16u * (online + 2u * ws.mode + 8u * replica.ready + 16u * bt_time_only() +
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
+    if (wz_route == WZ_SESSION) sig = str_hash(sig, wz_player_name(1));
     if (btp.msg_t) btp.msg_t--;
     if (!ui.force && sig == wz_sig) return;
     wz_sig = sig;
     switch (wz_route) {
+    case WZ_DISPLAY:
+        count = 3;
+        title = "DISPLAY"; status = "LCD COLOUR SCALING";
+        rows[0] = "DISPLAY DIM"; values[0] = !wz_dim ? "OFF" : wz_dim == 1 ? "25%" : "50%";
+        rows[1] = "MOTION"; values[1] = !wz_motion ? "FULL" : wz_motion == 1 ? "REDUCED" : "OFF";
+        rows[2] = "RESUME VIEW"; values[2] = wz_pref.no_resume ? "OFF" : "ON";
+        hint = "K1 CHANGE   OCT- BACK";
+        break;
+    case WZ_CONTROLS:
+        count = 3;
+        title = "CONTROLS"; status = "LOCAL PANEL";
+        rows[0] = "PERFORM"; values[0] = settings.perfpage ? "PAGE" : "HOLD";
+        rows[1] = "ZOOM"; values[1] = settings.zoom ? "ON" : "OFF";
+        rows[2] = "ACCEL"; values[2] = settings.accel ? "ON" : "OFF";
+        hint = "K1 CHANGE   OCT- BACK";
+        break;
     case WZ_RESUME:
         title = "PROJECT RECOVERY";
         saved[5] = ss_resume_slot() < 4 ? 'A' + ss_resume_slot() : '-';
@@ -387,7 +443,8 @@ static void wz_draw(void)
             if (a == WA_LAYOUT) values[i] = !ws_host_layout() ? "SHARED" : ws_host_layout() == 1 ? "1-4 / 5-8" : "5-8 / 1-4";
         }
         unsigned a = actions[wz_sel];
-        if (a == WA_NAME || a == WA_AUTO || a == WA_LAYOUT) hint = "K1 CHANGE   OCT- BACK";
+        if (a == WA_AUTO || a == WA_LAYOUT) hint = "K1 CHANGE   OCT- BACK";
+        if (a == WA_NAME) hint = "K1 PICK   OCT+ TYPE NAME";
         break;
     }
     case WZ_CODE: {
@@ -458,4 +515,70 @@ static void wz_draw(void)
     }
     if (btp.msg_t) status = btp.msg;
     wz_list(title, status, rows, values, count, wz_sel, hint);
+}
+
+/* A device label is cosmetic. Pairing and restored ownership always use the
+ * authenticated peer, regardless of duplicate or changing display names. */
+static void wz_name_save(const char *s)
+{
+    name_set(wz_pref.label, s);
+    wz_announce_label = 1;
+    bt_st_save();
+}
+
+static void wz_restore_view(int guest)
+{
+    if (wz_pref.no_resume || !wz_pref.has_view) return;
+    unsigned t = wz_pref.track;
+    if (t >= NTRK || !ws_local_track(t)) { home_tracks(); return; }
+    track_select(t);
+    /* The guest uses the native TRACKS view and session editor. Do not
+     * reopen a host-only editing page or any saved transient dialog. */
+    if (guest) home_tracks();
+    else if (wz_pref.home) home_screen();
+    else if (wz_pref.page < NPAGES && !page_hidden(wz_pref.page)) {
+        ui.page = wz_pref.page;
+        ui.home = 0;
+        ui.fam_last[cur_fam()] = ui.page;
+        page_entered();
+    } else home_tracks();
+}
+
+static void wz_personal_frame(void)
+{
+    static uint32_t stable, last, candidate;
+    static uint8_t boot_done, joined, connected;
+    if (safe_start || UI_RESTORING() || ss_resume_pending()) return;
+    if (!ws_live()) {
+        wz_peer_label[0] = wz_peer_name = connected = 0;
+    } else {
+        if (!connected) { connected = 1; wz_announce_label = !!wz_pref.label[0]; }
+        if (wz_announce_label || (wz_pref.label[0] && fm1_ms - wz_label_at > 5000u)) {
+            uint8_t p[NAME_LEN + 2u] = {0xe7, 1};
+            memcpy(p + 2, wz_pref.label, NAME_LEN);
+            if (ble_fml_send(p, sizeof p)) { wz_label_at = fm1_ms; wz_announce_label = 0; }
+        }
+    }
+    if (ui.menu || ui.confirm || name_on() || pl_on() || ui.tools || ui.mute || ui.layer || ui.cue_map) return;
+    if (!boot_done) {
+        boot_done = 1;
+        if (!ws.mode) wz_restore_view(0);
+    }
+    if (!ws_guest_active()) joined = 0;
+    else if (!joined) {
+        if (!replica.ready) return;
+        joined = 1;
+        wz_restore_view(1);
+    }
+    if (wz_pref.no_resume || transport_busy() || ws_file_active() || !flash_ok) return;
+    uint32_t view = 1u | ui.page << 1 | song.sel << 10 | ui.home << 14;
+    if (candidate != view) { candidate = view; stable = fm1_ms; return; }
+    if (fm1_ms - stable < 5000u || (last && fm1_ms - last < 60000u)) return;
+    if (wz_pref.has_view && wz_pref.home == ui.home && wz_pref.page == ui.page && wz_pref.track == song.sel) return;
+    wz_pref.home = ui.home;
+    wz_pref.track = song.sel;
+    wz_pref.page = ui.page;
+    wz_pref.has_view = 1;
+    last = fm1_ms;
+    bt_st_save();
 }

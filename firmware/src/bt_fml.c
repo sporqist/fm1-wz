@@ -15,6 +15,10 @@
 #define BT_FML_C 1
 #include "fmlink.c"
 static fml_t bt_fml;
+#if WZ_WIFI_SESSION
+/* The global Q16 transport survives a rejoin and individual track wraps. */
+static uint32_t wz_whole_beats(void) { return song.playing ? bt_fml.beats >> 16 : 0; }
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
 /* Light the first half of each quarter note, independent of track divisions. */
 static int bt_play_pulse(void)
@@ -29,6 +33,9 @@ enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };
 static uint8_t bt_offer, ws_offer_layout, bt_time_peer;
 #if WZ_WIFI_SESSION
 static uint8_t wz_peer_name;
+static char wz_peer_label[NAME_LEN + 1u];
+static uint32_t wz_label_at;
+static uint8_t wz_announce_label;
 #endif
 enum { BT_TIME_ONLY = 64 };
 /* A local preference is sticky. The peer's request expires with its link.
@@ -167,6 +174,14 @@ static void bt_fml_frame(void);
 static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_WIFI_SESSION
+    if (len == NAME_LEN + 2 && p[0] == 0xe7 && p[1] == 1 && ws_live()) {
+        for (unsigned i = 2; i < len; ++i)
+            if (p[i] && (p[i] < 32 || p[i] > 126)) return;
+        memcpy(wz_peer_label, p + 2, NAME_LEN);
+        return;
+    }
+#endif
     if (len == 10 && p[0] == 'P' && bt_fml.role == FML_LEADER)
         link_receive(p);
     if (len == 11 && p[0] == 'Q' && ctl.sent && p[10] == ctl.serial) {

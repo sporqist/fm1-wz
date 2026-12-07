@@ -13,7 +13,11 @@
  *                            D# ABC / 123.
  *   KNOB 1 the cursor; KNOB 2 the character at the cursor (NAME_SET; at the end: a new one).
  *   LEDs: every key that types or edits lit; the key being cycled blinks. Spaces at the ends are dropped. */
-enum { NK_NONE, NK_RENAME };
+enum { NK_NONE, NK_RENAME, NK_DEVICE };
+#if WZ_WIFI_SESSION
+static const char *wz_player_name(int remote);
+static void wz_name_save(const char *s);
+#endif
 #define NM_TAP_MS 800u
 #define NM_REP_MS 450u
 #define NM_RATE_MS 90u
@@ -68,7 +72,11 @@ static void name_open(uint32_t kind, uint32_t slot)
     nm.slot = (uint8_t)(slot & 3u);
     nm.num = nm.key = nm.rep = 0;
     nm.sig = 0;
-    project_name(slot, b);
+#if WZ_WIFI_SESSION
+    if (kind == NK_DEVICE) name_set(b, wz_player_name(0));
+    else
+#endif
+        project_name(slot, b);
     if (!b[0]) {
         name_set(b, "PROJECT A");
         b[8] = (char)('A' + (slot & 3u));
@@ -189,6 +197,13 @@ static void name_ok(void)                          /* OCT+: written (ends trimme
     name_set(b, "");
     for (z -= a; z--;)
         b[z] = nm.s[a + z];
+#if WZ_WIFI_SESSION
+    if (nm.kind == NK_DEVICE) {
+        wz_name_save(b);
+        name_close();
+        return;
+    }
+#endif
     if (transport_busy()) {
         ui_message("STOP TO SAVE");
         return;
@@ -268,6 +283,9 @@ static void draw_name(void)
     ui.force = 0;
     str_cpy(b, "NAME PROJECT A", sizeof b);        /* the title bar: an ink bar, the title and n/12 in BG */
     b[str_len(b) - 1u] = (char)('A' + nm.slot);
+#if WZ_WIFI_SESSION
+    if (nm.kind == NK_DEVICE) str_cpy(b, "DEVICE NAME", sizeof b);
+#endif
     cv_begin(240, 16, C_INK);
     md_bg(6, 3, ui.msg_t ? ui.msg : b);
     fmt_int(b, nm.len);

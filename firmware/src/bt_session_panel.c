@@ -254,6 +254,14 @@ static void ws_panel_draw(void)
                 else if (c.field == WS_SAVE_HOST || c.field == WS_RECOVER_HOST)
                     str_cpy(target, ws.recovery_local ? "LOCAL SLOT " : "HOST SLOT ", sizeof target);
 #endif
+#if WZ_WIFI_SESSION
+                if (!ws.recovery_local && (c.field == WS_SAVE_GUEST || c.field == WS_SAVE_HOST)) {
+                    int guest = c.field == WS_SAVE_GUEST;
+                    str_cpy(target, guest ? "B " : "A ", sizeof target);
+                    str_append(target, wz_player_name(guest != ws_guest_active()), sizeof target);
+                    str_append(target, " / ", sizeof target);
+                }
+#endif
                 unsigned end = str_len(target);
                 target[end] = 'A' + c.target;
                 target[end+1] = 0;

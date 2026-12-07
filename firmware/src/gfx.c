@@ -19,6 +19,9 @@ typedef struct {               /* 1-bit Machinedrum-style font (assets/fonts/md_
 static uint8_t cv_px[(CV_MAX + 1) / 2] __attribute__((section(".pool")));
 static uint16_t cv_stage[240] __attribute__((section(".pool")));
 static uint16_t cv_palette[16];
+#if WZ_WIFI_SESSION
+static uint8_t wz_dim, wz_motion;
+#endif
 static unsigned cv_colours, cv_last;
 #else
 static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
@@ -187,20 +190,35 @@ static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
     /* lcd_window drains the previous window. Expand the next chunk while
      * DMA reads its neighbour. lcd_data waits before starting a new DMA. */
     uint16_t *dst = lcd_fillbuf;
+    const uint16_t *palette = cv_palette;
+#if WZ_WIFI_SESSION
+    /* Scale swatches once per transfer. Keep the canvas intact for partial redraw. */
+    uint16_t dimmed[16];
+    if (wz_dim && wz_dim <= 2) {
+        unsigned gain = 4 - wz_dim;
+        for (unsigned i = 0; i < cv_colours; ++i) {
+            unsigned c = swap16(cv_palette[i]);
+            unsigned rb = (((c & 0xf81fu) * gain) >> 2) & 0xf81fu;
+            unsigned g = (((c & 0x07e0u) * gain) >> 2) & 0x07e0u;
+            dimmed[i] = swap16(rb | g);
+        }
+        palette = dimmed;
+    }
+#endif
     for (unsigned i = r0 * cv_w, end = cv_h * cv_w; i < end;) {
         unsigned n = end - i < 240u ? end - i : 240u;
         unsigned j = 0;
         if (i & 1u) {
-            dst[0] = cv_pixel(i);
+            dst[0] = palette[cv_px[i >> 1] >> 4];
             j = 1;
         }
         for (; j + 1 < n; j += 2) {
             unsigned pair = cv_px[(i + j) >> 1];
-            dst[j] = cv_palette[pair & 15u];
-            dst[j + 1] = cv_palette[pair >> 4];
+            dst[j] = palette[pair & 15u];
+            dst[j + 1] = palette[pair >> 4];
         }
         if (j < n)
-            dst[j] = cv_pixel(i + j);
+            dst[j] = palette[cv_px[(i + j) >> 1] & 15u];
         lcd_data(dst, n * 2u);
         dst = dst == lcd_fillbuf ? cv_stage : lcd_fillbuf;
         ble_headphone_render_yield();

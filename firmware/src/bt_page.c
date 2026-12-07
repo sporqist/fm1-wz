@@ -62,6 +62,7 @@ static uint8_t pair_code[8], pair_digit, pair_editing, pair_active;
 static uint8_t wz_route, wz_radio_request;
 static void wz_input(uint32_t pressed);
 static void wz_draw(void);
+static void wz_personal_frame(void);
 static void wz_close(void);
 #endif
 static void bt_say(const char *s)
@@ -1081,6 +1082,9 @@ static void bt_service(void)
 #endif
     bt_fml_frame();                                 /* FM-Link: the role from CLK, its messages to the other FM-1 */
     ws_frame();
+#if WZ_WIFI_SESSION
+    wz_personal_frame();
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
     bt_session_pending();
 #endif

@@ -53,7 +53,9 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] Separate Session, [Bluetooth](experiments/headsets.md) and Audio Output. Exercise pairing, duplicate receiver names, shared and personal click controls, cancellation, and the Digital Only warning. Unsupported headphone battery telemetry is labelled N/A.
 - [x] Show session overview and offer, request and accept track transfers. Check incremental display, ownership conflicts and Time Sync transport hints.
 - [x] [Offer stopped recovery at startup](experiments/stopped-recovery.md). Verify both choices through the actual panel input handlers. Simulate interrupted writes, corruption, full A–D and cold rejoin. Playback edits in RAM remain vulnerable until a stopped checkpoint.
-- [ ] Finish private auditions, mixer, personal settings, device identity and performance measurements.
-- [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
-- [ ] Wireless installation subject to demonstrated recovery. Preserve USB rescue.
+- [x] Add MIXER, display dimming, decorative motion options, stable view recall and local names in the Wi-Fi edition. Two panel simulations exchanged names and edited channel levels during playback. One active meter strip transferred 3,600 pixels. A static mixer transferred none.
+- [x] Show bar, beat and subdivision with partner, motion and lock marks. STEP transferred 2,537 LCD pixels at a beat and 5,074 on bar rollover. These are bus counts, not measured frame rates.
+- [x] Validate the [project browser](experiments/projects.md) and its confirmation guards with an audition stub. Repeat with the private voice.
+- [ ] Finish private auditions, sound transitions, integration measurements and release packaging.
+- [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

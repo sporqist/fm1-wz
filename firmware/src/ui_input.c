@@ -1431,6 +1431,12 @@ static void ui_input(void)
         return;
 #if WZ_WIFI_SESSION
     if (wz_resume_prompt(pressed)) { enc_drop(); return; }
+    if (nm.kind == NK_DEVICE) {
+        if (pressed & (1u << panel.btn[B_PLAY])) play_press();
+        name_input(pressed & ~(1u << panel.btn[B_PLAY]), notes, now, home);
+        enc_drop();
+        return;
+    }
 #endif
 #if FELUCCA_BLE
     if (ui.menu == 4u) {

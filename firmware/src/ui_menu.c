@@ -5,10 +5,10 @@
 #if FELUCCA_BLE                                     /* the Bluetooth page's row (bt_page.c) before ABOUT */
 /* (no USB AUDIO row: 10 CH is the standard build's only, fx.c USB10_BUILD) */
 #if WZ_WIFI_SESSION
-enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_COLOR, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_BACK,
-       MI_COUNT, MI_SPKEQ, MI_USB };
-static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "COLOR", "PERFORM", "ZOOM",
-                                              "ACCEL", "BACKLIGHT", "HARDWARE CALIBRATION", "ABOUT", "BACK"};
+enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_MIXER, MI_COLOR, MI_CONTROLS, MI_DISPLAY, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_PROJECTS,
+       MI_COUNT, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACK };
+static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "MIXER", "COLOR", "CONTROLS",
+                                              "DISPLAY", "KEY LIGHTS", "HARDWARE CALIBRATION", "ABOUT", "PROJECTS"};
 static void wz_open(unsigned which);
 #else
 enum { MI_COLOR, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_BT, MI_ABOUT, MI_BACK, MI_COUNT };
@@ -215,6 +215,9 @@ static void draw_menu(void)
                             settings.perfpage * 49979687u + backlight * 67867967u + USBAUD_SIG +
                             ui.about_top * 86028121u;
 #if FELUCCA_BLE
+#if WZ_WIFI_SESSION
+    if (wz_motion) fr = wz_motion == 1 ? fm1_ms / 200u : 0;
+#endif
     if (ui.menu == 4u) {
         ws_panel_draw();
         return;
@@ -412,7 +415,7 @@ static void menu_input(uint32_t pressed)
             break;
 #if FELUCCA_BLE
 #if WZ_WIFI_SESSION
-        case MI_SESSION: case MI_BT: case MI_OUTPUT:
+        case MI_SESSION: case MI_BT: case MI_OUTPUT: case MI_MIXER: case MI_CONTROLS: case MI_DISPLAY: case MI_PROJECTS:
             wz_open(ui.menu_sel);
 #else
         case MI_BT:

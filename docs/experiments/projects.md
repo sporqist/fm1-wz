@@ -1,0 +1,11 @@
+# Local project browser
+
+The candidate lists the four local saved slots and a separate recovery row. SELECT moves the highlight. K1 chooses Preview, Load or Save. OCT+ starts the selected action, and OCT− cancels. Loads and saves require a separate confirmation on the highlighted slot. A change to either the destination or the working project cancels a pending confirmation.
+
+A filled track number indicates a programmed gate or generated part. The count combines the base pattern and the seven packed variations, without treating a stored accent or timing change alone as a note. M below a number indicates mute, independently of programming. Empty slots and missing or invalid dependencies are labelled. The browser reads current FDRG images. Older formats still go through the existing project loader and can be saved in the current format before browsing.
+
+The preview is a **one-bar monophonic Bluetooth sketch** of the earliest programmed bar with unmuted events. It uses the private audition voice at the saved tempo. Simultaneous hits rotate among candidate tracks. This outline omits the full mix, motion, effects, step conditions, microtiming and song arrangement. The transport must be stopped. Turning either browser control, cancelling, losing the audio route, leaving the screen or starting playback ends the sketch. No normal transport start or shared edit is sent.
+
+Both players can inspect their own saved slots. Shared operations remain in Session Editor. Loading a local project requires leaving a shared session. A dirty project must be saved before replacing it. The recovery row supports preview only, and the existing Recovery flow still asks for a separate destination. An unsupported or damaged record cannot be overwritten from this screen.
+
+Run `python3 tools/build.py --gen-only` and `python3 tests/wz_projects_test.py`. The test uses the firmware's panel, project and emulated NOR paths and a counted audio hook. It checks the event masks, muted tracks, two role contexts, cue staging, cancelled and stale saves, confirmed load and overwrite, unnamed work, missing samples and unchanged flash during preview. It does not establish headset sound or timing on a physical FM-1.

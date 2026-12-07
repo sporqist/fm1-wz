@@ -78,7 +78,7 @@ static int ws_file_frame(void)
 /* Preserve absolute references on standalone playback. A bank selected by a
  * sample-set LFO can reach other user sets depending on depth and automation.
  * Check every user set in that case, including empty sets on the source. */
-static int sf_sample_needed(const project_t *p, const lk_bank_t *b, unsigned set)
+static int sf_sample_needed(const project_t *p, const lk_bank_t *b, unsigned set, unsigned source)
 {
     int direct = 0, absolute = 0, sample = 0;
     for (unsigned k = 0; k < NTRK; ++k) {
@@ -95,12 +95,12 @@ static int sf_sample_needed(const project_t *p, const lk_bank_t *b, unsigned set
             if ((id < P_NSTORED ? v[id] : proj_xp_get(p, k, id)) == 5) absolute = 1;
         }
     }
-    for (unsigned i = 0; i < b->count; ++i) {
+    for (unsigned i = 0; b && i < b->count; ++i) {
         unsigned id = b->key[i] & 127u, k = b->key[i] >> 13;
         if (b->val[i] == (int)set && (id == P_LSET || (id == P_E4 && p->t[k].p[P_MODEL] == DM_SMPL)))
             direct = 1;
     }
-    unsigned from = p->rsv[2] == SS_UNSLOTTED ? SS_UNSLOTTED : b->slot;
+    unsigned from = p->rsv[2] == SS_UNSLOTTED ? SS_UNSLOTTED : b ? b->slot : source;
     for (unsigned j = 0; sample && j < p->song.count; ++j)
         if (p->song.row[j].slot != from) absolute = 1; /* external row banks keep their selectors */
     return absolute ? 2 : direct;
@@ -139,7 +139,7 @@ static int sf_dep_hash(unsigned key, int durable, uint32_t *hash)
 static unsigned sf_dep_key(const project_t *p, const lk_bank_t *b, unsigned i, unsigned from, unsigned dest)
 {
     if (i < SF_ROWS) {
-        int needed = sf_sample_needed(p, b, SMP_NSETS+i);
+        int needed = sf_sample_needed(p, b, SMP_NSETS+i, from);
         return !needed ? SF_UNUSED : needed == 1 ? i+SF_RELOCATE : i;
     }
     if (i < SF_PRESETS) {
@@ -156,12 +156,12 @@ static unsigned sf_dep_key(const project_t *p, const lk_bank_t *b, unsigned i, u
     return id >= PRE_NFACT && id < PRE_NID ? SF_PRESETS+id-PRE_NFACT : SF_UNUSED;
 }
 
-static int sf_recovery_deps(const project_t *p, const lk_bank_t *locks, uint32_t *hash)
+static int sf_deps_from(const project_t *p, const lk_bank_t *locks, uint32_t *hash, unsigned from)
 {
     if (!chain_valid(&p->song)) return 0;
     uint32_t value, h = 2166136261u;
     for (unsigned i = 0; i < SF_DEP_COUNT; ++i) {
-        unsigned key = sf_dep_key(p, locks, i, p->rsv[2] == SS_UNSLOTTED ? SS_UNSLOTTED : locks->slot, 4);
+        unsigned key = sf_dep_key(p, locks, i, from, 4);
         if (key == SF_UNUSED) continue;
         key &= ~SF_RELOCATE;
         if (!sf_dep_hash(key, 1, &value)) return 0;
@@ -171,6 +171,11 @@ static int sf_recovery_deps(const project_t *p, const lk_bank_t *locks, uint32_t
     }
     *hash = h;
     return 1;
+}
+
+static int sf_recovery_deps(const project_t *p, const lk_bank_t *locks, uint32_t *hash)
+{
+    return sf_deps_from(p, locks, hash, p->rsv[2] == SS_UNSLOTTED ? SS_UNSLOTTED : locks->slot);
 }
 
 static int sf_match(unsigned key, uint32_t wanted)

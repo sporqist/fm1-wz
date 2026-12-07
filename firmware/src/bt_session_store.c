@@ -271,6 +271,8 @@ static void ss_checkpoint_parts(const uint8_t *data[SR_PARTS], unsigned sizes[SR
 
 #if WZ_WIFI_SESSION
 #include "wz_resume.c"
+static uint8_t pj_preview;
+static uint32_t pj_startup;
 #endif
 
 /* Seed from the state restored by a cold boot, before the first input or
@@ -288,6 +290,7 @@ static void ss_recovery_boot(void)
     ss_stop.initialized = ss_stop.accepted = 1;
     ss_export_end();
 #if WZ_WIFI_SESSION
+    if (proj_loaded() < 0) pj_startup = ss_digest();
     if (!ss_returning_guest()) ss_resume_probe();
 #endif
 }
@@ -296,7 +299,7 @@ static void ss_recovery_tick(void)
 {
     if (!ss_stop.initialized) ss_recovery_boot();
 #if WZ_WIFI_SESSION
-    if (!ss_stop.initialized || ss_stop.pending || ws.mode == WS_EDIT || ss_returning_guest() ||
+    if (pj_preview || !ss_stop.initialized || ss_stop.pending || ws.mode == WS_EDIT || ss_returning_guest() ||
         safe_start || bt_time_only() || song.g[G_CLOCK] == CLK_LINK ||
         (ss_stop.written && fm1_ms - ss_stop.last < 30000u) ||
 #else

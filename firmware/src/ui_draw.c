@@ -411,6 +411,47 @@ static void draw_frame(void)
     lcd_fill(0, Y_GRAPH - 1, 240, 1, C_INK);
 }
 
+#if WZ_WIFI_SESSION
+static uint32_t wz_whole_beats(void);
+static unsigned wz_division(const track_t *t)
+{
+    return view_src(t) ? (song.g[G_GMODE] ? 2u : 3u) : (unsigned)clamp(t->p[P_SDIV], 0, 9);
+}
+
+/* Independent layers. A held lock may coincide with automation, a local
+ * turn and a peer gesture. Phase follows the value, never a free timer. */
+static unsigned wz_marks(unsigned id, unsigned c, int locked, int mod)
+{
+    unsigned k = song.sel, m = HOT(c) == CV_HOT;
+    if (id >= P_COUNT) return m;
+    if (locked || lock_held(k, id)) m |= 2;
+#if WZ_HANDOVER
+    if (ws_partner_track() == (int)k && ws_partner_param() == id) m |= 4;
+#endif
+    if (mod >= 0 || (song.playing && motion_moved(k, id)))
+        m |= 8u | (((unsigned)(mod >= 0 ? mod / 10 : trk[k].p[id]) & 3u) << 4);
+    return m;
+}
+
+static void wz_draw_marks(unsigned m, int x, int w, int home)
+{
+    uint16_t tag = multicolour ? accents->caution : C_INK;
+    if (m & 1) cv_frame(x, 0, w, home ? 50 : H_KNOB, panel_cyan());
+    if (m & 2) md_text(x + 2, 16, &MD_F3, 1, "L", tag);
+    if (m & 4) {
+        cv_rect(x + w - 8, 14, 7, 1, panel_pink());
+        cv_rect(x + w - 2, 14, 1, 8, panel_pink());
+        md_text(x + w - 7, 16, &MD_F3, 1, "P", panel_pink());
+    }
+    if (m & 8)
+        for (int i = 3 + (int)(m >> 4); i < w - 3; i += 4)
+            cv_rect(x + i, home ? 48 : 39, 2, 1, tag);
+}
+#define WZ_CELL(st,id,c,locked,mod) ((st) | (wz_marks(id, c, locked, mod) << 2))
+#else
+#define WZ_CELL(st,id,c,locked,mod) (st)
+#endif
+
 /* a knob cell (spec 2026-10-19-md-ui Â§5, Â§6), 59 x 43 at x c*60+1: the label centred over a dotted rule; a
  * continuous parameter (ratio 0..1000): the MD knob, its LFO's live value (mod) a hollow dot outside it, the value
  * right of it; a discrete one (ratio < 0): its text centred, no knob. st CV_HOT: touched (the value inverted, and
@@ -420,9 +461,17 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
 {
     char l[8], v[8], key[40];
     int32_t w = c == 3u ? 58 : 59, vw, vx;
+#if WZ_WIFI_SESSION
+    unsigned marks = st >> 2;
+    st &= 3;
+#endif
     uint32_t touched = st == CV_HOT, dim = st == CV_DIM, n;
     md_fit(l, label, sizeof l, w - 2);
+#if WZ_WIFI_SESSION
+    md_fit(v, val, grid_mode() && c == 1u ? 6 : 5, ratio >= 0 ? 30 : w - 4);
+#else
     md_fit(v, val, 5, ratio >= 0 ? 30 : w - 4);
+#endif
     n = str_len(v);
     if (n > 1u && v[n - 1u] == '.')                  /* "-24." -> "-24" */
         v[n - 1u] = 0;
@@ -433,7 +482,12 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
     key[n] = (char)('A' + touched + dim * 2u);
     key[n + 1] = (char)(' ' + (ratio < 0 ? 0 : 1 + ratio / 10));
     key[n + 2] = (char)(' ' + (mod < 0 ? 0 : 1 + mod / 10));
+#if WZ_WIFI_SESSION
+    key[n + 3] = (char)(1u + marks);
+    key[n + 4] = 0;
+#else
     key[n + 3] = 0;
+#endif
     if (c == ui.hot_col) {
         str_cpy(ui.focus_l, label, 8);
         str_cpy(ui.focus_v, val, 8);
@@ -463,6 +517,9 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
         if (dim)                                      /* half its pixels: the MD's grey */
             cv_dither(vx, 24, vw, 10, C_BG);
     }
+#if WZ_WIFI_SESSION
+    wz_draw_marks(marks, 0, w, 0);
+#endif
     cv_blit(c * 60u + 1u, Y_KNOB);
 }
 
@@ -2831,6 +2888,10 @@ static void draw_foot(void)
     sig = on | acc << 16;                             /* the trig strip (all it shows: on, acc, n; the playhead):
                                                        * whole when the steps change, else the playhead's old box and
                                                        * its new */
+#if WZ_WIFI_SESSION
+    unsigned division = wz_division(t);
+    lmask |= (division | (ui.bank << 4)) << 16; /* include beat ruler in damage tracking */
+#endif
     rg_region(0, Y_TRIG, 240, H_TRIG);
     if (ui.force || sig != ft.trig_sig || n != ft.trig_n || lmask != ft.lock_sig ||
         (multicolour && song.sel != ft.trig_track))
@@ -2853,6 +2914,18 @@ static void draw_foot(void)
         cv_hdot(1, 238, 0, C_INK);
         cv_trigs(6, 5, n, on, acc, ph, C_INK, track_ink(song.sel));
         cv_lock_marks(6, 5, n, lmask, neon_theme() ? NEON_ACCENTS.caution : C_INK);
+#if WZ_WIFI_SESSION
+        uint32_t den, num = div_num_den(division, &den);
+        cv_bg(1, 19, 238, 2);
+        for (unsigned j = 0; j < n; ++j) {
+            unsigned pos = (ui.bank * 16u + j) * num;
+            if (pos % den) continue;
+            int x = 6 + (int)j * 14 + (int)(j / 4) * 2;
+            int bar = !(pos / den % 4u);
+            cv_rect(x + (bar ? 0 : 3), 19, bar ? 10 : 4, 2, bar ? panel_pink() : C_INK);
+        }
+        md_text(6, 24, &MD_F3, 1, "BOX YOU   P PEER   L LOCK   ... AUTO", C_INK);
+#endif
         cv_blit(0, Y_TRIG);
     }
     sig = str_hash(str_hash(str_hash(str_hash(0x9E3779B9u, left), right), fn), ml) + (uint32_t)note * 31u;
@@ -3048,6 +3121,9 @@ static void draw_home_strip(void)
     char l[4][8], v[4][8], ab[8], m[16], nm[NAME_LEN + 1u], pj[8];
     int32_t r[4], md[4], lx1;
     uint32_t c, i, sig, cur = home_bar();
+#if WZ_WIFI_SESSION
+    uint8_t marks[4] = {0};
+#endif
     uint32_t hot = ui.hot_t ? ui.hot_col : 9u, lev = 0, inv = 0;   /* inv: bit c, cell c's value inverted */
     for (c = 0; c < 4u; c++) {
         int16_t *vp, sv;
@@ -3072,6 +3148,9 @@ static void draw_home_strip(void)
             r[c] = RATIO(d, sv);
         if (lfo_live(TSEL, P_E0 + c, &mv))
             md[c] = RATIO(d, mv);
+#if WZ_WIFI_SESSION
+        marks[c] = (uint8_t)wz_marks(P_E0 + c, c, lk, md[c]);
+#endif
         if (c == ui.hot_col) {                        /* the breadcrumb's whole value while touched */
             str_cpy(ui.focus_l, param_label(d), 8);
             str_cpy(ui.focus_v, val, 8);
@@ -3121,6 +3200,9 @@ static void draw_home_strip(void)
     for (c = 0; c < 4u; c++) {                        /* a cell: its label, ring, value (touched: inverted) */
         int32_t cx = HS_CX(c), x0 = cx - 21 < 87 ? 87 : cx - 21, x1 = cx + 22 > 240 ? 240 : cx + 22;
         sig = str_hash(str_hash(0x811C9DC5u, l[c]), v[c]) + (uint32_t)(r[c] + 1) * 7u + ((inv >> c) & 1u) * 7919u;
+#if WZ_WIFI_SESSION
+        sig ^= (unsigned)marks[c] << 22;
+#endif
         if (multicolour)
             sig ^= song.sel << 16;
         if (ui.force) {
@@ -3166,6 +3248,9 @@ static void draw_home_strip(void)
             } else {
                 md_ink(cx - vw / 2, vy, v[c]);
             }
+#if WZ_WIFI_SESSION
+            wz_draw_marks(marks[c], cx - 18, 36, 1);
+#endif
         }
         cv_ink(1, 51, 238, 1);
         cv_blit(0, Y_KNOB);
@@ -3229,14 +3314,14 @@ static void draw_columns(void)
         } else {
             param_format(&TP[P_LEVEL], (int32_t)lvl, val, &unit);
         }
-        draw_column(1, "LEVEL", val, unit, lk ? CV_HOT : lvl && !trk_silent(t) ? HOT(1u) : CV_DIM, (int32_t)lvl * 1000 / 127);
+        draw_column(1, "LEVEL", val, unit, WZ_CELL(lk ? CV_HOT : lvl && !trk_silent(t) ? HOT(1u) : CV_DIM, P_LEVEL, 1, lk, -1), (int32_t)lvl * 1000 / 127);
         param_format(&TP[P_SLEN], t->p[P_SLEN], val, &unit);
         draw_column(2, "LEN", val, unit, HOT(2u), RATIO(&TP[P_SLEN], t->p[P_SLEN]));
         {                                               /* (a step held in STEPS: PAN's lock) */
             int lp;
             int16_t pv = lock_shown(P_PAN, t->p[P_PAN], &lp);
             param_format(&TP[P_PAN], pv, val, &unit);
-            draw_column(3, "PAN", val, unit, lp ? CV_HOT : HOT(3u), RATIO(&TP[P_PAN], pv));
+            draw_column(3, "PAN", val, unit, WZ_CELL(lp ? CV_HOT : HOT(3u), P_PAN, 3, lp, -1), RATIO(&TP[P_PAN], pv));
         }
         return;
     }
@@ -3260,8 +3345,17 @@ static void draw_columns(void)
         str_cpy(u, "/", 8);
         fmt_int(u + 1, (int32_t)bank_count());
         draw_column(0, "BANK", val, u, HOT(0u), -1);
+#if WZ_WIFI_SESSION
+        unsigned beats = wz_whole_beats();
+        fmt_int(val, (int)(beats >> 2) + 1);
+        draw_column(1, "BAR", val, "", CV_NORM, -1);
+        char beat[] = {(char)('1' + (beats & 3u)), '/', '4', 0};
+        draw_column(2, "BEAT", beat, "", CV_NORM, -1);
+        draw_column(3, "DIV", N_DIV[wz_division(TSEL)], "", CV_NORM, -1);
+#else
         for (c = 1; c < 4u; c++)
             draw_column(c, "", "", "", CV_NORM, -1);
+#endif
         return;
     }
     for (c = 0; c < 4u; c++) {
@@ -3298,7 +3392,9 @@ static void draw_columns(void)
             int32_t mv, mod = -1;
             if (pg->scope == SC_TRACK && lfo_live(TSEL, page_id(pg, c), &mv))
                 mod = RATIO(d, mv);
-            draw_column_m(c, param_label(d), val, unit, lk ? CV_HOT : HOT(c),
+            draw_column_m(c, param_label(d), val, unit,
+                          WZ_CELL(lk ? CV_HOT : HOT(c), pg->scope == SC_TRACK ? (unsigned)(vp - TSEL->p) : P_COUNT,
+                                  c, lk, mod),
                           d->fmt == F_ENUM || d->fmt == F_LDEST ? -1 : RATIO(d, sv), mod);
         }
     }

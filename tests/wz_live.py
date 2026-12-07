@@ -7,7 +7,7 @@ from statistics import median
 import tempfile
 from unittest.mock import patch
 
-from session_pair import K2, OK, HOME
+from session_pair import K1, K2, OK, HOME
 import wz_bulk
 import wz_pair
 from wz_pair import ms
@@ -78,6 +78,18 @@ class Trial(wz_bulk.Link):
         assert max(skew) <= 1.46
         return median(accepted), median(applied)
 
+    def mixer(self):
+        h, g = self.units
+        h.live_desk(0)
+        g.live_desk(1)
+        self.wait("partner labels", lambda: h.live_named(0) & g.live_named(1), 500)
+        for user in (h, g):
+            track = user.track()
+            old = h.mixer_level(track)
+            user.device_turn(K1, -1 if old > 65 else 1)
+            self.wait("mixer level", lambda: h.mixer_level(track) == g.mixer_level(track) != old, 500)
+            self.wait("ack", lambda: not g.live_turns(), 500)
+
     def conflict(self):
         h, g = self.units
         track = g.track()
@@ -138,6 +150,7 @@ def main():
                             assert applied >= 48
                 if model == "wifi" and not loss:
                     pair.conflict()
+                    pair.mixer()
                 assert pair.tracks()
                 for sink in pair.sinks:
                     sink.report()
