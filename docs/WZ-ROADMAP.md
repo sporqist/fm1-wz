@@ -1,0 +1,79 @@
+# FM-1 WZ roadmap
+
+**First, finish the instrument people already play. Then build the instrument we want to invent.** Stage 1 should stand on its own as a supported eight-track Hortator edition. Stage 2 can change how a project sounds, looks and works without stranding anyone's Stage 1 music.
+
+## Starting point • 7 December 2026
+
+| Work | Evidence | What remains open |
+| --- | --- | --- |
+| [WZ26](https://github.com/sporqist/fm1-wz/commit/14d2468) on [Hortator](https://github.com/DeadActive/Hortator/commit/44c9ad4) | Packaged locally. Paired simulations cover next-bar re-entry in both role orders, including damaged transfers and a stop during catch-up. | The last confirmed physical pair ran WZ23. Establish a WZ26 hardware baseline for comparison. |
+| WZ26-WIFI | The cloud workspace reports a packaged target build, panel pairing, independent headphone encoders, recovery, save tests and the LAYER percussion voice. | Its source snapshot is absent from this revision. Reproduce it and measure radio coexistence on two units. |
+| Firmware Room | The cloud emulator ran five firmware packages with LCD and audio. | Preserve the emulator and its build instructions. A single virtual panel cannot demonstrate two radios working together. |
+| Design studies | Six visual directions, 36 browser screens, playable snare and bass experiments, and research on patches and DSP. | Measure redraw and synthesis costs on the FM-1 before selecting a design. |
+
+Both stages keep the same basic promise. Two musicians can browse independently, play together, save from either panel and recover a session. Each unit renders its own 44.1 kHz stereo mix. Only the project and timed musical decisions travel between units. Headphones, output routing, monitor delay, audition and navigation stay local.
+
+## Stage 1 · Take Hortator as far as it can go
+
+**The test is an existing set.** Open an eight-track project with user samples, variations, probability steps, motion and a looping song. Play it together over direct Wi-Fi with a headset on each player. Walk away, reconnect on the next available bar and save the performance from either panel. Reopen it on the other instrument.
+
+### 1. Preserve and reproduce the work
+
+- Keep WZ26 as the Bluetooth session reference and fallback. Record the exact cloud base, tracked changes, new source files, dependencies, licences, build flags, memory map and package checksum on a separate integration branch. Compare the changes with WZ26 before merging.
+- Recover the Wi-Fi firmware and tests separately from Firmware Room, design studies and research. Preserve the cloud project status, synthesis research and packet experiments with their reproduction steps. Review third-party redistribution rights. Keep device dumps, pair credentials, personal projects and generated installers out of public source.
+- Rebuild from a clean checkout with the pinned SDK. Run the existing [build and regression checks](../WANDERZIRKUS.md#verification) and the cloud Wi-Fi suite. Verify loader compatibility, memory reserves and DMA buffer placement. Check that one common image works on independently provisioned devices.
+
+### 2. Change the link while keeping the instrument familiar
+
+Use a private WPA2 network created by the host. Join directly without a router, phone or internet connection. Use the later on-panel pairing flow with a fresh code and remembered partner. Avoid the earlier build with a credential baked into the image. Keep Bluetooth Classic for local headphones. Retain the BLE edition as a separate fallback during qualification. Both players use the same session transport.
+
+Keep eight tracks, Split 4+4, Shared, Time Sync, independent menus, guest sound browsing, tempo and transport from either panel, local rendering and next-bar recovery. Keep factory and user samples, the slicer, performance effects, USB audio, editor, backups, slots A–D and automatic recovery. Check older projects in both directions using copies. Validate the new LAYER voice and its three presets separately, including how an older unit handles an unknown model.
+
+### 3. Spend the extra capacity on responsiveness
+
+| Remaining after reserves | WZ26 | Cloud Wi-Fi build with LAYER |
+| --- | ---: | ---: |
+| Application flash | 784 B | 44,896 B |
+| Static RAM | 980 B | 4,524 B |
+| Buffer pool | 196 B | 4,304 B |
+
+These figures come from different target builds. Recheck them together and track the three limits separately. Extra flash cannot hold a live delay line.
+
+1. Bound radio waits and prioritize clock, transport, hits and edits over bulk transfers. Measure the longest wait during a save or join. Keep audio service and knob scanning responsive.
+2. Pack ordinary project replies and check the decoded bytes. The cloud arrangement probe reduced 293 replies to 24 and 4,631 application bytes to 2,821. That is a fixture result. Measure elapsed join time separately with missing samples and packet loss.
+3. Qualify Wi-Fi link-time optimization with both DMA symbols retained. The isolated relink saved 1,664 bytes of flash and 32 bytes of static RAM. Count those savings only after packaging and device checks.
+4. Profile TRACKS, the scope, menu scrolling, LEDs, encoder response and worst audio blocks on both roles. Aim for 60 visible updates per second on active views. Measure actual display updates and long frames separately from main-loop iterations. Preserve partial redraws and give audio deadlines priority.
+
+### 4. Decide whether Wi-Fi is ready to ship
+
+Run the same project on WZ26 and the Wi-Fi candidate. Swap host and guest, then swap headsets separately. Compare no headset, one headset and two. Test at the desk and while walking or turning. Record build IDs, project, tempo, roles, routing and duration for every result.
+
+| Exercise | Evidence to keep |
+| --- | --- |
+| Cold pairing, wrong code, either boot order, link loss and deliberate leave | Correct peer only, no unwanted reconnect after Leave, no host restart, guest silent until aligned, stopped host stays stopped. |
+| Simultaneous notes, knob bursts, pattern changes, tempo and live saves | Median, 95th percentile and worst edit latency, lost edits, clock drift, time to audible rejoin and matching step and probability state across all tracks. |
+| Both headsets, speaker, wired and USB monitoring | Listen on both headsets. Log silent starts, dropouts, late audio blocks and reconnects. Verify Digital Only remains silent on analogue outputs after link loss. Check monitor alignment independently of sequencer sync. |
+| Full kit, busy effects, scope and rapid navigation | Worst audio load, voice shedding, visible frame times, dropped LED updates and knob-to-screen delay for each role. |
+| Save from either unit to either destination, interrupted writes, recovery and rollback | Reload the same music, preserve unrelated slots and samples, and verify a backup restore. Copy recovery takes to a named slot before downgrading. |
+
+**Stage 1 is complete** when the release is reproducible, the physical pair passes the musical and data checks, and measured tradeoffs against BLE are published. Keep a known-good installer and recovery procedure available. If Wi-Fi degrades headphone playback or clock stability, keep it experimental while addressing the regression.
+
+## Stage 2 · Build the Wanderzirkus instrument
+
+Carry forward the verified transport, timing, audio drivers, output controls, recovery, emulator and tests. Give the new instrument a distinct project version and release line. Keep the Stage 1 player available for sample-based sets. Import compatible material into a new copy and identify unsupported sounds or effects before saving. Never silently substitute a synth for a sample.
+
+### Musical design
+
+- **Any synth on any track.** Aim for eight interchangeable tracks with four per player in Split. Let several tracks run different patches of the same engine. Measure the full eight-track mix with independent effects, Wi-Fi and two headsets before considering a four-track limit.
+- **Synthesis only.** Generate attacks, bodies, noise and pitched voices in real time. Drop sample playback and the per-track slicer. Keep rhythmic retriggering through Repeat Step. The slicer's 64 KiB buffer also supports master capture effects. Decide which to redesign or retire before counting that memory as free.
+- **Independent effects.** A bass and a snare must be able to use different delay times, feedback and reverb decays. Existing sends into a shared processor cannot do that alone. Compare processing costs and tail memory with several simultaneous voices.
+- **One musical state.** Give engines, parameters, patches, patterns and automation stable identities. A patch edit, a step lock and a recorded sweep address the same parameter with different durations. The host orders edits and assigns musical time. Use the same versioned data for saves, backups and joins. Define how held notes, random strikes and effect tails resume.
+- **Every musical parameter leaves a visible trace.** Cover the number and turn the knob. The player should see what changed. Step locks, automation and partner edits must drive the same drawing. Keep the playhead, track ownership and pending edits readable throughout.
+
+### First playable duet
+
+One musician plays a snare from ghost notes to accents. A second strike excites a head that is still ringing. The other musician holds a bass note, records a filter sweep and overrides one step. Give each sound a different echo. Exchange roles, reconnect mid-song, save on either unit and reopen. Listen for the same musical decisions and check that the display explains them.
+
+Use the browser studies to test distinct jobs. Try Tidal Glass for overlapping strikes, Undertow for the history of a bass sweep, Neon Midway for the downbeat and Raster Fold for locks. Compare Circuit Orchid, Flux Well and Moth Atlas on the real panel before settling on an identity. Measure frame cost alongside sound quality. A visual experiment can inform a screen without committing the whole instrument to one theme.
+
+**Decisions to defer to measurements** include the final track count, independent effect algorithms, patch encoding, capture effects and visual style. The Wi-Fi transport, project safety and two-player workflow should already be proven by the time these choices shape a release.
