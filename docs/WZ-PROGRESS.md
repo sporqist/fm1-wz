@@ -13,9 +13,9 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. Firmware Room import awaits the cloud source.
 - [ ] Verify incremental builds, Windows automation and signed build reports.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
-- [ ] C4. Compare deterministic output across packaged builds.
+- [x] C4. [Compare four packaged builds](experiments/comparison.md). Vendor WZ26 and the patched vendor build matched. Open builds saved the same project but missed fast encoder input and started 256 audio frames earlier in the emulator.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.
-- [ ] O1–O3. Measure selective LTO, profile-guided optimization and DSP kernels.
+- [x] O1–O3. [Measure selective LTO, profiles and DSP](experiments/optimization.md). SBC-only LTO saved 116 bytes. Keep release flags pending hardware timing. Both compilers encountered target profile limitations.
 - [x] R1–R3. [Radio and Link host probes](experiments/radio.md) passed. Advance bounded scheduling to Wi-Fi integration. Retain the current headset implementation and qualify interoperability on hardware separately.
 - [x] M1–M3. [Model RAM, flash and interrupted writes](experiments/layout.md). Keep the existing partitions. A second full image cannot fit. Wireless recovery still requires a trusted loader design and hardware qualification.
 - [ ] Qualify candidates on a physical pair after consent. Record fallback choices and the [Stage 1 handoff](WZ-STAGE-0.md#handoff-to-stage-1).
