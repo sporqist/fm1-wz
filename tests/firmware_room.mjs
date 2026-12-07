@@ -21,7 +21,7 @@ globalThis.AudioWorkletProcessor = class { constructor() { this.port = {}; } };
 globalThis.registerProcessor = (_name, ctor) => { Processor = ctor; };
 runInThisContext(checked(resolve(dir, 'vm/worklet.js'), '33fabc20a8b823a550ab9b2064b5904d87d5f3d6ad6eaeced90562fb0b77bd75').toString('utf8'));
 
-const tests = catalogue.filter(fw => fw.id.startsWith('wz26')).map(fw => [resolve(dir, fw.url), fw.demo, fw.sha256]);
+const tests = catalogue.filter(fw => ['wz26', 'wz26-wifi', 'wz1.0-rc1'].includes(fw.id)).map(fw => [resolve(dir, fw.url), fw.demo, fw.sha256]);
 const extra = process.argv.slice(2);
 assert.equal(extra.length % 2, 0, 'pass pairs of .fwsc path and demo name');
 for (let i = 0; i < extra.length; i += 2) tests.push(extra.slice(i, i + 2));

@@ -146,7 +146,7 @@ byId('file').onchange = e => {
     return;
   }
   local = { id: 'local', name: file.name, file, description: 'Local FM-1 package · runs on this device', guide: 'Use the panel as you would on the hardware. This copy of the flash lasts for this run.' };
-  if (/^Wanderzirkus-FM1-WZ26(?:-WIFI)?\.fwsc$/i.test(file.name)) {
+  if (/^Wanderzirkus-FM1-WZ(?:26(?:-WIFI)?|1\.0-RC1)\.fwsc$/i.test(file.name)) {
     local.demo = 'pads';
     local.guide = 'The demo presses HOME and plays the drum pads. When it finishes, tap F3, G3 and A3 to play.';
   }

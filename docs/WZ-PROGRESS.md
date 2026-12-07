@@ -24,7 +24,8 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] O1–O3. [Measure selective LTO, profiles and DSP](experiments/optimization.md). SBC-only LTO saved 116 bytes. Keep release flags pending hardware timing. Both compilers encountered target profile limitations.
 - [x] R1–R3. [Radio and Link host probes](experiments/radio.md) passed. Advance bounded scheduling to Wi-Fi integration. Retain the current headset implementation and qualify interoperability on hardware separately.
 - [x] M1–M3. [Model RAM, flash and interrupted writes](experiments/layout.md). Keep the existing partitions. A second full image cannot fit. Wireless recovery still requires a trusted loader design and hardware qualification.
-- [ ] Qualify candidates on a physical pair after consent. Record fallback choices and the [Stage 1 handoff](WZ-STAGE-0.md#handoff-to-stage-1).
+- [x] Record [toolchain choices, fallback and reproducibility evidence](experiments/handoff.md) for the Stage 1 candidate.
+- [ ] Qualify candidates on a physical pair after consent.
 
 ### Host evidence
 
@@ -63,6 +64,8 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] [Reduce drawing traffic](experiments/frames.md) on busy pages. All 1,792 simulated frames matched full redraws. Desktop timing cannot establish target frame rate.
 - [x] Restore default render costs within existing budgets. ROOM measured 185/210 and MEMB 82/106. 18,432 dedicated software blocks matched before and after. Add the missing LAYER render hash without changing the other 45.
 - [x] Restore personal recovery for a saved guest starting solo. Check manual startup and automatic guest startup separately. Show the selected headset and guidance on Monitor Alignment.
+- [x] Guard [MIDI](experiments/session-midi.md), USB editor and raw sample selectors. Exercise ownership refusal, a full queue, lost acknowledgements and a guest recording occupying the same bank.
+- [x] Boot [275df13](experiments/handoff.md) and WZ26 using the muted Firmware Room worklet. Publish the [candidate player guide](WZ-CANDIDATE.md).
 - [ ] Finish integration measurements, physical listening tests and release packaging.
 - [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

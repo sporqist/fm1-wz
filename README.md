@@ -2,6 +2,10 @@
 
 [Roadmap](docs/WZ-ROADMAP.md) · [Stage 0 · Modernize the toolchain](docs/WZ-STAGE-0.md) → [Stage 1 · Upgrade eight-track Hortator](docs/WZ-STAGE-1.md) → Stage 2 · Build a synthesis-only Wanderzirkus instrument.
 
+**Testing the Wi-Fi edition?** Start with the [Wanderzirkus 1.0 RC1 player guide](docs/WZ-CANDIDATE.md), [build instructions](docs/experiments/report.md) and [qualification checklist](docs/WZ-PROGRESS.md). The candidate has dedicated Session, Bluetooth and Audio Output pages. Physical testing is pending.
+
+## WZ26 · Bluetooth edition
+
 Install the same **WZ26** firmware on two M-VAVE FM-1s to share an eight-track project. Choose **Host** on one and **Join** on the other. Split gives the host tracks 1–4 and the guest tracks 5–8. Choose **BLUETOOTH → LAYOUT → SHARED** on the host to edit all eight from either panel. For two independent projects at the same tempo, choose **BLUETOOTH → MODE → TIME SYNC** on either panel. From TRACKS on either unit, turn **SELECT** for tempo, press **PLAY** to start or stop both, and turn **PRESETS** to change the selected sound. Each player can browse a different track or menu and save the shared project to a slot on either instrument. The host keeps an additional automatic recovery copy. The pair reconnects when both units are available again. If the host is playing, the guest catches up silently and joins on the next bar. FM-Link carries project data, missing samples and timed edits. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker. For silent local outputs, choose **MENU → BLUETOOTH → SPEAKER → DIGITAL ONLY** on each unit. [Align speakers with Bluetooth](WANDERZIRKUS.md#align-the-speaker-or-wired-output-with-bluetooth) · [WZ26 setup and controls](WANDERZIRKUS.md)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
