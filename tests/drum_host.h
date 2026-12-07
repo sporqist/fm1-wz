@@ -16,6 +16,8 @@
 #define memcmp felucca_memcmp
 #define DRUM_HOST 1                                  /* (firmware: test hooks) */
 #include "felucca_tables.h"
+/* Integer constant expression for static sample buffers, rounded down to whole control blocks. */
+#define HOST_FRAMES_MS(ms) ((uint32_t)(ms) * FS / 1000u / CTL * CTL)
 #include "../firmware/src/libc.c"
 #undef memset
 #undef memcpy

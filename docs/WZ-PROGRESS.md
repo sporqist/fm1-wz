@@ -8,6 +8,8 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] [Reproduce WZ26 twice](experiments/reference.md) from clean checkouts. Both application, loader and installer checks passed byte for byte.
 - [x] Establish a [separate public comparison](experiments/reference.md#separate-public-source-and-stack-comparison). All 50 non-BLE functions matched. Keep the missing historical frozen-base-11 comparison explicitly skipped. Classic task stacks still need physical measurements.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
+- [x] Run the full GCC drum suite against the WZ26 source guard with Node and all four external fidelity references. All tests ran. The USB bus model now reproduces the 2 kHz polling fault under GCC and Clang with division-by-zero traps enabled.
+- [x] [Capture the eight-track paired baseline](experiments/pair.md). With simulated transit and loss, initial join took 8.77 s and warm recovery took over 9 s before bar wait. Prioritize project transfers and guest editing after row changes.
 - [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
 - [x] Pin the Linux toolchain archive, verify it before extraction and check existing tools on reuse.
 - [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. Firmware Room import awaits the cloud source.
