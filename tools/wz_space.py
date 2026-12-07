@@ -2,6 +2,7 @@
 """Generate the standalone linker and ELF explorer for a WZ build."""
 import argparse
 import bisect
+from collections import Counter
 import html
 import json
 from pathlib import Path
@@ -115,14 +116,58 @@ def report(folder):
     flash = [".text", ".ram_text", ".data"]
     if sum(sections[s][1] for s in flash) != meta["firmware_bytes"]:
         raise ValueError("Packed flash contains an unaccounted interval")
+    budgets = {}
+    for region, (base, capacity) in regions.items():
+        selected = flash if region == "XIP" else [
+            key for key, (address, size, _) in sections.items()
+            if size and base <= address < base + capacity]
+        used = meta["firmware_bytes"] if region == "XIP" else max(
+            (sections[key][0] + sections[key][1] - base for key in selected), default=0)
+        reserve = {"RAM": capacity - BLE_RAM_MAX, "POOL": 8192}.get(region, 0)
+        budgets[region] = dict(used=used, reserve=reserve, sections=selected)
     return dict(meta=meta, regions=regions, sections=sections, spans=attributed, symbols=symbols,
-                gate=BLE_RAM_MAX, flash=flash), raw, listing
+                budgets=budgets, gate=BLE_RAM_MAX, flash=flash), raw, listing
+
+
+def overview(data):
+    names = {"XIP": "Application flash", "RAM": "Static RAM", "POOL": "Buffer pool",
+             "RAMTEXT": "RAM code and retained buffers", "NOINIT": "Warm-reset storage"}
+    rows, panels = [], []
+    for region, title in names.items():
+        _, capacity = data["regions"][region]
+        budget = data["budgets"][region]
+        used, reserve = budget["used"], budget["reserve"]
+        free = capacity - used - reserve
+        rows.append(f'<tr><th><a href="#map-{region}">{title}</a></th><td>{used:,}</td>'
+                    f'<td>{reserve:,}</td><td><strong>{free:,}</strong></td></tr>')
+        totals = Counter()
+        for section, _, size, _, owner in data["spans"]:
+            if section in budget["sections"]:
+                totals[owner] += size
+        gap = used - sum(totals.values())
+        if gap < 0:
+            raise ValueError(f"Overlapping contributions in {region}")
+        if gap:
+            totals["Alignment between sections"] = gap
+        ranked = []
+        for owner, size in totals.most_common():
+            ranked.append(f'<li><span>{html.escape(owner)}</span><b>{size:,} B</b>'
+                          f'<meter min="0" max="{used}" value="{size}"></meter></li>')
+        panels.append(f'<article id="map-{region}"><h3>{title}</h3><ol>{"".join(ranked[:5])}</ol>'
+                      f'<details><summary>All {len(ranked)} components</summary><ol>{"".join(ranked)}</ol>'
+                      '</details></article>')
+    return ('<section class="overview"><h2>Space available</h2><div class="scroll"><table><thead><tr><th>Region</th>'
+            '<th>Used B</th><th>Reserved B</th><th>Available B</th></tr></thead><tbody>'
+            + "".join(rows) + '</tbody></table></div><h2>Largest components by region</h2>'
+            '<div class="panels">' + "".join(panels) + '</div></section>')
 
 
 def render(folder):
     data, mapping, listing = report(folder)
     template = Path(__file__).with_name("wz_space.html").read_text()
-    return (template.replace("<!--RAW-->", html.escape(mapping))
+    return (template.replace("<!--OVERVIEW-->", overview(data))
+            .replace("<!--PACKAGE-->", html.escape(data["meta"]["package"]))
+            .replace("<!--RAW-->", html.escape(mapping))
             .replace("<!--ELF-->", html.escape(listing))
             .replace("/*DATA*/", json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")))
 

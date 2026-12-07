@@ -30,6 +30,7 @@ bootstrap:
 firmware:
 	FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 $(PYTHON) tools/build.py
 	$(PYTHON) tools/build_headphone.py --package
+	$(PYTHON) tools/wz_space.py build/headphone-session-wz26
 release: bootstrap check
 	$(MAKE) firmware
 compare: audio
@@ -46,3 +47,10 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/save.py
 wifi: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --wifi --package
+	$(PYTHON) tools/wz_space.py build/headphone-session-wz26-wifi
+
+.PHONY: demo wifi-relink
+demo:
+	$(PYTHON) tools/build_firmware_room.py --fetch
+wifi-relink:
+	$(PYTHON) tools/wz_wifi_relink.py
