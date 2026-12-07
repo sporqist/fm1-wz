@@ -52,11 +52,12 @@ def memory(link_map):
     def symbol(name):
         return int(re.search(r"^\s*(0x\w+)\s+" + name + r" = ", link_map, re.M)[1], 16)
     dma = symbol("acl_rx_pool_end") - symbol("_classic_dma_start")
-    if not 0 < dma <= 0x7FFF:
+    if symbol("_classic_dma_start") != sections[".pool"][0] or not 0 < dma <= min(0x7FFF, sections[".pool"][1]):
         raise ValueError("Classic DMA exceeds 15-bit window")
-    rt, rb, data, bss, pool = [sections[name][1] for name, _ in limits]
-    slack = {"ram_code": 0x6000 - rt - rb, "static": 94160 - data - bss,
-             "pool": 0x54000 - 8192 - pool}
+    # Alignment holes between sections also consume address space.
+    slack = {"ram_code": 0x1C06000 - sum(sections[".ram_bss"]),
+             "static": 0x1C08000 + 94160 - sum(sections[".bss"]),
+             "pool": 0x1C74000 - 8192 - sum(sections[".pool"])}
     if min(slack.values()) < 0:
         raise ValueError("reference reserves violated")
     return {"remaining_after_reserves": slack, "classic_dma_margin": 0x7FFF - dma,

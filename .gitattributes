@@ -2,3 +2,4 @@
 *.sh text eol=lf
 # The offline editor embeds its modules as UTF-8, matching the source bytes.
 *.mjs text eol=lf
+web/editor/device_data.json text eol=lf

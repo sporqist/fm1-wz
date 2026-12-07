@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from wz_layout import APP, END, FLASH_SIZE, SECTOR, overlaps, report
+from wz_layout import APP, END, FLASH_SIZE, SECTOR, memory, overlaps, report
 
 BLOCKS = (FLASH_SIZE - APP) // SECTOR
 HEADER = struct.Struct(">8sIII")
@@ -97,6 +97,21 @@ class UpdateModel(unittest.TestCase):
         for bounds in ((1, APP), (APP, APP), (-SECTOR, END), (APP, END + SECTOR)):
             with self.assertRaises(ValueError):
                 overlaps(*bounds)
+
+    def test_wifi_alignment_and_reserves(self):
+        layout = """.ram_text 0x1c00000 0x1aa0
+.ram_bss 0x1c01aa0 0x44dc
+.data 0x1c08000 0x968
+.bss 0x1c08970 0x154b4
+.pool 0x1c20000 0x50f30
+ 0x1c20000 _classic_dma_start = .
+ 0x1c27ff4 acl_rx_pool_end = ."""
+        self.assertEqual(memory(layout)["remaining_after_reserves"],
+                         {"ram_code": 132, "static": 4524, "pool": 4304})
+        for old, new in [("0x1c27ff4", "0x1c28000"), ("0x154b4", "0x16661"),
+                         ("0x50f30", "0x52001"), ("0x1c01aa0", "0x1c01a90")]:
+            with self.assertRaises(ValueError):
+                memory(layout.replace(old, new))
 
     def test_refuse(self):
         table = manifest()

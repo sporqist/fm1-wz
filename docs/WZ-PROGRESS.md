@@ -4,7 +4,8 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 
 ## Stage 0 · 7 December 2026
 
-- [ ] Import the cloud Wi-Fi source, research and Firmware Room. Review provenance and credentials before integration.
+- [x] [Recover the cloud firmware and reproduce the Wi-Fi package](experiments/cloud.md). The two clean builds match the original package digest. Panel pairing supplies credentials at runtime.
+- [ ] Integrate the separately recovered cloud research, design studies and Firmware Room.
 - [x] [Reproduce WZ26 twice](experiments/reference.md) from clean checkouts. Both application, loader and installer checks passed byte for byte.
 - [x] Establish a [separate public comparison](experiments/reference.md#separate-public-source-and-stack-comparison). All 50 non-BLE functions matched. Keep the missing historical frozen-base-11 comparison explicitly skipped. Classic task stacks still need physical measurements.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
@@ -16,7 +17,7 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] [Measure incremental builds](experiments/incremental.md). The radio edit took 25.14 s versus 38.13 s clean. A menu edit still rebuilt both large objects. Keep clean release builds.
 - [x] Verify [signed build reports](experiments/report.md) using disposable keys on the actual reference builds. Application, loader and installer match. Runtime stack headroom is unknown.
 - [x] Run Windows web and editor automation locally. Both passed, including 233 editor checks. Regeneration of device data needs a C compiler on PATH. The package-specific browser check requires a separate installer fixture.
-- [ ] Confirm hosted CI on the latest revision. Following the initial green run, GitHub reported a startup failure with no jobs. The manual rerun queued. Keep running local suites independently.
+- [ ] Confirm hosted CI on the latest revision. Both Linux jobs passed on 2b334b8. Windows found a compiler but lacked the Pillow dependency for font generation. Pin its wheel and rerun.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
 - [x] C4. [Compare four packaged builds](experiments/comparison.md). Vendor WZ26 and the patched vendor build matched. Open builds saved the same project but missed fast encoder input and started 256 audio frames earlier in the emulator.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.
@@ -36,9 +37,12 @@ CC=clang SANITIZE=1 sh tools/wz_host_checks.sh
 
 GCC 14.2 and Clang 19.1.7 passed audio, paired playback, recovery, Split, Shared and Time Sync tests on WSL. The initial Clang UndefinedBehaviorSanitizer run caught signed left shifts of negative samples in the DC blocker and SBC encoder. The corrected audio fixture passed AddressSanitizer and UndefinedBehaviorSanitizer. Both compilers produced the same 44,544-byte SBC capture before and after the fix, including the sanitized run. The script checks its SHA-256. This covers the test mix, not every possible input or real headset delivery.
 
-## Stage 1 · Pending engineering handoff
+## Stage 1 · Engineering candidate
 
-- [ ] Shared project semantics, Wi-Fi sessions, clock, recovery and dual-headset playback.
+The [handoff and rollback procedure](experiments/cloud.md) preserves both reference packages. Physical qualification remains outstanding.
+
+- [x] Establish the Wi-Fi candidate on the host. Run panel pairing, independent audio encoding, outage recovery and wide saves on simulated instruments.
+- [ ] Accelerate project and position transfer. Verify accepted revisions, conflict handling, clock, recovery and dual-headset playback.
 - [ ] Session, pairing, monitoring and sound browser flows, tempo feedback, mixer and track handover.
 - [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
 - [ ] Wireless installation subject to demonstrated recovery. Preserve USB rescue.

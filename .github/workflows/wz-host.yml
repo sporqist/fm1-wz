@@ -34,6 +34,9 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 15
+    env:
+      PYTHON: python
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,6 +48,10 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Install pinned Windows font generator dependency
+        run: |
+          'Pillow==11.1.0 --hash=sha256:593c5fd6be85da83656b93ffcccc2312d2d149d251e98588b14fbc288fd8909c' | Set-Content -Encoding ascii "$env:RUNNER_TEMP\wz-pillow.txt"
+          python -m pip install --only-binary=:all: --require-hashes -r "$env:RUNNER_TEMP\wz-pillow.txt"
       - run: python tools/gen_presets.py --check
       - run: node web/editor/test_editor.mjs
       - run: node web/test_web.mjs

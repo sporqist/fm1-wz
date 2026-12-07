@@ -9,7 +9,7 @@ See the [Stage 1 delivery plan](WZ-STAGE-1.md), [panel and pairing flows](WZ-PAN
 | Work | Evidence | What remains open |
 | --- | --- | --- |
 | [WZ26](https://github.com/sporqist/fm1-wz/commit/14d2468) on [Hortator](https://github.com/DeadActive/Hortator/commit/44c9ad4) | Packaged locally. Paired simulations cover next-bar re-entry in both role orders, including damaged transfers and a stop during catch-up. | The last confirmed physical pair ran WZ23. Establish a WZ26 hardware baseline for comparison. |
-| WZ26-WIFI | The cloud workspace reports a packaged target build, panel pairing, independent headphone encoders, recovery, save tests and the LAYER percussion voice. | Its source snapshot is absent from this revision. Reproduce it and measure radio coexistence on two units. |
+| WZ26-WIFI | [Recovered and reproduced](experiments/cloud.md) with panel pairing, independent headphone encoders, recovery, save tests and the LAYER percussion voice. | Measure radio coexistence on two units. |
 | Firmware Room | The cloud emulator ran five firmware packages with LCD and audio. | Preserve the emulator and its build instructions. A single virtual panel cannot demonstrate two radios working together. |
 | Design studies | Six visual directions, 36 browser screens, playable snare and bass experiments, and research on patches and DSP. | Measure redraw and synthesis costs on the FM-1 before selecting a design. |
 

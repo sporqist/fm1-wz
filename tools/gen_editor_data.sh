@@ -12,8 +12,10 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 "$PY" -c 'import sys; sys.path.insert(0, sys.argv[2] + "/tools"); import build; from pathlib import Path; build.GEN = Path(sys.argv[1]).resolve(); build.generate()' "$T" "$ROOT" >/dev/null
 awk '/static const int8_t FM1_KEYMAP/,/^};/' "$ROOT/firmware/hal/fm1_input.h" > "$T/sim_keymap.h"
-cc -O0 -w -I"$T" -I"$ROOT/firmware/src" -I"$ROOT/tests" -o "$T/editor_ids" "$ROOT/tests/editor_ids.c" -lm
-(cd "$ROOT" && "$T/editor_ids") > "$T/device_data.json"
+# Drop unused target-only inline routines before the host assembler sees pi32 instructions.
+"${CC:-cc}" -O2 -w -I"$T" -I"$ROOT/firmware/src" -I"$ROOT/tests" -o "$T/editor_ids" "$ROOT/tests/editor_ids.c" -lm
+(cd "$ROOT" && "$T/editor_ids") > "$T/raw.json"
+tr -d '\r' < "$T/raw.json" > "$T/device_data.json"
 if [ "$1" = "--check" ]; then
     cmp -s "$T/device_data.json" "$ROOT/web/editor/device_data.json" ||
         { echo "web/editor/device_data.json is stale: run tools/gen_editor_data.sh" >&2; exit 1; }
