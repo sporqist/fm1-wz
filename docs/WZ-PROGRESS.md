@@ -5,9 +5,11 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 ## Stage 0 · 7 December 2026
 
 - [ ] Import the cloud Wi-Fi source, research and Firmware Room. Review provenance and credentials before integration.
-- [ ] Reproduce WZ26 twice from clean checkouts. Verify application, loader and installer hashes. Resolve the separate upstream source and stack checks.
+- [x] [Reproduce WZ26 twice](experiments/reference.md) from clean checkouts. Both application, loader and installer checks passed byte for byte.
+- [ ] Resolve separate upstream checks. The public remote lacks the pinned frozen-base-11 Git object. Keep the public release checks and report the gap.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
-- [ ] Verify the hosted CI run, native Windows tools, incremental builds, package emulator and signed build reports.
+- [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
+- [ ] Verify native Windows tools, incremental builds, package emulator and signed build reports.
 - [ ] C1–C4. Compare target LLVM, AC79 SDK 1.2.14, open binary tools and deterministic output.
 - [ ] O1–O3. Measure selective LTO, profile-guided optimization and DSP kernels.
 - [ ] R1–R3. Compare independent radios, scheduling and Ableton Link.
