@@ -8,7 +8,7 @@ The goal is to play one existing Hortator set on two FM-1s with the freedom to e
 | --- | --- | --- |
 | Foundation | Recover the cloud Wi-Fi snapshot, tests, build instructions, emulator and research. Reproduce WZ26 and WZ26-WIFI from identified revisions. | Two clean builds, linked memory maps, loader checks, a restorable backup and a repeatable paired test set. Record the BLE baseline before changing the protocol. |
 | P0 | One shared project, direct Wi-Fi sessions and reliable local audio. | Both role orders pass the state, outage, save and listening checks below. Keep the BLE release usable during qualification. |
-| P1 | Redesign Session, Bluetooth and Audio Output. Improve input, screen and LED timing. Reclaim memory. | Both players can pair, diagnose and reconnect from the panel while playing. Record actual frame times, audio deadlines and memory use. |
+| P1 | Redesign Session, Bluetooth and Audio Output. Add a dedicated sound browser and compact peer tempo feedback. Improve input, screen and LED timing. Reclaim memory. | Both players can browse, pair, diagnose and reconnect from the panel while playing. Record actual frame times, audio deadlines and memory use. |
 | P2 | Extend sound design, performance controls, visual feedback, testing tools and release automation. | Compare old projects and new sounds. Repeat the paired workload with every new feature enabled. |
 
 Build the measurement tools alongside the first change. Use the emulator for repeatable panel and audio tests. Keep physical radio timing, headset listening and LCD measurements in the hardware checklist.
@@ -52,6 +52,8 @@ Read the [audio research and experiments](WZ-AUDIO-RESEARCH.md) before choosing 
 - Test per-headset compatibility settings against reproducible failures. Remember measured monitor compensation by headset identity. Never restore a high remote volume automatically. Fade route changes and preserve Digital Only through every failure. Recheck echo capacity when compensation uses delay memory.
 
 ## Panel, sound and performance
+
+Open the [sound browser](WZ-PANEL-FLOWS.md#sound-browser) from the first PRESETS turn on either device. Show surrounding sounds, bank, active track and the difference between the playing and highlighted sounds. Keep private preview explicit. Give [peer tempo changes](WZ-PANEL-FLOWS.md#peer-tempo-feedback) a small window next to BPM so a partner's tempo sweep never interrupts browsing. Keep the large tempo display for local changes.
 
 The [panel flow specification](WZ-PANEL-FLOWS.md) covers discovery, pairing, errors and recovery. Keep track colours consistent across panels. Distinguish partner activity, local focus, pending edits and locks with shapes as well as colour. Use the WZ glyph at small sizes and the seal where it remains readable. Synchronize LEDs and playheads to musical time. Skip decorative frames before delaying an input or audio block.
 

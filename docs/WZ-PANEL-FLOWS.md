@@ -1,4 +1,4 @@
-# Stage 1 panel design · Session, Bluetooth and Audio Output
+# Stage 1 panel design · Browsing sounds, tempo and connections
 
 This is a proposed 240 × 240 panel flow for [Wanderzirkus 1.0](WZ-STAGE-1.md). [WZ26](../WANDERZIRKUS.md) currently places 13 settings above the device list in a nine-row Bluetooth view. Give each task its own screen and keep the relevant action visible.
 
@@ -89,11 +89,57 @@ OCT- Back    OCT+ Open      OCT- Back    OCT+ Open
 5. **Time Sync** offers Host and Join with “Separate projects, shared tempo and transport” before connecting. Hide shared-project controls here.
 6. **Link lost** starts background recovery with a small indicator. Never take over the host's screen. Offer Retry, Leave and partner details. Explain when the guest will resume. An explicit Leave cancels auto-rejoin. Forget partner requires a separate confirmation and never erases a headset.
 
-## Try a sound privately
+## Sound browser
 
-On TRACKS, keep ordinary PRESETS turns live. Offer **Preview** as a separate choice in the sound browser. A player can try a different snare against the running beat in their own headphones. Their partner keeps hearing the original snare. Show the current and candidate names together with **Apply** and **Cancel**. Mark preview clearly until it ends.
+**Turn PRESETS on a track to open a dedicated sound view immediately.** Reuse the bank navigation and list renderer behind the existing EDIT hold. Bring that context to the first turn on both panels, including the guest. A single name disappearing over TRACKS gives too little information to choose the next sound.
+
+Example with illustrative names
+
+```text
+▶ 122       T3    LIVE
+SOUNDS      CLASSIC  7/24
+
+  05  Tight Rim
+  06  Soft Wire
+> 07  Bright Snare
+  08  Brush
+  09  Deep Clap
+
+  SNARE    Track 3
+  Playing  Soft Wire
+  Applying Bright Snare
+
+PRESETS Sound   K2 Bank
+EDIT Preview    HOME Back
+```
+
+- **Keep your place.** Use the track colour and number, bank, position within the bank, sound name and engine. Keep neighbouring choices visible with a steady highlight. Mark the loaded sound independently of the cursor. Make an edited patch visible. Restore the prior page, track, scroll position and step focus on exit.
+- **Live browsing.** Preserve the first detent and direction. Every turn requests a live change as it does today. Update the cursor immediately. Show the accepted sound until the host confirms the new choice. During fast turns, keep the final selection and ignore late acknowledgements for older requests. Keep the view open until dismissed. HOME returns without undoing an accepted live change. PLAY and the track keys remain usable.
+- **Private browsing.** Hold EDIT from the track to open directly in Preview without first changing the shared sound. From Live, use EDIT to preview further choices from the last accepted sound. Explain the difference with a persistent **LIVE** or **PREVIEW** label. Show **OCT+ Apply** and **OCT− Cancel** in Preview. Keep deletion in a separate, confirmed user-bank action. Preserve the existing step-record and MIDI Learn shortcuts.
+- **Find sounds quickly.** PRESETS or K1 moves through sounds. K2 changes banks across MACHINEDRUM, MODERN, CLASSIC and USER. Offer a sound-type filter for long lists. Skip empty or unavailable entries during live turns. Show the reason for disabled entries in the full list. Keep user preset save and management accessible separately.
+- **Samples get the same treatment.** When browsing a sampler's SET or SLOT, show the collection, neighbouring sample names and selected slot. Make it clear when only the sample changes and the rest of the patch stays intact.
+- **Keep the session honest.** Use the host's catalogue and identities even if USER banks differ. Show missing content and transfer progress. If track ownership changes, stop issuing edits, discard local preview and show the new assignment. Browsing on one panel never opens the browser on the other.
+
+### Try a sound privately
+
+A player can try a different snare against the running beat in their own headphones. Their partner keeps hearing the original snare. Show the current and candidate names together with **Apply** and **Cancel**. Mark preview clearly until it ends.
 
 Keep the preview out of the shared patch, automatic saves, USB mix and speaker. If the selected route cannot isolate a headphone preview, explain why and leave the shared mix untouched. **Apply** submits the sound as a normal timed edit. **Cancel** returns to the latest accepted sound, including any partner edits made during preview. If the partner changed that patch, ask before replacing it. Test the extra voice and mix cost under full load before shipping this feature.
+
+## Peer tempo feedback
+
+Keep the existing large TEMPO window for the musician turning SELECT. On the other FM-1, update the normal BPM digits and briefly open a small window immediately beside them. A change from 120 to 124 would look like this on the receiving panel.
+
+```text
+▶ 124 [PEER +4]    T3  …
+```
+
+The normal digits show the accepted tempo. The compact window identifies the other player and shows the signed change since the beginning of the gesture. Use a bright outline and a plus or minus sign that also reads in monochrome. Reserve room for transport, FX, song row, track, link, headphones, USB and battery. If the top bar is full, anchor the window just below the BPM digits. Never cover the selected sound or take input focus.
+
+- Apply the same rule to Host and Join in Shared, Split and Time Sync. Track who initiated the accepted change. A guest's own request returning through the host remains local feedback on the guest.
+- Update one window in place during a sweep. As a starting point, close it 1.2 seconds after the last actual change. Redraw only the affected area and restore the page beneath it. Never queue a stack of popups.
+- Ignore duplicate packets, normal clock corrections, initial sync, project loads, reconnect snapshots and turns blocked at a tempo limit. Suppress the window on screens without a BPM indicator. Never replay missed notifications later.
+- For simultaneous turns, keep the local editor in front and the accepted BPM accurate. Count only peer deltas in the small window. Never let a remote update extend the local popup timer.
 
 ## Audio Output
 
@@ -102,6 +148,9 @@ Show the active route in words. **Digital Only** keeps speaker and jack silent, 
 Put **Monitor alignment** on its own page with Off, Manual and Auto. Display whose headset the offset belongs to, the applied analogue delay, the calibration click's destination and any echo-memory tradeoff. Starting a click is always deliberate. Exiting stops it. Distinguish a personal listening test from a shared calibration click.
 
 ## Panel acceptance tests
+
+- From both panels, turn PRESETS once in either direction, reverse quickly, cross a bank boundary and browse samples with different local slot mappings. Verify the first turn is counted once, focus survives exit, and the host's final accepted sound matches both labels. Compare Live with Preview, including a rejected edit and a concurrent partner change.
+- Test 99 → 100 BPM and back, rapid sweeps, simultaneous turns, duplicate replies and reconnects in both directions. Keep the sound browser open during a peer tempo sweep. Verify the large popup appears only on the initiating unit and the compact window leaves no stale pixels or displaced icons.
 
 - Render every page at 240 × 240 with long and duplicate names, no devices, a full list, unsupported volume, delayed events and all themes. Compare incremental updates with a full redraw. Keep the footer, selected value and focus visible.
 - Test first pairing, reconnect, cancel at each step, stale scan results, failed media start, wrong session code and a headset disappearing during playback. Pressing Back must have one predictable effect. Late callbacks must not select another device.
