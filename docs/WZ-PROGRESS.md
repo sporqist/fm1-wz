@@ -5,7 +5,7 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 ## Stage 0 · 7 December 2026
 
 - [x] [Recover the cloud firmware and reproduce the Wi-Fi package](experiments/cloud.md). The two clean builds match the original package digest. Panel pairing supplies credentials at runtime.
-- [ ] Integrate the separately recovered cloud research, design studies and Firmware Room.
+- [x] Integrate the [cloud research and studies](research/README.md), [Firmware Room](FIRMWARE_ROOM.md), linker explorer and isolated connectionless probe. Both Wi-Fi images passed [muted browser replay](experiments/room.md). The unauthenticated experimental transport stays out of the firmware.
 - [x] [Reproduce WZ26 twice](experiments/reference.md) from clean checkouts. Both application, loader and installer checks passed byte for byte.
 - [x] Establish a [separate public comparison](experiments/reference.md#separate-public-source-and-stack-comparison). All 50 non-BLE functions matched. Keep the missing historical frozen-base-11 comparison explicitly skipped. Classic task stacks still need physical measurements.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
