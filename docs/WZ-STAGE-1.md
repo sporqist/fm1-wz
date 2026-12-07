@@ -1,18 +1,18 @@
 # Wanderzirkus 1.0 · Stage 1 delivery plan
 
-The goal is to play one existing Hortator set on two FM-1s with the freedom to edit, listen and save from either panel. An interruption on one instrument should leave the other playing. This plan expands the [two-stage roadmap](WZ-ROADMAP.md). The controls in the [WZ26 guide](../WANDERZIRKUS.md) remain current until a new release ships.
+The goal is to play one existing Hortator set on two FM-1s with the freedom to edit, listen and save from either panel. An interruption on one instrument should leave the other playing. This plan expands the [roadmap](WZ-ROADMAP.md) and uses the [Stage 0 engineering results](WZ-STAGE-0.md#handoff-to-stage-1). The controls in the [WZ26 guide](../WANDERZIRKUS.md) remain current until a new release ships.
 
 ## Order of work
 
 | Priority | Deliverable | Evidence before moving on |
 | --- | --- | --- |
-| Foundation | Recover the cloud Wi-Fi snapshot, tests, build instructions, emulator and research. Reproduce WZ26 and WZ26-WIFI from identified revisions. | Two clean builds, linked memory maps, loader checks, a restorable backup and a repeatable paired test set. Record the BLE baseline before changing the protocol. |
+| Entry | Reproduce the selected Stage 0 configuration and retain WZ26 as a fallback. | Compare package identity, memory limits, regression results and paired baseline with the recorded handoff. |
 | P0 | One shared project, direct Wi-Fi sessions and reliable local audio. | Both role orders pass the state, outage, save and listening checks below. Keep the BLE release usable during qualification. |
 | P1 | Redesign Session, Bluetooth and Audio Output. Add a dedicated sound browser and compact peer tempo feedback. Improve input, screen and LED timing. Reclaim memory. | Both players can browse, pair, diagnose and reconnect from the panel while playing. Record actual frame times, audio deadlines and memory use. |
 | P1 | Add the session overview, single-track handover, mixer, project browser and recovery. | Both panels agree on ownership, project and levels. Cold boots preserve personal settings and recover the last valid work. |
-| P2 | Qualify sound transitions, display preferences, visual feedback and release automation. Investigate Wi-Fi installation early, then qualify it separately. | Compare old projects and new sounds. Repeat the paired workload and interrupt updates in controlled tests. |
+| P2 | Qualify sound transitions, display preferences, visual feedback and release automation. Implement Wi-Fi installation if the Stage 0 storage and recovery investigation supports it. | Compare old projects and new sounds. Repeat the paired workload and interrupt updates in controlled tests. |
 
-Build the measurement tools alongside the first change. Use the emulator for repeatable panel and audio tests. Keep physical radio timing, headset listening and LCD measurements in the hardware checklist.
+Extend the Stage 0 measurement tools alongside each feature. Use the emulator for repeatable panel and audio tests. Keep physical radio timing, headset listening and LCD measurements in the hardware checklist.
 
 ## One project on two instruments
 

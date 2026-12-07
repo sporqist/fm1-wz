@@ -1,6 +1,6 @@
 # FM-1 WZ roadmap
 
-**Wanderzirkus 1.0** finishes the eight-track Hortator edition, including the complete multiplayer state model. **Wanderzirkus 2.0** builds a synthesis-only instrument on that foundation. These are release goals. WZ26 remains the public firmware baseline.
+**Stage 0** makes the firmware reproducible and evaluates open alternatives to the vendor stack. **Wanderzirkus 1.0** finishes the eight-track Hortator edition, including the complete multiplayer state model. **Wanderzirkus 2.0** builds a synthesis-only instrument on that foundation. WZ26 remains the public firmware baseline.
 
 See the [Stage 1 delivery plan](WZ-STAGE-1.md), [panel and pairing flows](WZ-PANEL-FLOWS.md) and [audio architecture research](WZ-AUDIO-RESEARCH.md). These describe planned work. The [WZ26 guide](../WANDERZIRKUS.md) describes the controls available today.
 
@@ -13,17 +13,21 @@ See the [Stage 1 delivery plan](WZ-STAGE-1.md), [panel and pairing flows](WZ-PAN
 | Firmware Room | The cloud emulator ran five firmware packages with LCD and audio. | Preserve the emulator and its build instructions. A single virtual panel cannot demonstrate two radios working together. |
 | Design studies | Six visual directions, 36 browser screens, playable snare and bass experiments, and research on patches and DSP. | Measure redraw and synthesis costs on the FM-1 before selecting a design. |
 
-Both stages keep the same basic promise. Two musicians can browse independently, play together, save from either panel and recover a session. Each unit renders its own 44.1 kHz stereo mix. Only the project and timed musical decisions travel between units. Headphones, output routing, monitor delay, audition and navigation stay local.
+Both instrument releases keep the same basic promise. Two musicians can browse independently, play together, save from either panel and recover a session. Each unit renders its own 44.1 kHz stereo mix. Only the project and timed musical decisions travel between units. Headphones, output routing, monitor delay, audition and navigation stay local.
+
+## Stage 0 · Engineering foundation
+
+Follow the [Stage 0 plan and experiment register](WZ-STAGE-0.md) before changing the instrument. Preserve the WZ26 vendor build, recover WZ26-WIFI and Firmware Room, and establish repeatable builds, automated comparisons and paired hardware measurements.
+
+Evaluate the open pi32v2 LLVM compiler, newer SDK, independent Bluetooth and Wi-Fi stacks, radio scheduling, packed RAM, alternative flash layouts and OTA feasibility. Run the optimization, tooling and Ableton Link experiments in the register. Record what each change costs and what it improves. Carry proven choices into Stage 1 with a documented fallback for each unresolved risk.
 
 ## Stage 1 · Take Hortator as far as it can go
 
 **The test is an existing set.** Open an eight-track project with user samples, variations, probability steps, motion and a looping song. Play it together over direct Wi-Fi with a headset on each player. Walk away, reconnect on the next available bar and save the performance from either panel. Reopen it on the other instrument.
 
-### 1. Preserve and reproduce the work
+### 1. Start from the qualified build
 
-- Keep WZ26 as the Bluetooth session reference and fallback. Record the exact cloud base, tracked changes, new source files, dependencies, licences, build flags, memory map and package checksum on a separate integration branch. Compare the changes with WZ26 before merging.
-- Recover the Wi-Fi firmware and tests separately from Firmware Room, design studies and research. Preserve the cloud project status, synthesis research and packet experiments with their reproduction steps. Review third-party redistribution rights. Keep device dumps, pair credentials, personal projects and generated installers out of public source.
-- Rebuild from a clean checkout with the pinned SDK. Run the existing [build and regression checks](../WANDERZIRKUS.md#verification) and the cloud Wi-Fi suite. Verify loader compatibility, memory reserves and DMA buffer placement. Check that one common image works on independently provisioned devices.
+Use the [Stage 0 handoff](WZ-STAGE-0.md#handoff-to-stage-1) to select the release toolchain, memory map and radio implementation. Keep the reproducible WZ26 build available while qualifying player-facing changes.
 
 ### 2. Establish one shared musical state
 
@@ -49,7 +53,7 @@ These figures come from different target builds. Recheck them together and track
 
 1. Bound radio waits and prioritize clock, transport, hits and edits over bulk transfers. Measure the longest wait during a save or join. Keep audio service and knob scanning responsive.
 2. Pack ordinary project replies and check the decoded bytes. The cloud arrangement probe reduced 293 replies to 24 and 4,631 application bytes to 2,821. That is a fixture result. Measure elapsed join time separately with missing samples and packet loss.
-3. Qualify Wi-Fi link-time optimization with both DMA symbols retained. The isolated relink saved 1,664 bytes of flash and 32 bytes of static RAM. Count those savings only after packaging and device checks.
+3. Recheck the Stage 0 optimization results on the complete instrument. The cloud Wi-Fi link-time optimization experiment saved 1,664 bytes of flash and 32 bytes of static RAM in an isolated relink. Count those savings only after packaging and device checks.
 4. Profile TRACKS, the scope, menu scrolling, LEDs, encoder response and worst audio blocks on both roles. Aim for 60 visible updates per second on active views. Measure actual display updates and long frames separately from main-loop iterations. Preserve partial redraws and give audio deadlines priority.
 
 ### 5. Finish the instrument
