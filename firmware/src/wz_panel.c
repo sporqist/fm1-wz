@@ -136,7 +136,7 @@ enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_EDIT, WA_LAYOUT, WA_RECO
        WA_NAME, WA_LEAVE, WA_FORGET, WA_ADVANCED };
 static const char *const wz_actions[] = {
     "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "SESSION EDITOR", "LAYOUT",
-    "RECOVERY", "AUTO REJOIN", "MY NAME", "LEAVE", "FORGET PARTNER", "RADIO SETTINGS"
+    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "RADIO SETTINGS"
 };
 static unsigned wz_actions_for(uint8_t *rows)
 {
@@ -413,6 +413,7 @@ static void wz_draw(void)
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
     if (wz_route == WZ_SESSION) sig = str_hash(sig, wz_player_name(1));
+    if (wz_route == WZ_ALIGN) sig ^= output_delay() * 7919u;
     sig ^= wz_sel * 2654435761u;
     if (btp.msg_t) btp.msg_t--;
     if (!ui.force && sig == wz_sig) return;
@@ -462,7 +463,8 @@ static void wz_draw(void)
             if (a == WA_LAYOUT) values[i] = !ws_host_layout() ? "SHARED" : ws_host_layout() == 1 ? "1-4 / 5-8" : "5-8 / 1-4";
         }
         unsigned a = actions[wz_sel];
-        if (a == WA_AUTO || a == WA_LAYOUT) hint = "K1 CHANGE   OCT- BACK";
+        if (a == WA_LAYOUT) hint = "K1 CHANGE   OCT- BACK";
+        if (a == WA_AUTO) hint = "K1 AUTO JOIN ON POWER UP";
         if (a == WA_NAME) hint = "K1 PICK   OCT+ TYPE NAME";
         break;
     }
@@ -505,6 +507,16 @@ static void wz_draw(void)
     case WZ_ALIGN:
         title = "MONITOR ALIGNMENT";
         status = output_delay() ? "DELAY ON / SHORTER ECHO" : "LOWER MASTER BEFORE CLICK";
+        if (!wz_sel && phone_db.has_last) {
+            if (!memcmp(phone_card.peer.addr, calibration.id, 6))
+                bt_name(code, phone_card.peer.label, sizeof code);
+            else code[0] = 0;
+            if (!code[0]) {
+                str_cpy(code, "HEADSET ", sizeof code);
+                ph_suffix(code + 8, calibration.id);
+            }
+            status = code;
+        }
         count = 7;
         rows[0] = "MODE"; values[0] = modes[calibration.mode];
         rows[1] = "COARSE 25 MS"; rows[2] = "FINE 5 MS";
@@ -516,7 +528,11 @@ static void wz_draw(void)
         rows[4] = "SHARED CLICK"; values[4] = !online ? "OFFLINE" : align_click == 1 ? "ON" : "OFF";
         rows[5] = "COMPARE"; values[5] = calibration.compare ? "ORIGINAL" : "NEW";
         rows[6] = phone_db.has_last ? "SAVE FOR HEADSET" : "SAVE LOCALLY";
-        hint = wz_sel < 3 ? "K1 ADJUST  OCT- CANCEL" : "OCT+ OK  OCT- CANCEL";
+        if (wz_sel == 0) hint = "K1 MODE   OCT- CANCEL";
+        else if (wz_sel < 3) hint = "JACK EARLY? K1 ADD DELAY";
+        else if (wz_sel < 5) hint = "LOW MASTER   OCT+ CLICK";
+        else if (wz_sel == 5) hint = "OCT+ HEAR OLD / NEW";
+        else hint = "OCT+ SAVE   OCT- CANCEL";
         break;
     default:
         title = "AUDIO OUTPUT";

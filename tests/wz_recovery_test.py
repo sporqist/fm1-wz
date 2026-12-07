@@ -162,6 +162,14 @@ def run(folder, lib):
     guest.local_knob(0, 91)
     settle(guest)
     assert guest.device_recovery_stamp() == first
+    manual = cold("manual", old)
+    manual.resume_guest(1)
+    manual.resume_solo_boot()
+    solo = cold("manual-reboot", flash(manual))
+    assert solo.resume_pending() and solo.resume_choice(1) and solo.knob(0) == 55
+    solo.local_knob(0, 82)
+    settle(solo)
+    assert solo.device_recovery_stamp() != first and project_objects(solo) == original
 
     d.local_knob(0, 66)
     settle(d)

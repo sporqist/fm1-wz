@@ -13,7 +13,10 @@ static uint32_t ss_digest(void)
 
 static int ss_returning_guest(void)
 {
-    return bt_st.r.rsv[0] == 2u && bt_st.r.rsv[1] != BT_SESSION_NONE;
+    /* A saved guest who chose solo startup must still be able to recover
+     * personal work. Active joins remain protected by WS_EDIT / CLK_LINK. */
+    return !wz_pref.manual && !wz_pref.left &&
+           bt_st.r.rsv[0] == 2u && bt_st.r.rsv[1] != BT_SESSION_NONE;
 }
 
 static int ss_resume_pending(void) { return ss_stop.pending; }

@@ -13,11 +13,11 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] [Capture the eight-track paired baseline](experiments/pair.md). With simulated transit and loss, initial join took 8.77 s and warm recovery took over 9 s before bar wait. Prioritize project transfers and guest editing after row changes.
 - [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
 - [x] Pin the Linux toolchain archive, verify it before extraction and check existing tools on reuse.
-- [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. Firmware Room import awaits the cloud source.
+- [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. [Firmware Room](experiments/room.md) now imports the recovered packages.
 - [x] [Measure incremental builds](experiments/incremental.md). The radio edit took 25.14 s versus 38.13 s clean. A menu edit still rebuilt both large objects. Keep clean release builds.
 - [x] Verify [signed build reports](experiments/report.md) using disposable keys on the actual reference builds. Application, loader and installer match. Runtime stack headroom is unknown.
 - [x] Run Windows web and editor automation locally. Both passed, including 233 editor checks. Regeneration of device data needs a C compiler on PATH. The package-specific browser check requires a separate installer fixture.
-- [x] Correct the Windows generator dependency. [Run 47908190943](https://github.com/sporqist/fm1-wz/actions/runs/47908190943) passed GCC, Clang and Windows. Recheck the new Wi-Fi candidate job before release.
+- [x] Correct the Windows generator dependency. [Run 47908190943](https://github.com/sporqist/fm1-wz/actions/runs/47908190943) passed GCC, Clang and Windows. The [Wi-Fi candidate job](https://github.com/sporqist/fm1-wz/actions/runs/47915027290) passed alongside the host jobs.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
 - [x] C4. [Compare four packaged builds](experiments/comparison.md). Vendor WZ26 and the patched vendor build matched. Open builds saved the same project but missed fast encoder input and started 256 audio frames earlier in the emulator.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.
@@ -57,6 +57,12 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] Show bar, beat and subdivision with partner, motion and lock marks. STEP transferred 2,537 LCD pixels at a beat and 5,074 on bar rollover. These are bus counts, not measured frame rates.
 - [x] Validate the [project browser](experiments/projects.md) and its confirmation guards with an audition stub. Repeat with the private voice.
 - [x] [Browse and preview sounds](experiments/sounds.md) on both panels. The private project test produced 32 non-silent Bluetooth blocks per role with unchanged master, flash and tracks. Transition edge results varied. Listening tests remain open.
+- [x] Publish and merge the reviewed [cloud additions](https://github.com/sporqist/fm1-wz/tree/handoff/cloud-additions). Pin the candidate name and [verify bootstrap reuse and provenance](experiments/report.md).
+- [x] [Recover accepted live state](experiments/state.md) after dropped edits, a stale guest epoch or disconnect before queued changes apply. Exercise all 80 queued entries.
+- [x] [Measure headphone queues and recovery](experiments/headphone-queues.md). Delay padding added 23.22 ms and lost more audio during a downstream outage. Keep fixed startup with one bounded media restart.
+- [x] [Reduce drawing traffic](experiments/frames.md) on busy pages. All 1,792 simulated frames matched full redraws. Desktop timing cannot establish target frame rate.
+- [x] Restore default render costs within existing budgets. ROOM measured 185/210 and MEMB 82/106. 18,432 dedicated software blocks matched before and after. Add the missing LAYER render hash without changing the other 45.
+- [x] Restore personal recovery for a saved guest starting solo. Check manual startup and automatic guest startup separately. Show the selected headset and guidance on Monitor Alignment.
 - [ ] Finish integration measurements, physical listening tests and release packaging.
 - [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

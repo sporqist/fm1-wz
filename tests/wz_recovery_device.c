@@ -23,6 +23,7 @@ void resume_select(unsigned t) { song.sel = (uint8_t)t; }
 int resume_current(void) { return var_cur; }
 int resume_dirty(void) { return proj_dirty | var_dirty; }
 void resume_play(int on) { song.playing = on; }
+void resume_solo_boot(void) { wz_pref.manual = 1; bt_st_save(); bt_st_poll(); }
 void resume_guest(int on) { bt_st.r.rsv[0] = on ? 2 : 1; bt_st.r.rsv[1] = BT_SESSION_REMEMBERED; }
 int resume_sector(unsigned i)
 {
