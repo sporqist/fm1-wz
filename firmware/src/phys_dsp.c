@@ -322,10 +322,9 @@ static __attribute__((noinline)) void px_memb_block(px_modal_blk_t *B, px_modal_
             M->benv = 0;
     }
     uint32_t pitch = f > 0x40000000u ? 0x40000000u : (uint32_t)f;
-    if (M->trig || M->e1 || M->e2)
+    B->strike = B->dust_thr = 0;                        /* the low-pass may already be at rest */
+    if (M->trig | M->e1 | M->e2)
         px_modal_exciter(B, M, pitch, brightness, b, d, accent, 0);
-    else
-        B->strike = B->dust_thr = 0;                    /* the low-pass is at rest */
     q8 = (uint32_t)px_modal_q(0, b, d, &ql);              /* at full damping, Q8 is still below 2^31 */
     w[0] = 65536 - px_m(pos, 39322, 16);                 /* m = 0: 1 at the centre, 0.4 at the rim */
     w[1] = pm > 65536 ? 65536 : pm;                      /* m > 0: (1.5 pos)^m, at most 1 */

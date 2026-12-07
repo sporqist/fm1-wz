@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from wz_reference import ROOT, WZ26, UPDATE_REF, PACK, TC, git, verify
+from wz_reference import ROOT, WZ26, UPDATE_REF, PACK, TC, OUTPUTS, git, verify
 from check_update_path import RADIO_RANDOM, RANDOM_PIN
 
 
@@ -51,7 +51,7 @@ def main():
     verify(src, {RADIO_RANDOM: RANDOM_PIN})
     check("git", "diff", "--exit-code", WZ26, app, "--", "firmware/hal", ":(exclude)" + RADIO_RANDOM)
     pin = run / "wz26.txt"
-    pin.write_text(f"FROZEN_BASE {WZ26} {WZ26}\n")
+    pin.write_text(f"FROZEN_BASE {WZ26} {WZ26}\nLOADER_SHA256 {OUTPUTS['loader/ota.bin']}\n")
     env["FROZEN_BASE_FILE"] = str(pin)
     for tool, *flags in [("check_untouched",), ("check_loader", "build"),
                          ("compare_upstream", "build", "../drum/build"),

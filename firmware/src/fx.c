@@ -327,12 +327,22 @@ static inline __attribute__((always_inline)) int32_t room_comb(int16_t *c, uint3
     return o;
 }
 
+/* Both allpass lengths and state offsets are constants in the sample loop. */
+static inline __attribute__((always_inline)) int32_t room_ap(int16_t *c, unsigned k, int32_t in)
+{
+    uint32_t j = fx.ap_i[k];
+    int32_t o = c[j];
+    c[j] = (int16_t)clamp(in + sh_tz(o, 1), -32768, 32767);
+    fx.ap_i[k] = (uint16_t)(j + 1u >= REV_AP[k] ? 0u : j + 1u);
+    return o - in;                                     /* Freeverb uses the input, not the new delay value */
+}
+
 /* ROOM (G_RTYPE 0): 4 damped combs + 2 allpasses (Freeverb-like, mono), added to out. The loops' products (the
  * combs' low-pass and feedback, the allpasses' half) round towards zero, as SPRING's and HALL's: the tail ends in
  * exact silence (rounded down, they held a DC offset and, at low DAMP, a faint buzz for ever) */
 static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *out, uint32_t n)
 {
-    uint32_t i, k;
+    uint32_t i;
     if (!fx.room_started) {                            /* an empty delay line has no phase to maintain */
         for (i = 0; i < n && !rev_in[i]; i++)
             ;
@@ -347,16 +357,8 @@ static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *o
         int32_t in = mulq15(rev_in[i], 2580);           /* 1/8 at -4 dB */
         a = room_comb(c, 0, in, size, damp) + room_comb(c + 1116, 1, in, size, damp) +
             room_comb(c + 1116 + 1188, 2, in, size, damp) + room_comb(c + 1116 + 1188 + 1277, 3, in, size, damp);
-        c = rev_ap;
-        for (k = 0; k < 2u; k++) {
-            uint32_t j = fx.ap_i[k];
-            int32_t o = c[j];
-            int32_t v = a + sh_tz(o, 1);
-            c[j] = (int16_t)clamp(v, -32768, 32767);
-            a = o - a;                                  /* Freeverb: out = buf - in (o - v would be a notch comb) */
-            fx.ap_i[k] = (uint16_t)(j + 1u >= REV_AP[k] ? 0u : j + 1u);
-            c += REV_AP[k];
-        }
+        a = room_ap(rev_ap, 0, a);
+        a = room_ap(rev_ap + REV_AP[0], 1, a);
         out[i] += a;
     }
 }
