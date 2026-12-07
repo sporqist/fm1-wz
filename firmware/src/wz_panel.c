@@ -120,6 +120,20 @@ static void wz_close(void)
     wz_route = WZ_ROOT;
 }
 
+/* A remembered peer can arrive while this player is setting up a headset.
+ * Reset project-specific editors and held gestures as on every guest entry,
+ * but leave independent local panels and their in-flight radio requests intact. */
+static void wz_guest_enter(void)
+{
+    int personal = ui.menu == 3 && (wz_route == WZ_PHONES || wz_route == WZ_OUTPUT ||
+                                   wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS);
+    int scope = !ui.menu && ui.home;
+    if (wz_route && !personal) wz_close();
+    ws_native_enter();
+    if (personal) ui.menu = 3;
+    else if (scope) home_screen();
+}
+
 static void wz_back(void)
 {
     if (wz_route == WZ_WARN || wz_route == WZ_ALIGN) {

@@ -64,6 +64,7 @@ static void wz_input(uint32_t pressed);
 static void wz_draw(void);
 static void wz_personal_frame(void);
 static void wz_close(void);
+static void wz_guest_enter(void);
 #endif
 static void bt_say(const char *s)
 {
@@ -388,7 +389,11 @@ static void bt_session_open(int editor)
         bt_offer = BT_OFFER_USED;
         bt_join_wait = 0;
         bt_devs_page(0);
+#if WZ_WIFI_SESSION
+        wz_guest_enter();
+#else
         ws_native_enter();
+#endif
     }
     if (editor) ws_panel_open();
 }
