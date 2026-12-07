@@ -25,3 +25,6 @@ jobs:
           CC: ${{ matrix.cc }}
           SANITIZE: ${{ matrix.cc == 'clang' && '1' || '0' }}
         run: sh tools/wz_host_checks.sh
+      - name: Exercise synthetic signed update and recovery model
+        if: matrix.cc == 'gcc'
+        run: python3 tests/wz_update_model.py -v
