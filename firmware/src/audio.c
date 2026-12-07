@@ -116,6 +116,9 @@ static int16_t scope_buf[SCOPE_N];
 #endif
 static uint32_t scope_w;
 
+#if WZ_WIFI_SESSION
+static const int32_t *wz_private_mix(const int32_t *out, unsigned n);
+#endif
 static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
 {
     uint32_t i;
@@ -148,7 +151,11 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
         usb_fixed_dac(out, n);                          /* (speaker, headphones) gets MASTER's (fx.c) */
 #if FELUCCA_HEADPHONE_AUDIO
     if (!BENCH_RUNNING)
+#if WZ_WIFI_SESSION
+        headphone_audio_tap(wz_private_mix(out, n), n);
+#else
         headphone_audio_tap(out, n);
+#endif
     if (align_frames) align_dac(out, n);
     int gain = dac_gain, step = (gain < dac_target) - (gain > dac_target);
 #else

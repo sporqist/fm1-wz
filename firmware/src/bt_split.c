@@ -61,6 +61,9 @@ static unsigned ws_track_turn(unsigned from, int delta)
  * edit addresses so a queued turn cannot land on a newly assigned track. */
 static void ws_split_invalidate(unsigned affected)
 {
+#if WZ_WIFI_SESSION
+    wz_sound_invalidate(affected);
+#endif
     ws_peek = 0;
     for (unsigned i = 0; i < 2; i++) {
 #if WZ_HANDOVER

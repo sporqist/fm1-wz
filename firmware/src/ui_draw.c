@@ -3402,6 +3402,9 @@ static void draw_columns(void)
 
 /* inlined into fm1_main (main.c), as before M2: fm1_main then stays a function of its own, the shape H2 compares
  * with upstream (the boot sequence up to the fm1_main call) */
+#if WZ_WIFI_SESSION
+static int wz_sound_draw(void);
+#endif
 __attribute__((always_inline)) static inline void ui_draw(void)
 {
 #if FELUCCA_HEADPHONE_AUDIO
@@ -3420,6 +3423,9 @@ __attribute__((always_inline)) static inline void ui_draw(void)
         return;
     }
     ui.frame++;
+#if WZ_WIFI_SESSION
+    if (wz_sound_draw()) return;
+#endif
     if (ui.menu) {
         draw_menu();
         ui.force = 0;
@@ -3470,10 +3476,12 @@ __attribute__((always_inline)) static inline void ui_draw(void)
         draw_name();
         return;
     }
+#if !WZ_WIFI_SESSION
     if (pl_on()) {                                    /* the PRESETS list (ui_preset.c): its own screen */
         draw_plist();
         return;
     }
+#endif
     if (ui.mute) {                                    /* GLO held: the MUTE screen */
         draw_mute();
         return;

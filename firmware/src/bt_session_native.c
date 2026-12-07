@@ -26,10 +26,20 @@ static void ws_knob_result(const uint8_t *p)
 {
     if (!ws_knobs.active || fml_rd32(p + 1) != ws_knobs.request) return;
     if (!ws_knobs.grant && (p[9] & WS_CAN_TURN)) {
+#if WZ_WIFI_SESSION
+        if (!wz_sound_grant(p)) { ws_knob_finish(); return; }
+#endif
         ws_knobs.grant = fml_rd32(p + 5);
         ++ws_knobs.request;
         ws_knobs.sent = fm1_ms - 150u;
     } else {
+#if WZ_WIFI_SESSION
+        if (ws_knobs.queue[0].delta >= WZ_SOUND_ID) {
+            wz_sound_result(p);
+            ws_knob_finish();
+            return;
+        }
+#endif
         if (!ws_knobs.grant || (p[9] & 0x70)) ui_message("CHECK TRACKS VALUE");
         else if (!ws_knobs.queue[0].knob && song.sel == ws_knobs.queue[0].track) {
             char name[11] = {0};
@@ -97,6 +107,7 @@ static int ws_knob_frame(void)
     }
     return 1;
 }
+
 
 /* Normal pages use their own cursor and share the session editor's guarded writes. */
 static int ws_native_address(unsigned track, unsigned bank)
@@ -166,3 +177,6 @@ static int ws_native_open(unsigned button)
     }
     return 1;
 }
+#if WZ_WIFI_SESSION
+#include "wz_sounds.c"
+#endif

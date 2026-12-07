@@ -41,7 +41,7 @@ class Wire:
 
     def forward(self, from_host, p):
         sender = self.h if from_host else self.g
-        if p[0] == 0xb3 and p[1] & 128:
+        if p[0] in (0xb3, 0xbd) and p[1] & 128:
             assert sender.lib.wz_wifi_file_send(p[:8], p[8:], len(p) - 8)
         else:
             assert sender.lib.wz_wifi_send(p, len(p))
@@ -141,7 +141,7 @@ class Link(wz_pair.Pair):
                 if p[2:6] != self.corrupt:
                     self.recovered = True
         else:
-            assert len(p) <= 20
+            assert len(p) <= 20 or (p[0] == 0xbd and p[1] & 128 and len(p) <= 200)
         return p
 
     def run(self):

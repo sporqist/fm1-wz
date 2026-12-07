@@ -1378,7 +1378,11 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
 
     env_poll(now, pressed);
     int presets = panel_enc(EN_PRESET);
+#if WZ_WIFI_SESSION
+    if (presets) { wz_sound_open(presets); enc_drop(); return; }
+#else
     if (presets) ws_native_knob(0, presets);
+#endif
     int tempo = panel_enc(EN_SELECT);
     if (tempo && mix_mode()) link_control(accel(EN_SELECT, tempo, 200));
     int rows = panel_enc(EN_ALGO);
@@ -1412,6 +1416,7 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
 #endif
 
 #if WZ_WIFI_SESSION
+static int wz_sound_input(uint32_t pressed, uint32_t notes, uint32_t home, uint32_t now);
 static int wz_resume_prompt(uint32_t pressed);
 #endif
 static void ui_input(void)
@@ -1454,6 +1459,9 @@ static void ui_input(void)
     if (!ws_local_track(song.sel)) track_select(ws_first_track());
 #else
     if (!ws_local_track(song.sel)) track_select(song.sel ^ 4u);
+#endif
+#if WZ_WIFI_SESSION
+    if (wz_sound_input(pressed, notes, home, now)) { enc_drop(); return; }
 #endif
     if (ws_peek) {
         if (!(fm1_in.buttons & (1u << panel.btn[B_OCTUP]))) {
@@ -1534,11 +1542,13 @@ static void ui_input(void)
         name_input(pressed, notes, now, home);
         return;
     }
+#if !WZ_WIFI_SESSION
     if (pl_on()) {                                    /* the PRESETS list owns the panel (ui_preset.c) */
         ui.srec = 0;
         preset_list_input(pressed, notes, home);
         return;
     }
+#endif
     if (home == BT_HOLD) {                              /* HOME held: open the menu, or leave it */
         if (ui.menu) {
             menu_close();

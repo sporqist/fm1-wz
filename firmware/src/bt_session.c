@@ -97,6 +97,17 @@ typedef struct {
     ws_menu_t menu;
 } ws_session_t;
 static ws_session_t ws;
+#if WZ_WIFI_SESSION
+enum { WZ_SOUND_REQ = 0xbc, WZ_SOUND_LIST = 0xbd, WZ_SOUND_ID = 0x4000 };
+static void wz_sound_rx(const uint8_t *p, unsigned n);
+static void wz_sound_frame(void);
+static void wz_sound_invalidate(unsigned k);
+static int wz_sound_grant(const uint8_t *p);
+static void wz_sound_result(const uint8_t *p);
+static int wz_sound_load(unsigned track, unsigned id, int remote);
+static uint32_t wz_sound_stamp(unsigned track, unsigned id);
+static void wz_sound_play(unsigned track, uint32_t key);
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
 static void replica_mode(unsigned mode);
 static int ss_local_save(unsigned slot);
@@ -366,6 +377,9 @@ static void ws_frame(void)
     }
 #endif
     ws_editor_frame();
+#if WZ_WIFI_SESSION
+    wz_sound_frame();
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
     if (ws.mode && ws_live() && !ws_file_frame() && ws.mode == WS_EDIT) rp_join_frame();
 #if WZ_HANDOVER

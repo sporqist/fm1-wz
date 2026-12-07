@@ -244,12 +244,12 @@ static void drum_hit(track_t *t, uint32_t vel)
  * velocity vel. Nothing live is touched: no voice from the pool, no voice cap, no choke, no age or seed from dvage (age
  * 1 and its seed, as the first hit after power-on: the same knobs, the same sound), the metal bank and SKIN's body the
  * scratch's own. A SAMPLE with no sample: no voice */
-static void vg_hit(const track_t *t, uint32_t vel)
+static void vg_patch(const int16_t *params, uint32_t vel)
 {
     dvoice_t *v = &vg_trk.v[0];
     memset(&vg_trk, 0, sizeof vg_trk);
-    memcpy(vg_trk.p, t->p, sizeof vg_trk.p);
-    vg_trk.model = (uint8_t)((uint32_t)t->p[P_MODEL] % NMODELS);
+    memcpy(vg_trk.p, params, sizeof vg_trk.p);
+    vg_trk.model = (uint8_t)((uint32_t)params[P_MODEL] % NMODELS);
     memset(vg_metal_ph, 0, sizeof vg_metal_ph);
     memset(&vg_memb, 0, sizeof vg_memb);
     if (vg_trk.model == DM_SMPL && !smpl_playable(&vg_trk))
@@ -260,6 +260,35 @@ static void vg_hit(const track_t *t, uint32_t vel)
     v->rng = (int32_t)2654435761u | 1;
     DMODELS[vg_trk.model].trigger(&vg_trk, v);
 }
+
+static void vg_hit(const track_t *t, uint32_t vel) { vg_patch(t->p, vel); }
+
+#if WZ_WIFI_SESSION
+/* One old voice at most. Capture its final block with the old parameters,
+ * then release it before the new attack. At capacity keep drum_cut's tail. */
+static struct { track_t *track; int32_t out[CTL]; unsigned pos; } wz_tail;
+static void wz_transition(track_t *t)
+{
+    track_t *other;
+    dvoice_t *v;
+    if (wz_tail.track || song.cpu_q8 >= 144 || !t->v[0].active ||
+        dv_oldest(&other, &v) >= DRUM_MAXV) return;
+    memset(wz_tail.out, 0, sizeof wz_tail.out);
+    int32_t last = t->v[0].last;
+    DMODELS[t->model % NMODELS].render(t, t->v, wz_tail.out, CTL);
+    /* Preserve the boundary sample. Roll off the outgoing voice's highs
+     * as its contribution falls, leaving every new attack sample intact. */
+    for (unsigned i = 0; i < CTL; ++i) {
+        int32_t next = last + ((wz_tail.out[i] - last) >> 3);
+        wz_tail.out[i] = last * (int32_t)(CTL - i) / (int32_t)CTL;
+        last = next;
+    }
+    wz_tail.pos = 0;
+    t->v[0].active = 0;
+    t->v[0].last = 0;
+    wz_tail.track = t;
+}
+#endif
 
 /* the next n (<= CTL) samples of the rendered hit into out (cleared first); 0 once its voice has ended */
 static uint32_t vg_render(int32_t *out, uint32_t n)
@@ -301,6 +330,13 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         }
         nr++;
     }
+#if WZ_WIFI_SESSION
+    if (wz_tail.track == t) {
+        for (i = 0; i < n && wz_tail.pos < CTL; ++i) out[i] += wz_tail.out[wz_tail.pos++];
+        if (wz_tail.pos == CTL) wz_tail.track = 0;
+        nr++;
+    }
+#endif
     return nr;
 }
 

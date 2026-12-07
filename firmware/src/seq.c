@@ -455,6 +455,11 @@ static uint32_t rec_hit(track_t *t, uint32_t vel)
 }
 
 enum { LIVE_HIT, LIVE_PITCH, LIVE_KEY, LIVE_GLIDE, LIVE_RELEASE, LIVE_KEY_OFF, LIVE_CUE, LIVE_STEP, LIVE_KNOB, LIVE_GLOBAL, LIVE_PERF, LIVE_LOCK, LIVE_MOTION, LIVE_SOLO, LIVE_FILL, LIVE_BAR_MUTE };
+#if WZ_WIFI_SESSION
+enum { LIVE_SOUND = LIVE_BAR_MUTE + 1 };
+#else
+#define LIVE_SOUND LIVE_BAR_MUTE
+#endif
 #if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
 static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt, uint32_t owner);
 #else

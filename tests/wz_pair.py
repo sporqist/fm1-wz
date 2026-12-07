@@ -189,8 +189,14 @@ class Pair:
         g.device_turn(K1, -1)
         self.wait("preset_grid", g.pair_grid_writable, 4000)
         g.device_turn(PRESETS, 1)
+        if hasattr(g, "core_wifi_code"):
+            g.device_button(HOME)  # Close the browser before K1 navigates tracks.
         g.device_turn(K1, 1)
-        self.wait("preset_host", lambda: h.preset(6) != before, 8000)
+        if hasattr(g, "core_wifi_code") and not hasattr(h, "core_wifi_code"):
+            self.wait("preset_unsupported", lambda: g.detail() == b"UPDATE BOTH DEVICES", 8000)
+            assert h.preset(6) == before
+        else:
+            self.wait("preset_host", lambda: h.preset(6) != before, 8000)
         self.wait("preset_return", self.tracks, 8000)
         assert g.track() == 7 and h.track() == 3
         h.replica_test_stop()

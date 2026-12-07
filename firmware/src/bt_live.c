@@ -145,7 +145,7 @@ static void live_block(uint32_t time, unsigned n)
 static void live_receive(const uint8_t *p, unsigned n)
 {
     if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live.epoch ||
-        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_BAR_MUTE || p[12] >= NTRK || p[13] > 127)
+        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_SOUND || p[12] >= NTRK || p[13] > 127)
         return;
     uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
     int delta = (int16_t)(serial - live.newest);

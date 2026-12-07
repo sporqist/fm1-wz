@@ -347,6 +347,10 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
             return WS_REFUSED;
     } else if (c.section == WS_PRESET) {
         if (c.field == 2) {
+#if WZ_WIFI_SESSION
+            if (delta >= WZ_SOUND_ID)
+                return wz_sound_load(c.track, (unsigned)delta - WZ_SOUND_ID, 1) ? WS_OK : WS_REFUSED;
+#endif
             uint32_t id = t->pre;
             if (delta < -255 || delta > 255) return WS_REFUSED;
             for (; delta; delta += delta > 0 ? -1 : 1)
@@ -452,6 +456,11 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     }
 #endif
     x.identity ^= live;
+#if WZ_WIFI_SESSION
+    int sound = native && c.section == WS_PRESET && delta >= WZ_SOUND_ID;
+    uint32_t patch = sound ? wz_sound_stamp(c.track, (unsigned)delta - WZ_SOUND_ID) : 0;
+    x.identity ^= patch;
+#endif
     int same =
         !memcmp(&m->grant_cursor, &c, sizeof c) && m->context == ws_stamp(&x) && fm1_ms - m->heard < 1000u;
     if (op >= WS_TURN) {
@@ -508,6 +517,9 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
         }
         ws_item(c, &x, destination);
         x.identity ^= live;
+#if WZ_WIFI_SESSION
+        x.identity ^= patch;
+#endif
     }
     ws.guarded = 0;
     fm1_irq_on();
@@ -522,6 +534,14 @@ static int ws_serve(ws_peer_t *m, const uint8_t *p, uint8_t reply[20])
     fml_wr32(reply + 1, req);
     fml_wr32(reply + 5, m->grant);
     reply[9] = (uint8_t)(x.flags | status << 4 | (native ? 128u : 0u));
+#if WZ_WIFI_SESSION
+    if (sound) {
+        fml_wr32(reply + 10, patch);
+        reply[18] = (uint8_t)delta;
+        reply[19] = 0x57;
+        return 1;
+    }
+#endif
     const char *s = x.label;
     if (op != WS_LABEL) {
         if (!x.text[0]) {

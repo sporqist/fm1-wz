@@ -1143,6 +1143,11 @@ static int session_cue_apply(void)
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record)
 {
 #if WZ_WIFI_SESSION
+    if (action == LIVE_SOUND) {
+        if (ws.mode == WS_EDIT && replica.part == track) replica.edited_while_receiving = 1;
+        wz_sound_play(track, value);
+        return;
+    }
     /* An INFO already in flight can describe the state before this
      * scheduled edit. Retire that query too, not only an active GET. */
     if (ws.mode == WS_EDIT && replica.valid == RP_BULK_FORMAT &&

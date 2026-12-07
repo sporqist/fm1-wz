@@ -31,11 +31,20 @@ static const char *const PB_TAB[PB_N] = {"MD", "MODERN", "CLASSIC", "USER"};
 
 static int pp_on(void) { return ui.pr.pop; }
 static int pl_on(void) { return ui.pr.lst; }
+#if WZ_WIFI_SESSION
+static void wz_sound_open(int turn);
+#endif
 
 /* one detent of PRESETS (dir > 0 the next): the preset loaded onto the selected track at once (the audio IRQ off
  * meanwhile: presets.c preset_load), the popup up or kept PP_SHOW_MS longer */
 static void preset_popup_turn(int dir)
 {
+#if WZ_WIFI_SESSION
+    if (!ui.ml.on && !ui.srec) {
+        wz_sound_open(dir);
+        return;
+    }
+#endif
     track_t *t = TSEL;
     uint32_t m = (uint32_t)t->p[P_MODEL], id = preset_step(t, t->pre, dir);
     if (preset_load(t, id) < 0)                        /* (nothing loadable: preset_step gave the one it came from) */
@@ -213,7 +222,11 @@ static void edit_hold(uint32_t now)
     ui.fam_last[FAM_SND] = ui.pr.e_snd;
     ui.fam_last[FAM_LAY] = ui.pr.e_lay;
     page_entered();
+#if WZ_WIFI_SESSION
+    wz_sound_open(0);
+#else
     preset_list_open();
+#endif
 }
 
 static void pl_arm(uint32_t what)                      /* SAVE over (1) / DELETE (2) armed on the cursor */

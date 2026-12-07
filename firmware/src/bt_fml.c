@@ -175,6 +175,10 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
 #if FELUCCA_HEADPHONE_AUDIO
 #if WZ_WIFI_SESSION
+    if (len && (p[0] == WZ_SOUND_REQ || p[0] == WZ_SOUND_LIST)) {
+        wz_sound_rx(p, len);
+        return;
+    }
     if (len == NAME_LEN + 2 && p[0] == 0xe7 && p[1] == 1 && ws_live()) {
         for (unsigned i = 2; i < len; ++i)
             if (p[i] && (p[i] < 32 || p[i] > 126)) return;
