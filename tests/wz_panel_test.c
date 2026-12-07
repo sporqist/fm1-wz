@@ -72,6 +72,23 @@ int main(void)
     ok();
     assert(align_click == 2);
     capture("build/delay.ppm");
+    ok();
+    assert(calibration.ticks == 25 && speaker_mode() == SPEAKER_DIGITAL_ONLY);
+    back();
+    speaker_set_mode(SPEAKER_PLAY_WITH_BT);
+    ok(); change(1); select_by(3); ok();
+    assert(align_click == 2 && !wz_sel);
+    select_by(1); ok();
+    assert(!calibration.ticks); /* Wireless path cannot be delayed. */
+    select_by(-1); ok(); ok();
+    assert(calibration.ticks == 2);
+    select_by(1); ok();
+    assert(calibration.ticks == 1);
+    select_by(1); ok();
+    assert(calibration.compare && !output_delay());
+    select_by(1); ok();
+    assert(!align_click && !calibration.compare && wz_sel == 6 && output_delay());
+    speaker_set_mode(SPEAKER_DIGITAL_ONLY);
     back();
     assert(!output_delay() && !align_click && !calibration.active);
     phone_db.has_last = 1;

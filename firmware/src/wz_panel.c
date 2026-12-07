@@ -275,6 +275,16 @@ static void wz_save_delay(void)
     wz_back();
 }
 
+static int wz_analogue_off(void)
+{
+#if !defined(DRUM_HOST)
+    return speaker_mode() == SPEAKER_DIGITAL_ONLY || !dac_target;
+#else
+    return speaker_mode() == SPEAKER_DIGITAL_ONLY ||
+           (speaker_mode() == SPEAKER_MUTE_WITH_BT && headphone_radio_has_media());
+#endif
+}
+
 static void wz_audio_action(int s, int ok)
 {
     if (wz_route == WZ_WARN) {
@@ -283,6 +293,24 @@ static void wz_audio_action(int s, int ok)
         return;
     }
     if (wz_route == WZ_ALIGN) {
+        if (align_click) {
+            /* The click is an explicit listening aid. Never open a muted
+             * analogue path, even if the player asks to delay it. */
+            if (ok && wz_sel == 3) {
+                align_click = calibration.compare = 0;
+                wz_sel = 6;
+            } else if (ok && wz_sel == 2) calibration.compare ^= 1;
+            else if (wz_sel < 2 && ok) {
+                if (wz_analogue_off()) bt_say("ANALOGUE IS OFF");
+                else if (!calibration.mode) bt_say("CHOOSE MANUAL OR AUTO");
+                else if (wz_sel && !calibration.ticks) bt_say("CANNOT DELAY BLUETOOTH");
+                else {
+                    calibration.compare = 0;
+                    calibration.ticks = clamp(calibration.ticks + (wz_sel ? -1 : 1), 0, ALIGN_MAX);
+                }
+            }
+            return;
+        }
         switch (wz_sel) {
         case 0: calibration.mode = bt_step(calibration.mode, s, ok, ALIGN_AUTO); break;
         case 1: case 2:
@@ -292,10 +320,10 @@ static void wz_audio_action(int s, int ok)
             }
             break;
         case 3:
-            if (ok) align_click = align_click == 2 ? 0 : 2;
+            if (ok) { align_click = 2; wz_sel = 0; }
             break;
         case 4:
-            if (ok && ws_live()) align_click = align_click == 1 ? 0 : 1;
+            if (ok && ws_live()) { align_click = 1; wz_sel = 0; }
             break;
         case 5: if (ok) calibration.compare ^= 1; break;
         case 6: if (ok) wz_save_delay(); break;
@@ -360,7 +388,7 @@ static void wz_input(uint32_t pressed)
     if (!move && !s && !ok) return;
     uint8_t rows[14];
     unsigned count = wz_route == WZ_SESSION ? wz_actions_for(rows) :
-        wz_route == WZ_OUTPUT ? 5 : wz_route == WZ_ALIGN ? 7 : wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS ? 3 : 2;
+        wz_route == WZ_OUTPUT ? 5 : wz_route == WZ_ALIGN ? (align_click ? 4 : 7) : wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS ? 3 : 2;
     wz_sel = row_turn(wz_sel < count ? wz_sel : 0, move, count);
     if (!s && !ok) return;
     ui.force = 1;
@@ -413,7 +441,10 @@ static void wz_draw(void)
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
     if (wz_route == WZ_SESSION) sig = str_hash(sig, wz_player_name(1));
-    if (wz_route == WZ_ALIGN) sig ^= output_delay() * 7919u;
+    if (wz_route == WZ_ALIGN) {
+        if (!calibration.active) { wz_back(); bt_say("CHECK NEW HEADSET"); return; }
+        sig ^= output_delay() * 7919u + !!song.playing + 2u * wz_analogue_off() + 4u * (align_peer & 1u);
+    }
     sig ^= wz_sel * 2654435761u;
     if (btp.msg_t) btp.msg_t--;
     if (!ui.force && sig == wz_sig) return;
@@ -505,6 +536,24 @@ static void wz_draw(void)
         hint = "K1 ROUTE  SEL  OCT+ OK";
         break;
     case WZ_ALIGN:
+        if (align_click) {
+            title = align_click == 2 ? "LOCAL CLICK" : "SHARED CLICK";
+            status = !song.playing ? "CLICK NEEDS PLAYBACK" :
+                wz_analogue_off() ? "ANALOGUE IS OFF" :
+                !calibration.mode ? "DELAY MODE IS OFF" :
+                calibration.mode == ALIGN_AUTO && !(align_peer & 1u) && !headphone_radio_has_media() ?
+                "AUTO WAITING FOR BT" : "WHICH ARRIVES FIRST?";
+            count = 4;
+            rows[0] = "ANALOGUE EARLY"; values[0] = "+5 MS";
+            rows[1] = "BT EARLY"; values[1] = "-5 MS";
+            rows[2] = "COMPARE"; values[2] = calibration.compare ? "ORIGINAL" : "NEW";
+            rows[3] = "STOP CLICK";
+            fmt_int(delay, (output_delay() * 1000u + FS/2) / FS);
+            str_append(delay, " MS", sizeof delay);
+            values[3] = wz_analogue_off() ? "MUTED" : delay;
+            hint = wz_sel < 2 ? "OCT+ STEP    OCT- CANCEL" : "OCT+ OK     OCT- CANCEL";
+            break;
+        }
         title = "MONITOR ALIGNMENT";
         status = output_delay() ? "DELAY ON / SHORTER ECHO" : "LOWER MASTER BEFORE CLICK";
         if (!wz_sel && phone_db.has_last) {
