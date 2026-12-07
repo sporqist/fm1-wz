@@ -12,25 +12,43 @@ static void wz_list(const char *title, const char *status, const char *const *ro
                     const char *const *values, unsigned count, unsigned sel, const char *hint)
 {
     unsigned top = sel > 6 ? sel - 6 : 0;
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        cv_begin_at(240, 120, pass * 120u, C_BG);
-        cv_oy = -(int32_t)(pass * 120u);
+    /* Hash the strings themselves. Several labels point at buffers reused
+     * on the next frame. A layout change may move the background seal. */
+    static uint32_t prior[9], layout;
+    uint32_t next[9] = {0};
+    uint32_t key = str_hash(2166136261u, title) ^ count;
+    int full = ui.force || key != layout;
+    layout = key;
+    next[7] = str_hash(0, status);
+    next[8] = str_hash(0, hint);
+    for (unsigned i = top; i < count && i < top + 7; ++i) {
+        uint32_t h = str_hash(2166136261u, rows[i]) ^ (i == sel);
+        if (values && values[i]) h = str_hash(h ^ 0x80000000u, values[i]);
+        if (!i && wz_route == WZ_CODE && pair_editing) h ^= 1u + pair_digit;
+        next[i - top] = h;
+    }
+    for (unsigned pass = 0; pass < (full ? 2u : 9u); ++pass) {
+        if (!full && next[pass] == prior[pass]) continue;
+        unsigned y = full ? pass * 120 : pass == 7 ? 34 : pass == 8 ? 221 : 57 + pass * 22;
+        cv_begin_win(0, y, 240, full ? 120 : pass < 7 ? 17 : 10, 0, C_BG);
         cv_rect(0, 0, 240, 25, panel_cyan());
         md_bg(9, 8, title);
         md_label(9, 34, status, panel_pink());
         if (multicolour || count < 4) cv_wz_background(91, count < 4 ? 108 : 56);
-        for (unsigned i = top; i < count && i < top + 7; ++i)
+        for (unsigned i = top; i < count && i < top + 7; ++i) {
+            if (!full && pass != i - top) continue;
             list_row(5, 234, 59 + (i - top) * 22, rows[i], values ? values[i] : 0, i == sel);
+        }
         if (wz_route == WZ_CODE && pair_editing) {
             int x = 9 + (pair_digit + pair_digit / 4) * 8;
             cv_rect(x, 72, 7, 2, panel_cyan());
         }
         cv_rect(7, 211, 226, 1, panel_cyan());
         md_ink(9, 221, hint);
-        cv_oy = 0;
-        cv_blit(0, pass * 120u);
+        cv_blit(0, 0);
         ble_headphone_render_yield();
     }
+    memcpy(prior, next, sizeof next);
     ui.force = 0;
 }
 
@@ -344,8 +362,8 @@ static void wz_input(uint32_t pressed)
     unsigned count = wz_route == WZ_SESSION ? wz_actions_for(rows) :
         wz_route == WZ_OUTPUT ? 5 : wz_route == WZ_ALIGN ? 7 : wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS ? 3 : 2;
     wz_sel = row_turn(wz_sel < count ? wz_sel : 0, move, count);
-    ui.force = 1;
     if (!s && !ok) return;
+    ui.force = 1;
     switch (wz_route) {
     case WZ_DISPLAY:
         if (!wz_sel) wz_pref.dim = wz_dim = bt_step(wz_dim, s, ok, 2);
@@ -395,6 +413,7 @@ static void wz_draw(void)
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
     if (wz_route == WZ_SESSION) sig = str_hash(sig, wz_player_name(1));
+    sig ^= wz_sel * 2654435761u;
     if (btp.msg_t) btp.msg_t--;
     if (!ui.force && sig == wz_sig) return;
     wz_sig = sig;

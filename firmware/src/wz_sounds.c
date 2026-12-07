@@ -63,6 +63,7 @@ static struct {
     uint8_t track, role, open, preview, filter, known, applying, edited, action, manage, listen, committing;
     int16_t first;
     const char *notice;
+    uint8_t dirty;
 } so;
 static struct {
     uint32_t key, epoch, sent, since, stamp;
@@ -145,7 +146,8 @@ static void wz_sound_play(unsigned k, uint32_t key)
             so.list.key = PRE_NONE;
             so.sent = fm1_ms - 50;
         }
-        ui.force = 1;
+        if (so.open) so.dirty = 1;
+        else ui.force = 1;
     }
 }
 
@@ -193,7 +195,8 @@ static void so_fail(const char *msg)
     so.notice = msg;
     if (!so.open) ui_message(msg);
     so.action = so.applying = so.listen = 0;
-    ui.force = 1;
+    if (so.open) so.dirty = 1;
+    else ui.force = 1;
 }
 static void wz_sound_rx(const uint8_t *p, unsigned n)
 {
@@ -266,7 +269,7 @@ static void wz_sound_rx(const uint8_t *p, unsigned n)
         so.cursor = so.active;
         so_select(so.first);
     } else if (so.listen && so.list.key == so_key(so.cursor)) so_listen();
-    ui.force = 1;
+    so.dirty = 1;
 }
 
 static int wz_sound_grant(const uint8_t *p)
@@ -379,7 +382,7 @@ static void so_listen(void)
         if (m == DM_SMPL) senv_put(params, u ? upr_env(u) : 0u);
     }
     so.notice = wz_audition(params) ? 0 : !headphone_radio_has_media() ? "CONNECT BT HEADPHONES" : "BUSY / MISSING SAMPLE";
-    ui.force = 1;
+    so.dirty = 1;
 }
 
 static void so_choose(unsigned id, int turn)
@@ -389,7 +392,7 @@ static void so_choose(unsigned id, int turn)
     so.confirm = ui.pr.arm = 0;
     ++so.seq;
     so.sent = fm1_ms - 50;
-    ui.force = 1;
+    so.dirty = 1;
     if (!turn || so.manage) return;
     if (so.preview) so_listen();
     else if (so_available(id)) {
@@ -587,49 +590,68 @@ static int wz_sound_draw(void)
     unsigned edited = so.role == WS_EDIT ? so.edited : TSEL->pre_ed;
     unsigned id = so.cursor, sample = so_sample(id);
     uint32_t sig = id + own * 65537u + edited * 37u + so.action * 41u + so.applying * 71u;
-    if (!ui.force && ui.pr.sig == sig) return 1;
+    if (so.role == WS_EDIT && replica.fetching) sig ^= replica.offset * 16777619u;
+    if (!ui.force && !so.dirty && ui.pr.sig == sig) return 1;
     ui.pr.sig = sig;
-    ui.force = 0;
+    so.dirty = 0;
+    static uint32_t page, row[5], foot[3];
+    static uint16_t pos;
+    static uint8_t models[5];
     char number[16], name[9], tn[] = {'T', (char)('1' + so.track), 0};
     uint16_t ink = track_ink(so.track), accent = multicolour ? accents->secondary : C_INK;
     unsigned bank = sample ? so_set(id) : preset_bank_of(id) % PB_N;
     unsigned start = sample ? id - so_slot(id) : PRE_BANK_START[bank];
     unsigned count = sample ? smp_slot_count(bank) : PRE_BANK_START[bank + 1] - start;
-    cv_begin_at(240, 42, H_HEAD, C_BG);
-    md_label(6, 5, tn, ink);
-    md_ink(32, 5, sample ? "SAMPLE ONLY" : "SOUNDS");
-    const char *tag = so.manage ? "MANAGE" : so.preview ? "PREVIEW" : "LIVE";
-    cv_tab(232 - md_width(tag) - 6, 3, tag, so.preview ? accent : ink, C_BG);
-    if (so.known) {
-        md_label(6, 25, sample ? SMP_ALL_NAMES[bank] : N_PBANK[bank], accent);
-        fmt_int(number, count ? (int)(id - start + 1) : 0);
-        str_cpy(number + str_len(number), "/", 2);
-        fmt_int(number + str_len(number), (int)count);
-        md_ink(232 - md_width(number), 25, number);
+    unsigned header = bank | sample << 8 | so.manage << 9 | so.preview << 10 | so.known << 11 | count << 12;
+    if (ui.force || page != header || pos != id) {
+        if (ui.force || ((page ^ header) & 0xf00u)) cv_begin_at(240, 42, H_HEAD, C_BG);
+        else if (page != header) cv_begin_win(0, 25, 240, 10, H_HEAD, C_BG);
+        else cv_begin_win(152, 25, 80, 10, H_HEAD, C_BG);
+        page = header;
+        pos = id;
+        md_label(6, 5, tn, ink);
+        md_ink(32, 5, sample ? "SAMPLE ONLY" : "SOUNDS");
+        const char *tag = so.manage ? "MANAGE" : so.preview ? "PREVIEW" : "LIVE";
+        cv_tab(232 - md_width(tag) - 6, 3, tag, so.preview ? accent : ink, C_BG);
+        if (so.known) {
+            md_label(6, 25, sample ? SMP_ALL_NAMES[bank] : N_PBANK[bank], accent);
+            fmt_int(number, count ? (int)(id - start + 1) : 0);
+            str_cpy(number + str_len(number), "/", 2);
+            fmt_int(number + str_len(number), (int)count);
+            md_ink(232 - md_width(number), 25, number);
+        }
+        cv_blit(0, H_HEAD);
     }
-    cv_blit(0, H_HEAD);
     for (int i = -2; i <= 2; ++i) {
         unsigned r = id + i;
         int y = 58 + (i + 2) * PL_RH;
-        cv_begin_at(240, PL_RH, y, C_BG);
-        if (so.known && r >= start && r - start < count) {
+        unsigned j = i + 2, used = so.known && r >= start && r - start < count;
+        unsigned model = used ? so_model(r) : 255;
+        unsigned type = model < NMODELS && !so_available(r) ? NMODELS : model;
+        const char *label = used ? so_name(r, name) : "";
+        uint32_t key = used ? str_hash(2166136261u, label) ^ ((r - start) * 2u + (r == own)) : 0;
+        if (!ui.force && row[j] == key && models[j] == type) continue;
+        /* The centre band stays put while its text scrolls. Repaint the
+         * whole band only when entering or leaving an empty bank. */
+        if (ui.force || (!i && (!row[j] != !used))) cv_begin_at(240, PL_RH, y, C_BG);
+        else cv_begin_win(7, 5, models[j] == type ? 124 : 225, 10, y, C_BG);
+        row[j] = key;
+        models[j] = type;
+        if (used) {
             uint16_t c = i ? C_INK : C_BG;
             if (!i) cv_rect(3, 1, 234, PL_RH - 2, ink);
             if (r == own) cv_rect(7, 7, 6, 6, c);
             fmt_int(number, (int)(r - start + 1));
             md_label(18, 5, number, c);
-            md_label(51, 5, so_name(r, name), c);
-            unsigned model = so_model(r);
+            md_label(51, 5, label, c);
             if (model < NMODELS) {
-                const char *v = so_available(r) ? N_MODEL[model] : "LIMIT";
+                const char *v = type == NMODELS ? "LIMIT" : N_MODEL[model];
                 md_label(231 - md_width(v), 5, v, i ? accent : c);
             }
         }
         cv_blit(0, y);
     }
-    cv_begin_at(240, 82, 158, C_BG);
-    md_label(6, 5, edited ? "PLAYING *" : "PLAYING", ink);
-    md_ink(100, 5, so.known ? so_name(own, name) : "-");
+    const char *playing = so.known ? so_name(own, name) : "-";
     const char *status = so.notice ? so.notice : !so.known || so.listen ? "GETTING HOST SOUNDS" :
         so.action || so.applying ? "APPLYING..." : so.manage ? ui.pr.arm == 1 ? "SAVE AGAIN TO OVERWRITE" :
         ui.pr.arm == 2 ? "OCT- AGAIN TO DELETE" : "SAVE STORE / OCT- DELETE" :
@@ -640,10 +662,26 @@ static int wz_sound_draw(void)
         str_cpy(number + str_len(number), "%", 2);
         status = number;
     }
-    md_label(6, 24, status, accent);
-    md_ink(6, 44, so.manage ? "USER BANK" : so.preview ? "OCT+ APPLY / OCT- CANCEL" :
-           TSEL->p[P_MODEL] == DM_SMPL ? "EDIT PREVIEW / K4 SLOT" : "EDIT PREVIEW");
-    md_ink(6, 64, so.role == WS_EDIT ? "HOME BACK" : "SAVE MANAGE / HOME BACK");
-    cv_blit(0, 158);
+    const char *hint = so.manage ? "USER BANK" : so.preview ? "OCT+ APPLY / OCT- CANCEL" :
+        TSEL->p[P_MODEL] == DM_SMPL ? "EDIT PREVIEW / K4 SLOT" : "EDIT PREVIEW";
+    if (ui.force) cv_begin_at(240, 82, 158, C_BG);
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned y = !i ? 5 : i == 1 ? 24 : 44;
+        uint32_t key = str_hash(2166136261u, !i ? playing : i == 1 ? status : hint) ^ (!i ? edited : 0);
+        if (!ui.force && foot[i] == key) continue;
+        foot[i] = key;
+        if (!ui.force) cv_begin_win(0, y, 240, 10, 158, C_BG);
+        if (!i) {
+            md_label(6, 5, edited ? "PLAYING *" : "PLAYING", ink);
+            md_ink(100, 5, playing);
+        } else if (i == 1) md_label(6, 24, status, accent);
+        else md_ink(6, 44, hint);
+        if (!ui.force) cv_blit(0, 158);
+    }
+    if (ui.force) {
+        md_ink(6, 64, so.role == WS_EDIT ? "HOME BACK" : "SAVE MANAGE / HOME BACK");
+        cv_blit(0, 158);
+    }
+    ui.force = 0;
     return 1;
 }

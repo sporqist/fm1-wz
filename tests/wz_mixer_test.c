@@ -38,7 +38,10 @@ int main(void)
     assert(!host_blit_px);
     trk[6].peak = 30000;
     show();
-    assert(host_blit_px == 30 * 120);
+    assert(host_blit_px && host_blit_px <= 13 * 71);
+    master_meter.l = 21000;
+    show();
+    assert(host_blit_px && host_blit_px <= 102 * 8); /* no title or footer */
     device_turn(EN_K1, 1);
     assert(trk[0].p[P_LEVEL] == 58);
     int pan = trk[0].p[P_PAN];
