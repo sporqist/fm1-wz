@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#172124"><title>Historical study · FM-1 design review · Wanderzirkus</title>
+<style>
+:root{color-scheme:light dark;--background:#fffaf0;--foreground:#192728;--muted-foreground:#475b59;--muted:#e4e6d9;--border:#b8c5ba;--viz-series-1:#286b61;--font-size-base:16px;font:100%/1.53 "DM Sans",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--background:#172124;--foreground:#f6f2e7;--muted-foreground:#bdc9c4;--muted:#303f40;--border:#4d6261;--viz-series-1:#8ed2bc}}
+*{box-sizing:border-box}body{margin:0;color:var(--foreground);background:var(--background)}main{max-width:740px;margin:auto;padding:clamp(16px,5vw,36px)}p,h1,h2,h3{margin:0}.review-heading{display:grid;gap:12px}.lead{font-size:clamp(1.16rem,3vw,1.43rem);line-height:1.4;max-width:46ch}h1{font-size:clamp(2rem,7vw,3.8rem);letter-spacing:-.055em;line-height:1.05}h2{font-size:clamp(1.5rem,5vw,2.1rem);letter-spacing:-.035em;line-height:1.15}h3{font-size:1.08rem}.text-muted{color:var(--muted-foreground)}.text-small{font-size:.87rem}.chapter,footer{border-top:1px solid var(--border);padding-block:1.5rem .3rem;scroll-margin-block:1rem}.viz-row{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}nav a,.btn,select{display:inline-flex;align-items:center;min-height:44px;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:8px;padding:.4em .8em;line-height:1.25;font:inherit;cursor:pointer}nav a{text-decoration:none}a{color:var(--viz-series-1)}.btn[aria-pressed=true],.btn-primary{background:var(--foreground);color:var(--background);border-color:var(--foreground)}select,input{font:inherit;accent-color:var(--viz-series-1)}input[type=range]{width:100%;margin:0;min-height:36px}.form-label select{display:block;margin-top:.3em}footer p{margin-bottom:1em}.progress{height:8px;background:var(--muted);border-radius:3px;overflow:hidden}.progress-bar{height:100%;background:var(--viz-series-1)}.traffic{display:grid;gap:6px;margin:.6em 0}.traffic>div{display:grid;grid-template-columns:6.4em 1fr 2.5em;gap:.5em;align-items:center}.traffic meter{width:100%;height:1em;accent-color:var(--viz-series-1)}.traffic b{text-align:right}
+.folio-teaser{display:grid;gap:.45rem;color:var(--foreground);text-decoration:none;padding-block:.3rem .6rem}.folio-teaser strong{text-decoration:underline;text-underline-offset:.2em;color:var(--viz-series-1)}
+</style><noscript><style>.scope,.viz-controls,.viz-row:has(button),.rack,.step-axis{display:none!important}</style></noscript></head><body><main>
+<div id="fm1-review">
+  <header class="review-heading" id="current-direction">
+    <p class="text-small text-muted">Wanderzirkus · Historical design study · 7 December 2026</p>
+    <h1>FM-1 design review</h1>
+    <p class="lead">Put any synth on any track. Keep a kick dry, let a snare ring in a short room, and play two patches from the same bass engine with different echoes.</p>
+    <p><strong>The sequencer.</strong> The synthesis-only design calls for four or eight interchangeable tracks, each with its own sequence, patch, delay, reverb and other effects. Eight fits the current panel and gives each player four tracks in Split. The final count depends on how the full mix runs with Wi-Fi and both Bluetooth headsets active.</p>
+    <p><strong>The shared project.</strong> Saving on either FM-1, reopening and joining mid-song are basic requirements. Track assignments, effects, locks and recorded performances travel with the project. WZ26-WIFI already pairs from the panel and plays local headphone audio. The new voices and shared patch format are design work.</p>
+    <p><strong>Every parameter leaves a visible trace.</strong> In the proposed instrument, snare-wire damping shortens the fine ripples around a hit. Delay time spaces the echoes, feedback determines how many persist, and a step lock can change that picture for one hit. A partner’s edit drives the same response as a turn on your own panel.</p>
+    <p><strong>What changed through play.</strong> The old bass lantern lost the gesture as soon as the player lifted a finger. In Undertow, try two sweeps that end equally bright, one opening early and one late. The water keeps moving, but you can still see which note you played.</p>
+    <a class="folio-teaser" href="directions/?direction=tidal&amp;page=synth"><strong>Play Undertow and compare the earlier drawing →</strong></a>
+    <p><strong>Multiplayer.</strong> In the harbour study, the current drifts while the guest waits. After the simulated join, both flags follow the musical beat. Stop the loop to see the flags hold as the water carries on. Measuring the display and both headphone streams together is still ahead on hardware.</p>
+    <a class="folio-teaser" href="directions/?direction=tidal&amp;page=link"><strong>Try the two-player harbour →</strong></a>
+    <div class="viz-row"><a href="directions/">Browse all six directions</a><a href="directions/?view=ratings#study-ratings">Read the previous round’s 36 ratings</a></div>
+  </header>
+  <nav class="viz-row" aria-label="Jump to a section"><a href="#voices">Sound</a><a href="#project">Patches &amp; panel</a><a href="#wifi">Multiplayer</a><a href="#space">Space &amp; build</a></nav>
+  <section class="chapter" id="voices" aria-labelledby="fm1-sound-title">
+    <div><div class="text-small text-muted">Proposed instruments · browser sound sketches</div><h2 id="fm1-sound-title">Two instruments to build first</h2></div>
+    <p><strong>Percussion.</strong> Strike a body that can keep ringing between hits. Give the click and noise separate controls. A kick should cut through on the little speaker, a tom should change from centre to rim, and ghost notes should excite the snare wires more gently than accents. For a hi-hat, try a separate choke so a pedal can close a ringing sound.</p>
+    <p><strong>Melodic synth.</strong> Start with held notes, glide, and independent envelopes for brightness and level. The same voice should play a bass that slides without restarting, a bell that darkens as it rings, and a chord that releases under the next fill.</p>
+    <p class="text-muted">These two short phrases illustrate the sound direction.</p>
+    <div class="viz-row" aria-label="Choose a sound">
+      <button class="btn" type="button" data-voice="snare" aria-pressed="true">Snare roll</button>
+      <button class="btn" type="button" data-voice="bass" aria-pressed="false">Legato bass</button>
+    </div>
+    <div>
+      <div class="voice-chain" id="fm1-chain">Strike → resonant head → rattling wires</div>
+      <svg class="scope" role="img" aria-labelledby="fm1-wave-name" viewBox="0 0 640 100" preserveAspectRatio="none">
+        <title id="fm1-wave-name">Amplitude of the synthesized snare roll over time</title>
+        <path class="scope-grid" d="M0 50H640 M128 4V96 M256 4V96 M384 4V96 M512 4V96"></path>
+        <path id="fm1-wave" class="wave" d=""></path>
+      </svg>
+      <div class="ends text-small text-muted"><span>Amplitude over time</span><span class="tabular-nums">1.2 s</span></div>
+    </div>
+    <div>
+      <label class="form-label" for="fm1-decay"><span id="fm1-knob">Wire decay</span> <output id="fm1-setting" class="tabular-nums">100 ms</output></label>
+      <input class="form-range" type="range" min="40" max="220" step="10" value="100" id="fm1-decay">
+    </div>
+    <div class="viz-row"><button type="button" class="btn btn-primary" id="fm1-play">Play snare roll</button><span id="fm1-audio-notice" class="text-small text-muted" role="status"></span></div>
+    <div class="listen" id="fm1-listen">Listen for soft ghost notes giving way to a harder strike while the wires are still ringing.</div>
+    <details><summary>What is already in the firmware?</summary><div class="detail-body">WZ26-WIFI includes the LAYER kick, tom and snare patches, a modal drum head, two-operator FM, a gated ACID bass and samples. These two sound sketches illustrate the synthesis-only redesign.</div></details>
+    <details open><summary>Ideas from other FM-1 firmwares</summary><div class="detail-body"><dl>
+      <dt>SLOOP 3</dt><dd>Give the drum’s pitched body, click and noise independent controls.</dd>
+      <dt>Ravel</dt><dd>Change the exciter while keeping the same resonant body. Each patch can expose its own four macros.</dd>
+      <dt>Melodee</dt><dd>Audition a revision, compare it against the groove, then publish it on a beat.</dd>
+      <dt>Oscillator research</dt><dd>Audition a movable formant for a vowel-like lead. Blending adjacent harmonics improved one fixed-point test near 440 Hz, but the highest tested note pushed the formant above Nyquist. Bound the resonance by pitch and compare at matched loudness.</dd>
+    </dl></div></details>
+  </section>
+
+  <section class="chapter" id="project" aria-labelledby="fm1-project-title" >
+    <div><div class="text-small text-muted">Proposed project and panel</div><h2 id="fm1-project-title">One decay control, three musical uses</h2></div>
+    <p>Give each patch and parameter a permanent identity. Turning Wire Decay edits a patch, holding step 9 edits just that hit, and recording the turn writes automation. On either panel the player should see which of those three things will change.</p>
+    <p>Keep four named macros under the fingers. Try <em>Body, Strike, Wires, Space</em> on snare. Audition privately, compare with the current groove, then commit the revision on a beat. An ordinary edit to a patch used by two tracks makes a new copy for the edited track. Editing both is an explicit choice.</p>
+    <div class="viz-row" aria-label="Choose edit scope">
+      <button class="btn" data-scope="patch" type="button" aria-pressed="true">Patch</button>
+      <button class="btn" data-scope="step" type="button" aria-pressed="false">Step lock</button>
+      <button class="btn" data-scope="motion" type="button" aria-pressed="false">Motion</button>
+    </div>
+    <div>
+      <div class="ends"><span>Track 2 · snare</span><span class="text-small text-muted">Wire decay per hit</span></div>
+      <div class="rack" role="img" id="fm1-grid" aria-label="Eight snare hits across sixteen steps"></div>
+      <div class="step-axis text-small text-muted"><span>1</span><span>5</span><span>9</span><span>13</span></div>
+    </div>
+    <div class="summary" aria-live="polite"><h3 id="fm1-gesture">Turn Decay on EDIT</h3><div id="fm1-object">All eight hits inherit 160 ms from the track’s patch.</div></div>
+    <details open><summary>What reaches the other FM-1?</summary><div class="detail-body" id="fm1-command">The patch ID, wire-decay parameter and value. The host checks the revision and schedules the accepted edit on both units.</div></details>
+    <details open><summary>How small could a patch be?</summary><div class="detail-body">Use a deterministic CBOR encoding for saved patches, permanent parameter IDs, and versioned defaults and macro curves. One test snare with four overrides and two modulation routes took 27 bytes for its patch body. Decoder code, the project manifest and network headers cost extra. Both players can refer to an agreed patch by ID during a performance.</div></details>
+    <details><summary>What survives Save As?</summary><div class="detail-body">Both units can save the project with its patch revisions, assignments, patterns, locks, motion and mix. Headphone bonds, monitor volume, panel cursor and private auditions stay on each FM-1.</div></details>
+    <details open><summary>What makes a replay deterministic?</summary><div class="detail-body">Record event order, effective musical time, random seeds and engine revision. Compare stereo audio from the same starting state before local output processing. Today a busy unit can independently shed a voice. A running join also needs a rule for held notes and ringing tails.</div></details>
+  </section>
+
+  <section class="chapter" id="wifi" aria-labelledby="fm1-link-title" >
+    <div><div class="text-small text-muted">Working build · WZ26-WIFI</div><h2 id="fm1-link-title">Two players, two local mixes</h2></div>
+    <p>Keep the current panel pairing and three play modes. In Shared and Split, the host would order musical changes, such as a hit on step 9 or a new snare patch, at an agreed tick. A returning player would fetch missing objects, verify the project revision and join on a bar. Each musician keeps their own page, audition and monitor level.</p>
+    <div class="pair-graphic">
+      <div class="pair-unit"><svg viewBox="0 0 144 77" class="unit-art" aria-hidden="true"><use href="#fm1-instrument"></use></svg><strong>Host FM-1</strong><span class="text-small">Local A2DP headset</span></div>
+      <div class="radio-path" aria-hidden="true">↔</div>
+      <div class="pair-unit"><svg viewBox="0 0 144 77" class="unit-art" aria-hidden="true"><use href="#fm1-instrument"></use></svg><strong>Join FM-1</strong><span class="text-small">Local A2DP headset</span></div>
+    </div>
+    <div class="pair-caption">Direct WPA2 Wi-Fi carries session data. Each FM-1 synthesizes its own 44.1 kHz stereo output.</div>
+    <div class="viz-controls"><label class="form-label" for="fm1-mode">Session mode<select class="form-select" id="fm1-mode"><option value="shared">Shared</option><option value="split">Split</option><option value="time">Time Sync</option></select></label></div>
+    <div id="fm1-mode-info" aria-live="polite">Either panel edits all eight tracks of one project.</div>
+    <details open><summary>Joining a running project</summary><div class="detail-body">
+      <div>One arranged test project · lossless host model</div>
+      <div class="traffic" aria-label="Data replies per join">
+        <div><span>Current</span><meter min="0" max="293" value="293" aria-label="Current, 293 replies"></meter><b>293</b></div>
+        <div><span>Wider literals</span><meter min="0" max="293" value="73" aria-label="Wider literals, 73 replies"></meter><b>73</b></div>
+        <div><span>Packed</span><meter min="0" max="293" value="24" aria-label="Packed, 24 replies"></meter><b>24</b></div>
+      </div>
+      <dl><dt>Current · 293 replies</dt><dd>4,631 application bytes.</dd><dt>Wider literals · 73 replies</dt><dd>8,851 bytes. Larger messages carried more empty data.</dd><dt>Packed prototype · 24 replies</dt><dd>2,821 bytes. Every decoded page matched. On-device join time remains unmeasured.</dd></dl>
+    </div></details>
+    <details><summary>Pairing and radio tests</summary><div class="detail-body">Today the guest enters 16 hex digits with K1 and OCT+. The panel proposal maps 0–F to the 16 white keys. Host tests passed for pairing, outages and independent headset reconnects. Physical Wi-Fi with two streaming headsets still needs timing and dropout measurements. Connectionless Wi-Fi remains a bench experiment. Keep direct WPA2 as the baseline while measuring loss, timing and coexistence on two units.</div></details>
+  </section>
+
+  <section class="chapter" id="space" aria-labelledby="fm1-space-title" >
+    <div><div class="text-small text-muted">Measured · linked WZ26-WIFI image</div><h2 id="fm1-space-title">Where the next voices could fit</h2></div>
+    <div class="capacity">
+      <div><div class="ends"><span>Application flash</span><strong>44,896 B free</strong></div><div class="progress" role="meter" aria-label="Application flash used" aria-valuenow="536668" aria-valuemin="0" aria-valuemax="581564"><div class="progress-bar" style="width:92.28%"></div></div><span class="text-small text-muted">536,668 B in the current application</span></div>
+      <div><div class="ends"><span>Static RAM</span><strong>4,524 B free</strong></div><div class="progress" role="meter" aria-label="Static RAM used, excluding reserve" aria-valuenow="89636" aria-valuemin="0" aria-valuemax="94160"><div class="progress-bar" style="width:95.20%"></div></div><span class="text-small text-muted">89,636 B used · 4,144 B reserved separately</span></div>
+      <div><div class="ends"><span>Buffer pool</span><strong>4,304 B free</strong></div><div class="progress" role="meter" aria-label="Buffer pool used, excluding reserve" aria-valuenow="331568" aria-valuemin="0" aria-valuemax="335872"><div class="progress-bar" style="width:98.72%"></div></div><span class="text-small text-muted">331,568 B used · 8,192 B reserved separately</span></div>
+    </div>
+    <details open><summary>What could synthesis-only reclaim?</summary><div class="detail-body"><dl>
+      <dt>66,035 B of flash</dt><dd>Seven factory-sample objects in today’s ELF. New instruments would spend part of this space.</dd>
+      <dt>7,808 B of static RAM</dt><dd>Removing sample-layer and playback fields from eight tracks in a compiler layout experiment.</dd>
+      <dt>8,340 B of buffer pool</dt><dd>An isolated relink removed the offline hit preview. Replacement envelope graphics have their own cost.</dd>
+    </dl></div></details>
+    <details open><summary>Why the slicer is large</summary><div class="detail-body">Its 65,536-byte buffer records the live mix for slicing and Perform loops. Synthesized audio also uses that space when players loop it. Shortening the buffer would trade away loop length or concurrent slices.</div></details>
+    <details open><summary>Build pipeline</summary><div class="detail-body">A Wi-Fi link-time optimization trial saved 1,664 flash bytes. The target uses JieLi’s pinned PI32v2 Clang 4.0.1 fork. Add WZ26-WIFI to the reproducible-build check and track flash, both RAM regions and worst render time for each new voice.</div></details>
+  </section>
+  <footer><p><strong>The first build I’d judge by ear.</strong> One player rolls from a ghost note into a snare accent. The other holds a sliding bass and locks a brighter tone to one step. Save on the guest, reopen on the host, and compare the project and pre-headphone audio from the same start. Then measure missed audio deadlines and dropouts with both headsets streaming.</p><a href="./">Play the current firmwares</a></footer>
+  <svg width="0" height="0" aria-hidden="true" class="silhouette-def"><defs><g id="fm1-instrument">
+    <rect x="3" y="6" width="138" height="66" rx="6" class="instrument-shell"></rect>
+    <rect x="36" y="12" width="29" height="28" rx="2" class="instrument-screen"></rect>
+    <path d="M39 28h3l2-4 3 8 4-14 3 13 3-7 2 4h3" class="instrument-trace"></path>
+    <g class="instrument-dials"><circle cx="13" cy="18" r="3.5"></circle><circle cx="24" cy="18" r="3.5"></circle><circle cx="13" cy="31" r="3.5"></circle><circle cx="24" cy="31" r="3.5"></circle><circle cx="77" cy="19" r="4"></circle><circle cx="93" cy="19" r="4"></circle><circle cx="109" cy="19" r="4"></circle><circle cx="125" cy="19" r="4"></circle></g>
+    <path d="M74 32h53m-53 5h53" class="instrument-edge"></path>
+    <rect x="8" y="46" width="128" height="20" rx="1" class="instrument-shell"></rect>
+    <path class="instrument-edge" d="M16 46v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20m8-20v20"></path>
+    <path d="M16 46v11m8-11v11m16-11v11m8-11v11m8-11v11m16-11v11m8-11v11m16-11v11m8-11v11m8-11v11m16-11v11" class="accidental"></path>
+  </g></defs></svg>
+</div>
+<style>
+  #fm1-review {display:grid;gap:calc(var(--font-size-base) * .85);color:var(--foreground);min-width:0}
+
+  #fm1-review .chapter {display:grid;gap:calc(var(--font-size-base) * .85);min-width:0}
+  #fm1-review [hidden] {display:none!important}
+  #fm1-review strong,#fm1-review dt {font-weight:500}
+  #fm1-review .ends {display:flex;align-items:baseline;justify-content:space-between;gap:.45em;flex-wrap:wrap}
+  #fm1-review .scope {height:95px;width:100%;display:block}
+  #fm1-review .scope-grid {fill:none;stroke:var(--border);stroke-width:1;vector-effect:non-scaling-stroke}
+  #fm1-review .wave {fill:var(--viz-series-1);stroke:none}
+  #fm1-review .voice-chain {font-weight:500}
+  #fm1-review .rack,#fm1-review .step-axis {display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px}
+  #fm1-review .rack {height:68px;margin-top:.5em;align-items:end}
+  #fm1-review .cell {display:grid;height:100%;align-items:end;background:var(--muted)}
+  #fm1-review .hit {background:var(--viz-series-1);transition:height .18s ease}
+  #fm1-review .cell.lock .hit {background:repeating-linear-gradient(45deg,var(--viz-series-1) 0 4px,var(--muted) 4px 5px)}
+  #fm1-review .step-axis span {grid-column:span 4}
+  #fm1-review .summary,#fm1-review .capacity,#fm1-review .capacity>div,#fm1-review .detail-body {display:grid;gap:.35em}
+  #fm1-review .capacity {gap:1em}
+  #fm1-review details {border-top:1px solid var(--border)}
+  #fm1-review summary {cursor:pointer;padding-block:.65em;font-weight:500}
+  #fm1-review .detail-body {padding-block:0 .5em}
+  #fm1-review dl {display:grid;gap:.22em;margin:0}
+  #fm1-review dt:not(:first-child) {margin-top:.4em}
+  #fm1-review dd {margin:0;color:var(--muted-foreground)}
+  #fm1-review .pair-graphic {display:grid;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr);align-items:center;text-align:center;gap:3px}
+  #fm1-review .pair-unit {display:grid;justify-items:center;gap:.12em}
+  #fm1-review .unit-art {width:100%;max-width:170px;height:auto;display:block}
+  #fm1-review .instrument-shell {fill:var(--background);stroke:var(--foreground);stroke-width:1.2}
+  #fm1-review .instrument-screen {fill:var(--muted);stroke:var(--foreground);stroke-width:1}
+  #fm1-review .instrument-trace {fill:none;stroke:var(--viz-series-1);stroke-width:1.7}
+  #fm1-review .instrument-dials {fill:var(--muted);stroke:var(--foreground);stroke-width:1}
+  #fm1-review .instrument-edge {fill:none;stroke:var(--foreground);stroke-width:.8}
+  #fm1-review .accidental {stroke:var(--foreground);stroke-width:4}
+  #fm1-review .silhouette-def {position:absolute;pointer-events:none}
+  @media (pointer:coarse) {#fm1-review summary {min-height:44px}}
+  @media (prefers-reduced-motion:reduce) {#fm1-review .hit {transition:none}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById('fm1-review');
+  const byId = id => root.querySelector('#fm1-' + id);
+  const all = selector => Array.from(root.querySelectorAll(selector));
+  const scopes = {
+    patch: ['Turn Decay on EDIT','All eight hits inherit 160 ms from the track’s patch.',
+      'The patch ID, wire-decay parameter and value. The host checks the revision and schedules the accepted edit on both units.'],
+    step: ['Hold step 9 and turn Decay','Step 9 rings for 160 ms. The other seven hits keep the 70 ms patch setting.',
+      'The pattern, track, step and parameter identify one override. Replaying a duplicate message leaves the same value on step 9.'],
+    motion: ['Arm REC and sweep Decay','A recorded sweep opens the wire tail from 40 to 180 ms over the bar.',
+      'Ordered automation points carry the parameter, value and musical time. Both units replay the lane over the original patch.']
+  };
+  const modes = {
+    shared:'Either panel edits all eight tracks of one project.',
+    split:'Each panel controls four tracks. Both units render all eight tracks of the shared project.',
+    time:'The host shares tempo and transport. Each unit plays its own project and local patches.'
+  };
+  const voices = {
+    snare:['Strike → resonant head → rattling wires','Wire decay','Play snare roll',
+      'Listen for soft ghost notes giving way to a harder strike while the wires are still ringing.'],
+    bass:['Held key → phase modulation → resonant filter','Amp release','Play bass phrase',
+      'Listen for the slide between held notes, then the release after the key lifts. A second attack starts the next phrase.']
+  };
+  const initial = {voice:'snare',scope:'patch',mode:'shared',snare:100,bass:100};
+  let state = {...initial};
+  const rate=24000, frames=Math.round(rate*1.2), tau=2*Math.PI;
+  const width=320;
+  const snareHits=[[.02,.37],[.18,.52],[.33,.68],[.49,.44],[.65,.85],[.82,1]];
+  const notes=[[.025,110],[.20,138.59],[.38,164.81],[.55,0],[.68,123.47],[.85,98],[.99,0]];
+  let samples=null, lastSoundKey='', context=null, source=null, playGeneration=0, pendingDraw=0;
+  function synthesize(voice,seconds) {
+    const pcm=new Float32Array(frames);
+    if (voice==='snare') {
+      for (let h=0;h<snareHits.length;h++) {
+        const [start,force]=snareHits[h], offset=Math.round(start*rate);
+        let rng=(17317+h*2197)>>>0, low=0;
+        const noiseRatio=Math.exp(-1/(rate*seconds)), shellRatio=Math.exp(-1/(rate*(.049+.037*force)));
+        let wire=1, shell=1, transient=1, phase=0, bend=32*force;
+        const strikeRate=Math.exp(-1/(rate*.004)), bendRate=Math.exp(-1/(rate*.027));
+        for(let i=offset;i<frames;i++) {
+          rng^=rng<<13; rng^=rng>>>17; rng^=rng<<5;
+          const white=(rng>>>0)/2147483648-1;
+          low+=.35*(white-low);
+          const bright=white-low;
+          phase+=tau*(179+bend)/rate;
+          const body=Math.sin(phase)+.40*Math.sin(phase*1.59);
+          pcm[i]+=force*(.26*body*shell + (.17+.31*force)*bright*wire*(.74+.26*Math.abs(body))+.13*white*transient);
+          shell*=shellRatio; wire*=noiseRatio; transient*=strikeRate; bend*=bendRate;
+        }
+      }
+    } else {
+      let idx=0, hz=110, target=110, phase=0, gate=0, amp=0, timbre=0, low=0, band=0;
+      const release=Math.exp(-1/(rate*seconds)), glide=1-Math.exp(-1/(rate*.035)), toneRate=Math.exp(-1/(rate*.16));
+      for(let i=0;i<frames;i++) {
+        if (idx<notes.length && i>=Math.round(notes[idx][0]*rate)) {
+          const note=notes[idx++][1];
+          if (note && !gate) { timbre=1; hz=note; }
+          gate=note ? 1 : 0;
+          if(note) target=note;
+        }
+        hz+=(target-hz)*glide; phase+=tau*hz/rate;
+        amp=gate ? amp+.006*(.76-amp) : amp*release;
+        const osc=Math.sin(phase+(.35+2.5*timbre)*Math.sin(2*phase));
+        const f=2*Math.sin(Math.PI*(420+1280*timbre)/rate);
+        low+=f*band; band+=f*(osc-low-.9*band);
+        pcm[i]=.53*amp*Math.tanh(1.7*low); timbre*=toneRate;
+      }
+    }
+    for(let i=0;i<frames;i++) {
+      pcm[i]=Math.max(-.9,Math.min(.9,pcm[i]))*Math.min(1,(frames-1-i)/180);
+    }
+    return pcm;
+  }
+  function drawSound() {
+    pendingDraw=0;
+    const key=state.voice+state[state.voice];
+    if(key===lastSoundKey) return;
+    lastSoundKey=key;
+    samples=synthesize(state.voice,state[state.voice]/1000);
+    const top=[], bottom=[];
+    for(let x=0;x<width;x++) {
+      let hi=0,lo=0;
+      for(let j=Math.floor(x*frames/width),end=Math.floor((x+1)*frames/width);j<end;j++) {
+        hi=Math.max(hi,samples[j]); lo=Math.min(lo,samples[j]);
+      }
+      top.push((2*x+1)+' '+(50-52*hi).toFixed(2));
+      bottom.push((2*x+1)+' '+(50-52*lo).toFixed(2));
+    }
+    byId('wave').setAttribute('d','M'+top.join(' L')+' L'+bottom.reverse().join(' L')+' Z');
+    byId('wave-name').textContent='Amplitude of the '+(state.voice==='snare'?'snare roll':'bass phrase')+' over 1.2 seconds, '+state[state.voice]+' ms '+voices[state.voice][1].toLowerCase();
+  }
+  function stopSound() {
+    playGeneration++;
+    if(source) { source.onended=null; try { source.stop(); } catch (_) {} source.disconnect(); source=null; }
+    byId('play').textContent=voices[state.voice][2];
+  }
+  async function audition() {
+    if(source) { stopSound(); return; }
+    const generation=++playGeneration;
+    byId('audio-notice').textContent='';
+    try {
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!Audio) throw new Error('audio unavailable');
+      if(!context) context=new Audio();
+      await context.resume();
+      if(generation!==playGeneration) return;
+      drawSound();
+      const buffer=context.createBuffer(1,frames,rate); buffer.getChannelData(0).set(samples);
+      source=context.createBufferSource(); source.buffer=buffer; source.connect(context.destination);
+      source.onended=()=>{if(generation===playGeneration) stopSound();};
+      source.start(); byId('play').textContent='Stop preview';
+    } catch (_) {
+      stopSound(); byId('audio-notice').textContent='Playback is unavailable here. The waveform shows the same phrase.';
+    }
+  }
+  function renderProject() {
+    const values=state.scope==='patch'?Array(8).fill(160):state.scope==='step'?[70,70,70,70,160,70,70,70]:[40,60,80,100,120,140,160,180];
+    const grid=byId('grid'); grid.replaceChildren();
+    for(let i=0;i<16;i++) {
+      const cell=document.createElement('span'); cell.className='cell';
+      if(i%2===0) {
+        const hit=document.createElement('span'); hit.className='hit'; hit.style.height=(values[i/2]/2)+'%'; cell.append(hit);
+      }
+      if(state.scope==='step' && i===8) cell.classList.add('lock');
+      grid.append(cell);
+    }
+    grid.setAttribute('aria-label','Sixteen-step bar. Hits on odd steps have wire decays in milliseconds of '+values.join(', ')+'.');
+    const [gesture,object,command]=scopes[state.scope];
+    byId('gesture').textContent=gesture; byId('object').textContent=object; byId('command').textContent=command;
+  }
+  function render() {
+    for(const group of ['voice','scope']) {
+      all('[data-'+group+']').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[group]===state[group])));
+    }
+    const data=voices[state.voice];
+    byId('chain').textContent=data[0]; byId('knob').textContent=data[1];
+    byId('decay').value=String(state[state.voice]); byId('setting').textContent=state[state.voice]+' ms';
+    byId('play').textContent=source?'Stop preview':data[2]; byId('listen').textContent=data[3];
+    byId('mode').value=state.mode; byId('mode-info').textContent=modes[state.mode];
+    renderProject(); drawSound();
+  }
+  for(const key of ['voice','scope']) all('[data-'+key+']').forEach(b=>b.addEventListener('click',()=>{
+    if(state[key]===b.dataset[key]) return;
+    stopSound(); byId('audio-notice').textContent=''; state[key]=b.dataset[key]; render();
+  }));
+  byId('mode').addEventListener('change',e=>{state.mode=e.target.value;byId('mode-info').textContent=modes[state.mode];});
+  byId('decay').addEventListener('input',e=>{
+    stopSound(); state[state.voice]=Number(e.target.value); byId('setting').textContent=e.target.value+' ms';
+    if(!pendingDraw) pendingDraw=requestAnimationFrame(drawSound);
+  });
+  byId('play').addEventListener('click',audition);
+  window.addEventListener('pagehide',stopSound);
+  render();
+})();
+</script>
+</main></body></html>

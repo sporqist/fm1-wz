@@ -1,0 +1,20 @@
+[
+  {
+    "id": "felucca", "name": "Felucca · 1.8.4", "description": "Hügelton Instruments · Four-operator FM synthesizer.",
+    "guide": "Hold a few notes together, then turn PRESETS to try another patch.",
+    "source": "https://github.com/hugelton/Felucca", "url": "https://thefirmwarehub.com/fw/felucca-1.8.4.fwsc",
+    "sha256": "fdc33af18a8af69a5c4a490afe94e116a5b486608ebb0a17ecb6e539ee3c4ebe", "demo": "chord"
+  },
+  {
+    "id": "ravel", "name": "Ravel · 1.48.0", "description": "De-Pattern · Eight tracks with synth engines, struck percussion and cross-track modulation.",
+    "guide": "Explore Ravel’s sound engines from the panel. Its source page includes the playing guide.",
+    "source": "https://github.com/De-Pattern/Ravel_FM1", "url": "https://thefirmwarehub.com/fw/ravel-1.48.0.fwsc",
+    "sha256": "5bde5995649f0d0fd4eade6f88d2c880c99284fcbbcb0bc6360e2502a9fead90", "demo": "chord"
+  },
+  {
+    "id": "melodee", "name": "Melodee · 1.6.1", "description": "keremimo · Melodic synthesizer with phase distortion, FM and microtonal scales.",
+    "guide": "Play the keys to audition the starting patch. Open the firmware source below for the full manual.",
+    "source": "https://github.com/keremimo/melodee", "url": "https://thefirmwarehub.com/fw/melodee-1.6.1.fwsc",
+    "sha256": "8555dc54670a9e39b352e228cf5fb5ecc877fc2b702f19631f155dd85e58ba66", "demo": "chord"
+  }
+]

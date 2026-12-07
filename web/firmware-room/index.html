@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172124">
+  <title>FM-1 · Firmware Room</title>
+  <link rel="stylesheet" href="room.css">
+</head>
+<body>
+  <header><span class="mark">FM-1</span><h1>Firmware Room</h1><!-- design-review --></header>
+  <main>
+    <section class="library" aria-label="Firmware library">
+      <div class="picker"><label for="firmware">Firmware</label><select id="firmware" disabled></select></div>
+      <label class="file">Open .fwsc<input type="file" id="file" accept=".fwsc"></label>
+      <p id="description"></p>
+    </section>
+    <section class="instrument" aria-label="Virtual FM-1">
+      <div class="deck">
+        <div class="display">
+          <div class="screen"><canvas id="lcd" width="240" height="240" aria-label="Live firmware LCD"></canvas>
+            <div class="cover" id="cover"><b>FM-1</b><span>POWER OFF</span></div></div>
+          <div class="monitor"><span id="state" role="status">Loading library</span><meter id="level" aria-label="Audio output level" min="0" max="1" value="0"></meter></div>
+        </div>
+        <div class="controls">
+          <div class="transport"><button type="button" class="primary" id="power" disabled>Start firmware</button><button type="button" id="pause" hidden>Pause</button></div>
+          <label class="audition" id="demo-option" hidden><input type="checkbox" id="demo" checked> Play a short demo at startup</label>
+          <div class="knob-head"><label for="encoder">Encoder</label><span>Turn</span></div>
+          <div class="encoders"><select id="encoder" aria-label="Panel encoder"></select><button id="minus" aria-label="Turn encoder counterclockwise">−</button><button id="plus" aria-label="Turn encoder clockwise">+</button></div>
+          <label class="master">Master <input aria-label="Master volume" id="master" type="range" min="0" max="1023" value="760"></label>
+          <div class="buttons" id="buttons" aria-label="Panel buttons"></div>
+        </div>
+      </div>
+      <div class="keys" id="keys" aria-label="27 note keys"></div>
+    </section>
+    <p id="guide"></p>
+    <details><summary>Controls and virtual hardware</summary>
+      <p>Hold keys and panel buttons with touch or mouse. On a keyboard, Z/X/C play F3/G3/A3. Space is PLAY, Esc is HOME, and the up/down arrows turn the selected encoder.</p>
+      <p>Each launch starts with fresh virtual flash. Pause keeps the current instrument. Powering off, picking a different package or closing the page discards this run. Files you open stay on this device.</p>
+      <p>Sound plays through your browser’s selected output. The VM models one FM-1. Wi-Fi pairing and the instrument’s Bluetooth headphone link need separate testing.</p>
+      <p><a id="source" href="https://github.com/sporqist/fm1-wz">Firmware source</a> · <a href="https://github.com/joakimeriksson/fm1-emu/tree/badaa012777a7d395c7af4a254abedffe622556c">Emulator source</a> · <a href="notices/">Licences</a></p>
+    </details>
+  </main>
+  <script type="module" src="room.js"></script>
+</body>
+</html>
