@@ -42,13 +42,22 @@ typedef struct {
     uint8_t ext;                                    /* the leader follows an external clock (CLK USB / TRS / BLE): its
                                                      * transport and advance are the clock's (fml_adv) */
     uint8_t wait;                                   /* .. started, no pulse yet: not announced as playing */
-    uint32_t snap_t, snap_beats;                    /* .. its last pulse: heard at snap_t, at snap_beats (the clock's
-                                                     * grid: between pulses its sequencer runs ahead and waits) */
+    /* fml_init resets these timestamps on every role change. */
+    union {
+        struct {                                    /* leader */
+            uint32_t snap_t, snap_beats;            /* last external pulse on the clock's grid */
+            uint32_t pong_t0, pong_t;               /* PING's send and receive ticks */
+        };
+        struct {                                    /* follower */
+            uint32_t state_rx, time_rx;             /* local arrival ticks of last accepted STATE and TIME */
+            uint32_t ping_sent, time_sent;          /* original PING and TIME ticks, in each sender's clock */
+        };
+    };
     uint8_t catchup;                                /* the follower started late (FML_LATE): catching up */
     uint8_t seen;                                   /* an FM-Link message came, the last at seen_at */
     uint32_t seen_at;
     uint8_t timers_on, ping_n, pong_due, pong_n;
-    uint32_t next_hello, next_ping, next_state, pong_t0, pong_t, rnd;
+    uint32_t next_hello, next_ping, next_state, rnd;
     int32_t win_up[FML_WIN], win_down[FML_WIN];    /* the follower's samples: to the leader (offset + that way's delay),
                                                      * from it (offset - that way's delay) */
     int32_t off;                                    /* the follower: leader ticks - its ticks */
@@ -85,16 +94,19 @@ static uint32_t fml_next(fml_t *f, uint32_t now)   /* the next PING / TIME: 100.
 static void fml_offset(fml_t *f)                    /* the follower: the offset from each way's fastest packet */
 {
     uint32_t i;
-    int32_t up = f->win_up[0], down = f->win_down[0];
+    if (!f->up_n || !f->down_n)
+        return;
+    /* The two timers have arbitrary origins. Only differences within this
+     * short window fit in signed ticks, even if the offset crosses INT32_MAX. */
+    uint32_t up = f->win_up[0], down = f->win_down[0];
     for (i = 1; i < f->up_n; i++)
-        up = f->win_up[i] < up ? f->win_up[i] : up;
+        if ((int32_t)(f->win_up[i] - up) < 0) up = f->win_up[i];
     for (i = 1; i < f->down_n; i++)
-        down = f->win_down[i] > down ? f->win_down[i] : down;
-    up = (int32_t)(((int64_t)up + down) / 2);      /* (the estimate) */
-    if (!f->off_ok)
-        f->off = up;                                /* the first: at once */
-    else
-        f->off += (up - f->off) >> FML_SMOOTH;
+        if ((int32_t)(f->win_down[i] - down) > 0) down = f->win_down[i];
+    uint32_t estimate = down + (int32_t)(up - down) / 2;
+    if (f->off_ok)
+        estimate = (uint32_t)f->off + ((int32_t)(estimate - (uint32_t)f->off) >> FML_SMOOTH);
+    f->off = (int32_t)estimate;
     f->off_ok = f->up_n >= 8u && f->down_n >= 8u;
 }
 static int fml_linked(const fml_t *f, uint32_t now) { return f->seen && (int32_t)(now - f->seen_at) < (int32_t)FML_PEER_TICKS; }
@@ -105,13 +117,19 @@ static uint8_t *fml_wr32(uint8_t *p, uint32_t v)
     return p + 4;
 }
 
-/* a message from the peer, t = when it came (this unit's ticks) */
-static void fml_rx(fml_t *f, const uint8_t *p, uint32_t len, uint32_t t)
+/* t = when the message came (local ticks). True only for a newly accepted STATE. */
+static int fml_rx(fml_t *f, const uint8_t *p, uint32_t len, uint32_t t)
 {
     if (!len)
-        return;
-    f->seen = 1;
-    f->seen_at = t;
+        return 0;
+    int state = p[0] == 'S' && len >= 12u && f->role == FML_FOLLOWER;
+    if (state && f->l_valid && t - f->state_rx < FML_PEER_TICKS) {
+        /* Half-range ordering across 255 -> 0. Let a restarted sender establish
+         * a new baseline after silence even if other packet types kept arriving. */
+        uint8_t advance = (uint8_t)(p[1] - f->l_seq);
+        if (!advance || advance >= 128u)
+            return 0;
+    }
     if (p[0] == 'P' && len >= 6u && f->role == FML_LEADER) {         /* PING: answered by the next poll */
         f->pong_due = 1;
         f->pong_n = p[1];
@@ -119,18 +137,26 @@ static void fml_rx(fml_t *f, const uint8_t *p, uint32_t len, uint32_t t)
         f->pong_t = t;
     } else if (p[0] == 'Q' && len >= 10u && f->role == FML_FOLLOWER) {   /* PONG: when a PING came: a sample up */
         uint32_t t0 = fml_rd32(p + 2), tl = fml_rd32(p + 6);
-        if (t - t0 > 500u * FML_MS)
-            return;                                 /* (a stale answer) */
+        if (t - t0 > 500u * FML_MS || (f->up_n && t - f->ping_sent < FML_PEER_TICKS &&
+                                      (int32_t)(t0 - f->ping_sent) <= 0))
+            return 0;                               /* stale or duplicate, no new timing evidence */
+        f->ping_sent = t0;
         f->win_up[f->up_i] = (int32_t)(tl - t0);    /* offset + the delay to the leader */
         f->up_i = (f->up_i + 1u) % FML_WIN;
         f->up_n += f->up_n < FML_WIN;
         fml_offset(f);
     } else if (p[0] == 'T' && len >= 5u && f->role == FML_FOLLOWER) {    /* TIME: the leader's tick as it sent it */
-        f->win_down[f->down_i] = (int32_t)(fml_rd32(p + 1) - t);   /* offset - the delay from the leader */
+        uint32_t sent = fml_rd32(p + 1);
+        if (f->down_n && t - f->time_rx < FML_PEER_TICKS && (int32_t)(sent - f->time_sent) <= 0)
+            return 0;
+        f->time_sent = sent;
+        f->time_rx = t;
+        f->win_down[f->down_i] = (int32_t)(sent - t);   /* offset - the delay from the leader */
         f->down_i = (f->down_i + 1u) % FML_WIN;
         f->down_n += f->down_n < FML_WIN;
         fml_offset(f);
-    } else if (p[0] == 'S' && len >= 12u && f->role == FML_FOLLOWER) {   /* STATE: the leader's timeline */
+    } else if (state) {                            /* STATE: the leader's timeline */
+        f->state_rx = t;
         f->l_seq = p[1];
         f->l_playing = p[2] & 1u;
         f->l_fresh = (p[2] >> 1) & 1u;
@@ -143,6 +169,9 @@ static void fml_rx(fml_t *f, const uint8_t *p, uint32_t len, uint32_t t)
         f->l_spb = len >= 16u ? fml_rd32(p + 12) : 0u;
         f->l_valid = 1;
     }
+    f->seen = 1;
+    f->seen_at = t;
+    return state;
 }
 
 /* the main loop: the next message to send now (its length, 0 none); called until 0 */

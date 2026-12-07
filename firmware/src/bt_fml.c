@@ -187,14 +187,14 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         return;
     }
     fm1_irq_off();
-    fml_rx(&bt_fml, p, len, t);
+    int accepted_state = fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
     if (len >= 3 && p[0] == 'H' && p[1] == 1) {
         unsigned flags = len == 4 ? p[3] : 0;
         bt_time_peer = !!(flags & BT_TIME_ONLY);
         align_peer = flags & 3u;
     }
-    if (bt_fml.role == FML_FOLLOWER && len >= 16 && p[0] == 'S') {
+    if (accepted_state && len >= 16) {
         if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
         else {
             ws_offer_layout = p[16] >> 1;
@@ -206,7 +206,7 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         }
     }
 #endif
-    if (len >= 12 && p[0] == 'S' && bt_fml.role == FML_FOLLOWER && bt_fml.l_valid && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
+    if (accepted_state && bt_fml.l_bpm >= GP[G_BPM].min && bt_fml.l_bpm <= GP[G_BPM].max)
         song.g[G_BPM] = bt_fml.l_bpm;               /* (CLK LINK: the leader's tempo) */
     fm1_irq_on();
 #if FELUCCA_HEADPHONE_AUDIO
