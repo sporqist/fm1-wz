@@ -27,7 +27,7 @@ def stamp():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("log", help="the file the lines are appended to")
-    ap.add_argument("--port", help="the serial port (default: the first /dev/cu.usbmodem*)")
+    ap.add_argument("--port", help="serial port, e.g. COM5 on Windows (default: first /dev/cu.usbmodem*)")
     ap.add_argument("--period", type=float, default=30.0, help="seconds between polls (0: none)")
     ap.add_argument("--poll", default="ble", help="console commands sent each period, comma separated (ble,status)")
     a = ap.parse_args()
@@ -39,7 +39,8 @@ def main():
         log("== logger started")
         while True:
             ports = [a.port] if a.port else sorted(glob.glob("/dev/cu.usbmodem*"))
-            if not ports or not glob.glob(ports[0]):
+            # Explicit Windows COM ports are device names, not filesystem entries.
+            if not ports:
                 time.sleep(0.2)
                 continue
             try:

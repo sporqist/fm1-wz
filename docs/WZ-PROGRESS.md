@@ -66,6 +66,9 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] Restore personal recovery for a saved guest starting solo. Check manual startup and automatic guest startup separately. Show the selected headset and guidance on Monitor Alignment.
 - [x] Guard [MIDI](experiments/session-midi.md), USB editor and raw sample selectors. Exercise ownership refusal, a full queue, lost acknowledgements and a guest recording occupying the same bank.
 - [x] Boot [275df13](experiments/handoff.md) and WZ26 using the muted Firmware Room worklet. Publish the [candidate player guide](WZ-CANDIDATE.md).
+- [x] Repeat the public comparison with all drum fidelity references and Linux Node 22.14.0 at `09c8469`. All available host tests passed. The original private H2/H3 comparison remains skipped.
+- [x] Cover [dormant banks and clamped locks](experiments/sample-dependencies.md), including both guest remap directions. Keep pre-upgrade recovery work in a named slot before changing versions.
+- [x] Exercise click direction, comparison, cancellation and the muted-output guard. Test the [console analysis](experiments/soak.md) and [common-recorder skew checker](experiments/skew.md) with synthetic input.
 - [ ] Finish integration measurements, physical listening tests and release packaging.
 - [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

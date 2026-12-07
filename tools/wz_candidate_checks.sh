@@ -5,6 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 export CC="${CC:-cc}" PYTHONUNBUFFERED=1
 python3 -c 'import sys; sys.exit(0 if __debug__ else "Enable test assertions")'
+python3 -B tests/wz_soak_test.py
+python3 -B tests/wz_skew_test.py
 python3 tools/build.py --gen-only
 mkdir -p build/host
 for t in wz_master_test wz_panel_test wz_phones_panel wz_mixer_test wz_timeline_test wz_projects_audio wz_editor_test; do
