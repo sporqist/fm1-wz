@@ -122,6 +122,10 @@ def sdk_config(wifi=False):
     return objects
 
 
+def codec_defines(src, wifi):
+    return ["-DWZ_WIFI_SESSION=1"] if wifi and src.name == "headphone_audio.c" else []
+
+
 def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz", wifi=False):
     if build.use_docker():
         raise SystemExit("the headphone fit experiment needs the native Linux JieLi toolchain")
@@ -160,7 +164,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
-        commands.append(("cc", "-" + codec_opt, *(["-DWZ_WIFI_SESSION=1"] if wifi and src == sources[0] else []),
+        commands.append(("cc", "-" + codec_opt, *codec_defines(src, wifi),
                  "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
                  "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c", str(src), "-o", dest))
         objects.append(dest)
