@@ -128,7 +128,7 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
         bt_dev_label(&d, t);
         str_cpy(o, "FORGET ", 40);
         str_cpy(o + 7, t, 32);
-        str_cpy(o + str_len(o), "?", 40 - str_len(o));
+        str_append(o, "?", 40);
     } else if (st == BLE_ST_FAILED) {
         str_cpy(o, "FAILED ", 40);
         str_cpy(o + 7, e, 33);
@@ -151,7 +151,7 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
         if ((int32_t)n > 0) {
             str_cpy(o, "SCANNING ", 40);
             fmt_int(o + 9, (int32_t)((n + 999u) / 1000u));
-            str_cpy(o + str_len(o), " S", 40 - str_len(o));
+            str_append(o, " S", 40);
         } else {
             str_cpy(o, btp.an ? "ADD: PICK A DEVICE" : "NOTHING FOUND", 40);
         }
@@ -165,7 +165,7 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
         if (n) {
             str_cpy(o, "ON, ", 40);
             fmt_int(o + 4, (int32_t)n);
-            str_cpy(o + str_len(o), " CONNECTED", 40 - str_len(o));
+            str_append(o, " CONNECTED", 40);
         } else {
             str_cpy(o, "ON, SEARCHING", 40);
         }
@@ -301,7 +301,7 @@ static void bt_session_role(int join)
     song.g[G_CLOCK] = join ? CLK_LINK : 0;
     session_clock_pinned = 1;
     ble_ui_role(!join);
-#ifdef WZ_WIFI_SESSION
+#if WZ_WIFI_SESSION
     bt_devs_page(0);
     btp.sel = BTR_SESSION;
     pair_active = 1;
@@ -778,7 +778,7 @@ static void bt_line(int32_t y, int sel, const char *label, const char *tag, cons
     uint16_t pen = sel ? C_BG : C_INK;
     int32_t x = 14;
     if (sel)
-        cv_rect(2, y - 2, 236, 14, C_INK);
+        cv_ink(2, y - 2, 236, 14);
     if (dot) {
         if (dot > 1)
             cv_rect(14, y + 1, 8, 8, pen);
@@ -786,13 +786,13 @@ static void bt_line(int32_t y, int sel, const char *label, const char *tag, cons
             cv_frame(14, y + 1, 8, 8, pen);
         x = 26;
     }
-    md_text(x, y, &MD_F3, 2, label, pen);
+    md_label(x, y, label, pen);
     if (dim)                                        /* (unavailable: dithered, as the old SCAN) */
-        cv_dither(x, y, md_text_w(&MD_F3, 2, label), 10, sel ? C_INK : C_BG);
+        cv_dither(x, y, md_width(label), 10, sel ? C_INK : C_BG);
     if (tag)
-        md_text(150, y, &MD_F3, 2, tag, pen);
+        md_label(150, y, tag, pen);
     if (value[0])
-        md_text(234 - md_text_w(&MD_F3, 2, value), y, &MD_F3, 2, value, pen);
+        md_label(234 - md_width(value), y, value, pen);
 }
 
 /* the key hints at y: (key, action) pairs */
@@ -944,7 +944,7 @@ static void bt_page_draw(void)
     btp.drawn_keys = (uint8_t)key_group;
     if (!rows_only) {
         cv_begin(240, H_HEAD, panel_cyan());
-        md_text(6, 3, &MD_F3, 2, title, C_BG);
+        md_bg(6, 3, title);
         cv_blit(0, Y_HEAD);
     }
     for (pass = 0; pass < (rows_only && new_keys ? 3u : 2u); pass++) {
@@ -955,14 +955,14 @@ static void bt_page_draw(void)
         }
         cv_begin_at(240, hh, y0, C_BG);
         cv_oy = -(int32_t)(y0 - H_HEAD - 1u);       /* (rows from the old origin, H_HEAD + 1) */
-        cv_rect(0, -1, 1, 240, C_INK);
-        cv_rect(239, -1, 1, 240, C_INK);
-        cv_rect(0, 238 - H_HEAD, 240, 1, C_INK);
-        md_text(4, 2, &MD_F3, 2, st, C_INK);
+        cv_ink(0, -1, 1, 240);
+        cv_ink(239, -1, 1, 240);
+        cv_ink(0, 238 - H_HEAD, 240, 1);
+        md_ink(4, 2, st);
         if (sbt != BLE_ST_FAILED && !btp.confirm)   /* (the state not FAILED, no question: dithered) */
-            cv_dither(4, 2, md_text_w(&MD_F3, 2, st), 10, C_BG);
-        md_text(4, 18, &MD_F3, 2, err, neon_theme() ? NEON_ACCENTS.error : C_INK);
-        if (pass == 0 && md_text_w(&MD_F3, 2, st) <= 194 && md_text_w(&MD_F3, 2, err) <= 194)
+            cv_dither(4, 2, md_width(st), 10, C_BG);
+        md_label(4, 18, err, neon_theme() ? NEON_ACCENTS.error : C_INK);
+        if (pass == 0 && md_width(st) <= 194 && md_width(err) <= 194)
             cv_wz_initials(202, 8, multicolour ? accents->secondary : C_INK);
         cv_hdot(1, 238, 36, C_INK);
         if (btp.add) {                              /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
@@ -979,8 +979,8 @@ static void bt_page_draw(void)
                 bt_line(y, i == btp.asel, lb, a->midi ? "MIDI" : 0, t, 0, 0);
             }
             if (!btp.an)
-                md_text(14, BT_Y0 + 2 * BT_DY, &MD_F3, 2, fm1_ms - btp.add_t0 < BT_ADD_MS ? "LOOKING FOR DEVICES..." :
-                        "OCT+: SCAN AGAIN", C_INK);
+                md_ink(14, BT_Y0 + 2 * BT_DY, fm1_ms - btp.add_t0 < BT_ADD_MS ? "LOOKING FOR DEVICES..." :
+                        "OCT+: SCAN AGAIN");
         } else {
             for (i = btp.top; i < rows && i < btp.top + BT_VIS; i++) {
                 int32_t y = BT_Y0 + (int32_t)(i - btp.top) * BT_DY;
@@ -1014,9 +1014,9 @@ static void bt_page_draw(void)
                     uint16_t pen = sel ? C_BG : C_INK;
                     if (sel)
                         cv_rect(2, y - 2, 236, 14, panel_pink());
-                    md_text(14, y, &MD_F3, 2, BT_NAME[i], pen);
+                    md_label(14, y, BT_NAME[i], pen);
                     md_fit(lb, v, sizeof lb, 235 - BT_VX);
-                    md_text(BT_VX, y, &MD_F3, 2, lb, pen);
+                    md_label(BT_VX, y, lb, pen);
                 } else if (i - BT_SET_ROWS < n && bt_devs_get(i - BT_SET_ROWS, &d)) {
                     uint32_t k = i - BT_SET_ROWS;
                     bt_dev_label(&d, lb);

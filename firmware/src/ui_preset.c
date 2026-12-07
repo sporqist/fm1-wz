@@ -399,22 +399,22 @@ static void draw_popup(void)
                                                        * an inverted bar (F3 3x), its neighbours plain, the outer two
                                                        * dithered; a dotted rule where a bank ends */
         cv_oy = 0;
-        cv_rect(0, 0, 1, H_GRAPH, C_INK);
-        cv_rect(239, 0, 1, H_GRAPH, C_INK);
+        cv_ink(0, 0, 1, H_GRAPH);
+        cv_ink(239, 0, 1, H_GRAPH);
         cv_tab(2, 2, N_PBANK[preset_bank_of(r[2]) % PB_N], C_INK, C_BG);
-        md_text(234 - md_text_w(&MD_F3, 2, tn), 4, &MD_F3, 2, tn, C_INK);
+        md_ink(234 - md_width(tn), 4, tn);
         for (i = 0; i < 5u; i++) {
             int32_t y = RY[i];
             if (i != 2u && r[i] == r[2])
                 continue;                                  /* (nothing else loadable) */
             pre_label(r[i], nb, &vo);
             if (i == 2u) {
-                cv_rect(2, y - 2, 236, 25, C_INK);
+                cv_ink(2, y - 2, 236, 25);
                 md_text(8, y + 3, &MD_F3, 3, nb, C_BG);
-                md_text(232 - md_text_w(&MD_F3, 2, vo), y + 6, &MD_F3, 2, vo, C_BG);
+                md_bg(232 - md_width(vo), y + 6, vo);
             } else {
-                md_text(10, y, &MD_F3, 2, nb, C_INK);
-                md_text(232 - md_text_w(&MD_F3, 2, vo), y, &MD_F3, 2, vo, C_INK);
+                md_ink(10, y, nb);
+                md_ink(232 - md_width(vo), y, vo);
                 if (i == 0u || i == 4u)                    /* the outer two: dimmer */
                     cv_dither(10, y, 222, 10, C_BG);
             }
@@ -454,24 +454,24 @@ static void draw_plist(void)
     ui.force = 0;
     cv_begin_at(240, 48, 0, C_BG);                     /* the title bar, the banks as tabs */
     cv_oy = 0;
-    cv_rect(0, 0, 240, 16, C_INK);
-    cv_rect(0, 0, 1, 48, C_INK);
-    cv_rect(239, 0, 1, 48, C_INK);
+    cv_ink(0, 0, 240, 16);
+    cv_ink(0, 0, 1, 48);
+    cv_ink(239, 0, 1, 48);
     if (ui.pr.arm) {
-        md_text(6, 3, &MD_F3, 2, ui.pr.arm == 1u ? "SAVE AGAIN: OVERWRITE" : "OCT- AGAIN: DELETE", C_BG);
+        md_bg(6, 3, ui.pr.arm == 1u ? "SAVE AGAIN: OVERWRITE" : "OCT- AGAIN: DELETE");
     } else if (ui.msg_t) {
-        md_text(6, 3, &MD_F3, 2, ui.msg, C_BG);
+        md_bg(6, 3, ui.msg);
     } else {
         str_cpy(b, "PRESETS  T1", sizeof b);
         b[10] = (char)('1' + song.sel);
-        md_text(6, 3, &MD_F3, 2, b, C_BG);
+        md_bg(6, 3, b);
         fmt_int(b, (int32_t)(ui.pr.cur - PRE_BANK_START[bank] + 1u));
         str_cpy(b + str_len(b), "/", 4);
         fmt_int(b + str_len(b), (int32_t)(PRE_BANK_START[bank + 1u] - PRE_BANK_START[bank]));
-        md_text(234 - md_text_w(&MD_F3, 2, b), 3, &MD_F3, 2, b, C_BG);
+        md_bg(234 - md_width(b), 3, b);
     }
     for (i = 0, x = 4; i < PB_N; i++) {                /* the cursor's bank a solid tab, the others outlined */
-        int32_t w = md_text_w(&MD_F3, 2, PB_TAB[i]) + 10;
+        int32_t w = md_width(PB_TAB[i]) + 10;
         cv_button(x, 23, w, PB_TAB[i], i == bank, C_INK, C_BG);
         x += w + 6;
     }
@@ -486,11 +486,11 @@ static void draw_plist(void)
         if (i % PL_HALF == 0u) {
             uint32_t h = (PL_ROWS - i < PL_HALF ? PL_ROWS - i : PL_HALF) * PL_RH;
             cv_begin_at(240, h, 48u + i * PL_RH, C_BG);
-            cv_rect(0, 0, 1, (int32_t)h, C_INK);
-            cv_rect(239, 0, 1, (int32_t)h, C_INK);
+            cv_ink(0, 0, 1, (int32_t)h);
+            cv_ink(239, 0, 1, (int32_t)h);
         }
         if (cur)
-            cv_rect(2, y + 2, 236, PL_RH - 3, C_INK);
+            cv_ink(2, y + 2, 236, PL_RH - 3);
         if (i && preset_bank_of(id) != preset_bank_of(id - 1u))
             cv_hdot(2, 237, y, C_INK);
         if (id == own)
@@ -498,20 +498,20 @@ static void draw_plist(void)
         if (!full) {
             str_cpy(b, id - PRE_NFACT < 9u ? "EMPTY 0" : "EMPTY ", sizeof b);   /* (as the names: "EMPTY 05") */
             fmt_int(b + str_len(b), (int32_t)(id - PRE_NFACT + 1u));
-            md_text(18, y + 6, &MD_F3, 2, b, pen);
-            cv_dither(18, y + 6, md_text_w(&MD_F3, 2, b), 10, cur ? C_INK : C_BG);
+            md_label(18, y + 6, b, pen);
+            cv_dither(18, y + 6, md_width(b), 10, cur ? C_INK : C_BG);
         } else {
-            md_text(18, y + 6, &MD_F3, 2, nb, pen);
-            md_text(232 - md_text_w(&MD_F3, 2, vo), y + 6, &MD_F3, 2, vo, pen);
+            md_label(18, y + 6, nb, pen);
+            md_label(232 - md_width(vo), y + 6, vo, pen);
         }
         if (i + 1u == PL_ROWS || (i + 1u) % PL_HALF == 0u)
             cv_blit(0, 48u + (i / PL_HALF) * PL_HALF * PL_RH);
     }
     cv_begin_at(240, 52, 48u + PL_ROWS * PL_RH, C_BG);  /* the controls as keycaps (the knobs move and pick the bank,
                                                        * unsaid); DELETE dithered when there is nothing to delete */
-    cv_rect(0, 0, 1, 52, C_INK);
-    cv_rect(239, 0, 1, 52, C_INK);
-    cv_rect(0, 51, 240, 1, C_INK);
+    cv_ink(0, 0, 1, 52);
+    cv_ink(239, 0, 1, 52);
+    cv_ink(0, 51, 240, 1);
     cv_hdot(1, 238, 0, C_INK);
     x = cv_keycap(6, 6, "OCT+", "LOAD", C_INK);
     cv_keycap(x + 12, 6, "SAVE", bank != PB_USER ? "NEW SLOT" : used ? "OVERWRITE" : "HERE", C_INK);

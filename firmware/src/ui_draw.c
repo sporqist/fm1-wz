@@ -16,7 +16,7 @@ static uint32_t str_hash(uint32_t h, const char *s)
 static void md_fit(char *d, const char *src, uint32_t n, int32_t maxw)
 {
     str_cpy(d, src, n);
-    while (d[0] && md_text_w(&MD_F3, 2, d) > maxw)
+    while (d[0] && md_width(d) > maxw)
         d[str_len(d) - 1u] = 0;
 }
 
@@ -322,26 +322,26 @@ static void draw_head(void)
         cv_rect(1, 1, 15, 14, rec ? accents->error : accents->ok);
     md_text(4, 3, &MD_ICON, 2, rec == 2u ? "r" : rec ? "a" : song.playing ? "p" : "s", C_BG);
     fmt_int(b, song.g[G_BPM]);
-    x = md_text(18, 3, &MD_F3, 2, b, C_BG);
+    x = md_bg(18, 3, b);
     if (pfx) {                                        /* FX: an inverted tag after the BPM */
-        cv_rect(x + 3, 1, 19, 14, C_BG);
-        md_text(x + 6, 3, &MD_F3, 2, "FX", C_INK);
+        cv_bg(x + 3, 1, 19, 14);
+        md_ink(x + 6, 3, "FX");
         x += 22;
     }
     if (head_mode(m)) {
-        x = md_text(x + 6, 3, &MD_F3, 2, m, C_BG);    /* KEYS / STEP REC: before the song's row */
+        x = md_bg(x + 6, 3, m);    /* KEYS / STEP REC: before the song's row */
     } else if (chain.running) {                       /* a song: its row */
         str_cpy(b, "SONG ", sizeof b);
         fmt_int(b + 5, (int32_t)chain.row + 1);
-        x = md_text(x + 6, 3, &MD_F3, 2, b, C_BG);
+        x = md_bg(x + 6, 3, b);
     }
     b[0] = 'T';
     b[1] = (char)('1' + song.sel);
     b[2] = 0;
     x = x + 8 > 150 ? x + 8 : 150;
     if (multicolour)
-        cv_rect(x - 3, 1, md_text_w(&MD_F3, 2, b) + 6, 14, track_ink(song.sel));
-    x = md_text(x, 3, &MD_F3, 2, b, C_BG);
+        cv_rect(x - 3, 1, md_width(b) + 6, 14, track_ink(song.sel));
+    x = md_bg(x, 3, b);
     if (blink) {                                      /* the CPU chip: a 5x5 die with three pins a side */
         int32_t cx = x + 4;
         cv_frame(cx + 2, 5, 5, 5, C_BG);
@@ -367,9 +367,9 @@ static void draw_head(void)
         md_text(phones ? 169 : 207, 3, &MD_ICON, 2, "l", C_BG);
     lvl = batt_shown();                               /* the battery: outline, nub, up to 3 cells */
     cv_frame(220, 4, 14, 8, C_BG);
-    cv_rect(234, 6, 2, 4, C_BG);
+    cv_bg(234, 6, 2, 4);
     for (k = 0; k < (uint32_t)lvl && k < 3u; k++)
-        cv_rect(222 + (int32_t)k * 4, 6, 3, 4, C_BG);
+        cv_bg(222 + (int32_t)k * 4, 6, 3, 4);
     cv_blit(0, Y_HEAD);
 }
 
@@ -428,10 +428,10 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
     str_cpy(ui.col[c], key, sizeof ui.col[c]);
     cv_begin_at((uint32_t)w, H_KNOB, Y_KNOB, C_BG);
     if (l[0]) {
-        md_text((w - md_text_w(&MD_F3, 2, l)) / 2, 2, &MD_F3, 2, l, C_INK);
+        md_ink((w - md_width(l)) / 2, 2, l);
         cv_hdot(1, w - 2, 14, C_INK);
     }
-    vw = md_text_w(&MD_F3, 2, v);
+    vw = md_width(v);
     if (ratio >= 0) {                                 /* the knob, the value right of it (4 glyphs fit, 3 px clear of
                                                        * the LFO dot) */
         cv_knob(14, 28, 8, ratio, mod, panel_cyan());
@@ -440,10 +440,10 @@ static void draw_column_m(uint32_t c, const char *label, const char *val, const 
         vx = (w - vw) / 2;
     }
     if (touched && v[0]) {
-        cv_rect(vx - 2, 22, vw + 4, 13, C_INK);
-        md_text(vx, 24, &MD_F3, 2, v, C_BG);
+        cv_ink(vx - 2, 22, vw + 4, 13);
+        md_bg(vx, 24, v);
     } else {
-        md_text(vx, 24, &MD_F3, 2, v, C_INK);
+        md_ink(vx, 24, v);
         if (dim)                                      /* half its pixels: the MD's grey */
             cv_dither(vx, 24, vw, 10, C_BG);
     }
@@ -493,7 +493,7 @@ static void graph_ktrx(const track_t *t, uint16_t c)
     uint32_t ramp = (uint32_t)(((uint64_t)(uint32_t)(r * r * r) * 23187u) >> 16);   /* 11.06 (r / 127) ^ 3, Q16 */
     uint32_t dq = (uint32_t)((34341ull * sc) >> 16), fq = (uint32_t)((173014ull * sc) >> 16);   /* 32.2, 162.1 / 61.4 */
     (void)c;
-    md_text(100, 10, &MD_F3, 2, "PITCH / LEVEL", C_INK);
+    md_ink(100, 10, "PITCH / LEVEL");
     cv_hdot(100, 235, 84, C_INK);
     for (x = 0; x < 136; x++) {
         uint32_t tt = (uint32_t)x * 97u;               /* 300 ms over 136 px */
@@ -534,7 +534,7 @@ static void graph_acid(const track_t *t, uint16_t c)
     ex = acid_cut_x(cs + clamp(p[4], 0, 127) * 48 / 127);   /* ENVMD: the cutoff at the note's start */
     if (p[4] > 0)
         for (y = 2; y < 46; y += 4)
-            cv_rect(100 + ex, y, 1, 2, C_INK);
+            cv_ink(100 + ex, y, 1, 2);
     gw = clamp((int32_t)(acid_gate_len(t, div_period((uint32_t)t->p[P_SDIV], 0)) / 324u), 1, 135);   /* 324 samples a px */
     cv_hdot(100, 235, ACID_EY + 36, C_INK);
     cv_hdot(100, 100 + gw, ACID_EY, C_INK);                  /* the amp: open at once, GATE long, then closed */
@@ -678,11 +678,11 @@ static void graph_wave(const track_t *t)
     } else {
         str_cpy(b + 6, "NO SOUND", sizeof b - 6);
     }
-    md_text(100, 10, &MD_F3, 2, b, C_INK);
+    md_ink(100, 10, b);
     vg.shown = vg.ok;
     for (x = 0; x < 136u; x++)
         if (vg.cmx[x] || vg.cmn[x])
-            cv_rect(100 + (int32_t)x, VG_CY - vg.cmx[x], 1, vg.cmx[x] - vg.cmn[x] + 1, C_INK);
+            cv_ink(100 + (int32_t)x, VG_CY - vg.cmx[x], 1, vg.cmx[x] - vg.cmn[x] + 1);
 }
 
 /* the track's preset (spec 2026-10-19 presets): "PRESET K909", "*" (amber) once a SOUND knob moved since; "PRESET -"
@@ -694,9 +694,9 @@ static void preset_line(const track_t *t, int32_t x, int32_t y, int label)
     preset_name_of(preset_of(t), nb);
     if (label)
         x += cv_tab(x, y, "PRESET", C_INK, C_BG) + 4;
-    x = md_text(x, y + 2, &MD_F3, 2, nb, C_INK);
+    x = md_ink(x, y + 2, nb);
     if (t->pre_ed)
-        md_text(x + 2, y + 2, &MD_F3, 2, "*", C_INK);
+        md_ink(x + 2, y + 2, "*");
 }
 
 /* the selected track's model (owner 2026-10-22: every model as FM, ACID, BDTRX): its preset in the band above
@@ -716,15 +716,15 @@ static void graph_model(const track_t *t, uint16_t c)
         char nb[] = {'#', (char)('0' + n / 10u), (char)('0' + n % 10u), '/',
                      (char)('0' + NMODELS / 10u), (char)('0' + NMODELS % 10u), 0};
         md_text(4, 10, &MD_F3, 4, N_MODEL[mi], c);
-        md_text(4, 34, &MD_F3, 2, nb, C_INK);
-        md_text(4, 50, &MD_F3, 2, m->voices > 1 ? "2 VOICES" : "1 VOICE", C_INK);
+        md_ink(4, 34, nb);
+        md_ink(4, 50, m->voices > 1 ? "2 VOICES" : "1 VOICE");
         if (t->p[P_CHOKE]) {
             char choke[] = "CHOKE 1";
             choke[6] = (char)('0' + t->p[P_CHOKE]);
-            md_text(4, 66, &MD_F3, 2, choke, C_INK);
+            md_ink(4, 66, choke);
         }
         if (t->p[P_LLEVEL])
-            md_text(4, t->p[P_CHOKE] ? 82 : 66, &MD_F3, 2, "+ LAYER", C_INK);
+            md_ink(4, t->p[P_CHOKE] ? 82 : 66, "+ LAYER");
     }
     if (cv_wx + (int32_t)cv_w <= 100)
         return;
@@ -736,13 +736,13 @@ static void graph_model(const track_t *t, uint16_t c)
         char b[16];
         str_cpy(b, "RATIO ", sizeof b);
         str_cpy(b + 6, N_FMRATIO[(uint32_t)clamp(t->p[P_E3], 0, 15)], sizeof b - 6);
-        md_text(100, 10, &MD_F3, 2, b, C_INK);
-        cv_rect(100, 84, 136, 1, C_INK);                 /* the axis */
-        cv_rect(100 + 17, 84 - 50, 2, 50, C_INK);        /* the carrier (x: 17 px per f, 0 .. 8 f) */
+        md_ink(100, 10, b);
+        cv_ink(100, 84, 136, 1);                 /* the axis */
+        cv_ink(100 + 17, 84 - 50, 2, 50);        /* the carrier (x: 17 px per f, 0 .. 8 f) */
         for (k = 1; k <= 3u && h0 > 0; k++) {
             int32_t up = (int32_t)(256u + k * r8), dn = (int32_t)(256u) - (int32_t)(k * r8), hk = h0 / (int32_t)k;
             if (up * 17 / 256 < 136)
-                cv_rect(100 + up * 17 / 256, 84 - hk, 2, hk, C_INK);
+                cv_ink(100 + up * 17 / 256, 84 - hk, 2, hk);
             dn = dn < 0 ? -dn : dn;
             if (dn * 17 / 256 < 136)                     /* the lower sidebands: dithered */
                 cv_dither(100 + dn * 17 / 256, 84 - hk, 2, hk, C_INK);
@@ -768,7 +768,7 @@ static void step_bar(int32_t x, int32_t y, int32_t w, int32_t h, const step_t *s
         cv_dither(x + 1, y + 1, w - 2, h - 2, pen);
     }
     for (r = 0; st->rat && r <= st->rat; r++)
-        cv_rect(x + r * tick, y - 4, tick > 2 ? tick - 1 : 1, 2, C_INK);
+        cv_ink(x + r * tick, y - 4, tick > 2 ? tick - 1 : 1, 2);
 }
 
 /* PATTERN page: 4 rows of 16 steps over LEN; accent tall, playhead white */
@@ -782,9 +782,9 @@ static void graph_steps(const track_t *t, uint16_t c)
         if (st->on)
             step_bar(x, st->acc ? y : y + 4, 2, st->acc ? 14 : 10, st, st->acc, 3, c);
         else
-            cv_rect(x, y + 13, 2, 1, C_INK);
+            cv_ink(x, y + 13, 2, 1);
         if (song.playing && i == view_idx(t))
-            cv_rect(x - 1, y + 16, 4, 3, C_INK);
+            cv_ink(x - 1, y + 16, 4, 3);
     }
 }
 
@@ -803,13 +803,13 @@ static uint32_t held_text(char *h)
     hs = &TSEL->step[si];
     str_cpy(h, "STEP ", 32);
     fmt_int(h + str_len(h), (int32_t)si + 1);
-    str_cpy(h + str_len(h), "  ", 32 - str_len(h));
+    str_append(h, "  ", 32);
     cond_format(hs->cond, cs);
-    str_cpy(h + str_len(h), cs, 32 - str_len(h));
-    str_cpy(h + str_len(h), "  RATCH ", 32 - str_len(h));
+    str_append(h, cs, 32);
+    str_append(h, "  RATCH ", 32);
     fmt_int(h + str_len(h), (int32_t)hs->rat + 1);
     if (hs->acc)
-        str_cpy(h + str_len(h), "  ACC", 32 - str_len(h));
+        str_append(h, "  ACC", 32);
     return si;
 }
 
@@ -820,7 +820,7 @@ static int held_line(const track_t *t, int32_t y)
     (void)t;
     if (held_text(h) >= NSTEP)
         return 0;
-    md_text(4, y, &MD_F3, 2, h, C_INK);
+    md_ink(4, y, h);
     return 1;
 }
 
@@ -842,30 +842,30 @@ static void graph_grid(const track_t *t, uint16_t c)
         if (st->on)
             step_bar(x, st->acc ? y : y + 10, 11, st->acc ? 40 : 30, st, st->acc, 3, c);
         else
-            cv_rect(x, y + 38, 11, 2, C_INK);        /* empty: a 2 px baseline */
+            cv_ink(x, y + 38, 11, 2);        /* empty: a 2 px baseline */
         if (song.playing && si == view_idx(t))
-            cv_rect(x, y + 46, 11, 3, C_INK);
+            cv_ink(x, y + 46, 11, 3);
         if (st->on && st->nt)                         /* a transposed step (NOTE != C4): a small mark under it */
-            cv_rect(x + 3, y + 42, 5, 2, C_INK);
+            cv_ink(x + 3, y + 42, 5, 2);
         if (st->on && st->micro)                      /* MICRO: a nudged step's mark against its box, low (early:
                                                        * left, late: right; the gap's middle column stays free) */
-            cv_rect(st->micro < 0 ? x - 1 : x + 11, y + 30, 1, 10, C_INK);
+            cv_ink(st->micro < 0 ? x - 1 : x + 11, y + 30, 1, 10);
         if (ui.srec && si == ui.sr_cur)               /* step record's cursor: a frame */
             cv_frame(x - 2, y - 3, 15, 54, C_INK);
     }
     fmt_int(b, (int32_t)ui.bank + 1);
     str_cpy(b + str_len(b), "/", 4);
     fmt_int(b + str_len(b), (int32_t)bank_count());
-    md_text(4, 6, &MD_F3, 2, "BANK", C_INK);
-    md_text(44, 6, &MD_F3, 2, b, C_INK);
+    md_ink(4, 6, "BANK");
+    md_ink(44, 6, b);
     if (view_src(t)) {
         static const char *const GN[3] = {"GRIDS KICK", "GRIDS SNARE", "GRIDS HATS"};
-        md_text(4, 84, &MD_F3, 2, GN[view_src(t) - 1u], C_INK);
+        md_ink(4, 84, GN[view_src(t) - 1u]);
     } else if (ui.srec) {                             /* step record: the ways on and out */
-        md_text(4, 84, &MD_F3, 2, "EDIT: REST  REC: END", C_INK);
+        md_ink(4, 84, "EDIT: REST  REC: END");
     } else if (keys_mode()) {                         /* KEYS: the keys are notes; REC: step record where a tap starts
                                                        * it (stopped; playing, a song: a tap arms the track) */
-        md_text(4, 84, &MD_F3, 2, srec_ok() ? "KEYS  REC: STEP RECORD" : "KEYS", C_INK);
+        md_ink(4, 84, srec_ok() ? "KEYS  REC: STEP RECORD" : "KEYS");
     } else if (held_line(t, 84)) {
     } else {
         cv_keycap(cv_keycap(4, 84, "TAP", "ON/OFF", C_INK) + 10, 84, "OCT+", "+TAP ACCENT", C_INK);   /* (item 1) */
@@ -961,11 +961,11 @@ static void pr_part(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c, int 
     int32_t i;
     (void)c;
     if (!prob) {
-        cv_rect(x, y, w, h, C_INK);
+        cv_ink(x, y, w, h);
         return;
     }
     for (i = 0; i < w; i += 2)
-        cv_rect(x + i, y, 1, h, C_INK);
+        cv_ink(x + i, y, 1, h);
 }
 
 /* a note's bar at row y in `hits` parts 1 px apart (RATCH; 1: whole), hatched when its PROB is not 100 % (prob); out
@@ -1002,14 +1002,14 @@ static void graph_roll(const track_t *t, uint16_t c)
         int32_t n = top - r, y = PR_Y0 + r * PR_RH, lx;
         uint32_t pc = (uint32_t)n % 12u;
         if (n == held || (held > -1000 && ((r == 0 && held > top) || (r == PR_ROWS - 1 && held < proll.lo))))
-            cv_rect(PR_KX, y, 9, PR_RH - 1, C_INK);
+            cv_ink(PR_KX, y, 9, PR_RH - 1);
         else if (KEY_BLACK[pc])
-            cv_rect(PR_KX, y, 5, PR_RH - 1, C_INK);
+            cv_ink(PR_KX, y, 5, PR_RH - 1);
         if (pc == 0u) {
             cv_hdot(PR_X0 + 1, PR_X0 + gw - 1, y + PR_RH - 1, C_INK);
             note_text(nb, n);
-            lx = PR_KX - 2 - md_text_w(&MD_F3, 2, nb);
-            md_text(lx < 2 ? 2 : lx, y < 4 ? 0 : y - 4, &MD_F3, 2, nb, C_INK);
+            lx = PR_KX - 2 - md_width(nb);
+            md_ink(lx < 2 ? 2 : lx, y < 4 ? 0 : y - 4, nb);
         }
     }
     for (i = 0; i <= ncol; i += 4u)                   /* the beats: dotted lines */
@@ -1036,7 +1036,7 @@ static void graph_roll(const track_t *t, uint16_t c)
         uint32_t si = base + i;
         int32_t x = PR_X0 + (int32_t)i * PR_CW;
         if (song.playing && si == view_idx(t))
-            cv_rect(x + 6, PR_Y0, 1, ybot - PR_Y0, C_INK);
+            cv_ink(x + 6, PR_Y0, 1, ybot - PR_Y0);
         if (ui.srec && si == ui.sr_cur)
             cv_frame(x, PR_Y0 - 2, PR_CW + 1, ybot - PR_Y0 + 4, C_INK);
     }
@@ -1063,10 +1063,10 @@ static void hmeter(int32_t x, int32_t y, int32_t w, int32_t v, int dith)
     if (dith)
         cv_dither(x, y, w * v / 1000, 9, C_INK);
     else
-        cv_rect(x, y, w * v / 1000, 9, C_INK);
+        cv_ink(x, y, w * v / 1000, 9);
     for (t = x; t <= x + w; t += 6) {
-        cv_rect(t, y - 3, 1, 2, C_INK);
-        cv_rect(t, y + 10, 1, 2, C_INK);
+        cv_ink(t, y - 3, 1, 2);
+        cv_ink(t, y + 10, 1, 2);
     }
 }
 
@@ -1078,22 +1078,22 @@ static void graph_grids(uint16_t c, int routing)
     if (!song.g[G_GMODE]) {
         int32_t px = 6 + song.g[G_GX] * 72 / 127, py = 6 + song.g[G_GY] * 72 / 127;
         for (i = 0; i < 25u; i++)                    /* the node map: 2x2 dots, the X / Y point a 7x7 block */
-            cv_rect(5 + (int32_t)(i % 5u) * 18, 5 + (int32_t)(i / 5u) * 18, 2, 2, C_INK);
-        cv_rect(px - 4, py - 4, 9, 9, C_BG);
-        cv_rect(px - 3, py - 3, 7, 7, C_INK);
+            cv_ink(5 + (int32_t)(i % 5u) * 18, 5 + (int32_t)(i / 5u) * 18, 2, 2);
+        cv_bg(px - 4, py - 4, 9, 9);
+        cv_ink(px - 3, py - 3, 7, 7);
         for (ch = 0; ch < 3u; ch++) {
             int32_t y = 4 + (int32_t)ch * 24;
-            md_text(92, y + 4, &MD_F3, 2, CH[ch], C_INK);
+            md_ink(92, y + 4, CH[ch]);
             for (i = 0; i < 32u; i++) {
                 uint32_t b = grids_preview(ch, i);
                 int32_t x = 106 + (int32_t)i * 4 + (int32_t)(i / 8u) * 2;
                 int ph = song.playing && i == grids.last;
                 if (b & 1u)
-                    cv_rect(x, (b & 2u) ? y : y + 8, 3, (b & 2u) ? 18 : 10, C_INK);
+                    cv_ink(x, (b & 2u) ? y : y + 8, 3, (b & 2u) ? 18 : 10);
                 else
-                    cv_rect(x + 1, y + 17, 1, 1, C_INK);
+                    cv_ink(x + 1, y + 17, 1, 1);
                 if (ph)
-                    cv_rect(x, y + 20, 3, 2, C_INK);
+                    cv_ink(x, y + 20, 3, 2);
             }
         }
     } else {
@@ -1106,18 +1106,18 @@ static void graph_grids(uint16_t c, int routing)
                 uint32_t ph = i * (0xFFFFFFFFu / len), bb = grids_preview(ch, i);
                 int32_t x = cx + sine_i(ph) * 28 / 32768, y = cy - sine_i(ph + 0x40000000u) * 28 / 32768;
                 if (bb & 2u)                          /* an accent: 7x7 solid; a hit: 5x5 solid; none: a 3x3 hole */
-                    cv_rect(x - 3, y - 3, 7, 7, C_INK);
+                    cv_ink(x - 3, y - 3, 7, 7);
                 else if (bb & 1u)
-                    cv_rect(x - 2, y - 2, 5, 5, C_INK);
+                    cv_ink(x - 2, y - 2, 5, 5);
                 else
                     cv_frame(x - 1, y - 1, 3, 3, C_INK);
                 if (song.playing && i == grids.elast[ch])
-                    cv_rect(x - 4, y + 5, 9, 2, C_INK);
+                    cv_ink(x - 4, y + 5, 9, 2);
             }
             str_cpy(b, CH[ch], sizeof b);
             str_cpy(b + 1, " ", sizeof b - 1);
             fmt_int(b + 2, (int32_t)len);
-            md_text(cx - md_text_w(&MD_F3, 2, b) / 2, 70, &MD_F3, 2, b, C_INK);
+            md_ink(cx - md_width(b) / 2, 70, b);
         }
     }
     if (routing) {                                   /* "K: T1 T6  S: T2  H: -" */
@@ -1129,7 +1129,7 @@ static void graph_grids(uint16_t c, int routing)
             str_cpy(r + n, ch ? "  " : "", sizeof r - n);
             n = str_len(r);
             str_cpy(r + n, CH[ch], sizeof r - n);
-            str_cpy(r + str_len(r), ":", sizeof r - str_len(r));
+            str_append(r, ":", sizeof r);
             n = str_len(r);
             for (k = 0; k < NTRK && n + 4u < sizeof r; k++)
                 if (trk[k].p[P_SRC] == (int16_t)(ch + 1u)) {
@@ -1144,7 +1144,7 @@ static void graph_grids(uint16_t c, int routing)
                 n = str_len(r);
             }
         }
-        md_text(4, 86, &MD_F3, 2, r, C_INK);
+        md_ink(4, 86, r);
     }
 }
 
@@ -1155,10 +1155,10 @@ static void graph_fx(const track_t *t, uint16_t c)
     (void)c;
     for (i = 0; i < 4u; i++) {                       /* the sends as MD LEV bars: solid from the bottom, tick dashes */
         int32_t h = t->p[P_DIST + i] * 80 / 127, x = (int32_t)i * 60 + 28;
-        cv_rect(x - 3, 90 - h, 7, h, C_INK);
+        cv_ink(x - 3, 90 - h, 7, h);
         for (y = 10; y <= 90; y += 6) {
-            cv_rect(x - 7, y, 2, 1, C_INK);
-            cv_rect(x + 6, y, 2, 1, C_INK);
+            cv_ink(x - 7, y, 2, 1);
+            cv_ink(x + 6, y, 2, 1);
         }
     }
 }
@@ -1174,17 +1174,17 @@ static void graph_slicer(const track_t *t, uint16_t c)
             if (mode == SL_OFF)                          /* off: the pattern dithered */
                 cv_dither(x, 10, 11, 70, C_INK);
             else
-                cv_rect(x, 10, 11, 70, C_INK);
+                cv_ink(x, 10, 11, 70);
         } else if (mode == SL_STUT) {
             for (y = 10; y < 80; y += 4)
-                cv_rect(x, y, 11, 1, C_INK);
+                cv_ink(x, y, 11, 1);
         } else {
             cv_hdot(x, x + 10, 79, C_INK);
             if (open)
                 cv_dither(x, 80 - open, 11, open, C_INK);
         }
         if (mode != SL_OFF && i == cur)
-            cv_rect(x, 85, 11, 3, C_INK);
+            cv_ink(x, 85, 11, 3);
     }
 }
 
@@ -1234,7 +1234,7 @@ static void graph_scope(void)
 static void wz_label(int x, int y, int scale, const char *s, uint16_t pen)
 {
     if (!multicolour && pen == C_INK && *s)
-        cv_rect(x - 1, y - 1, md_text_w(&MD_F3, scale, s) + 2, MD_F3.h * scale + 2, C_BG);
+        cv_bg(x - 1, y - 1, md_text_w(&MD_F3, scale, s) + 2, MD_F3.h * scale + 2);
     md_text(x, y, &MD_F3, scale, s, pen);
 }
 
@@ -1247,7 +1247,7 @@ static void list_row(int32_t x0, int32_t x1, int32_t y, const char *l, const cha
         cv_rect(x0, y - 2, x1 - x0 + 1, 14, panel_pink());
     wz_label(x0 + 4, y, 2, l, pen);
     if (r && r[0])
-        wz_label(x1 - 4 - md_text_w(&MD_F3, 2, r), y, 2, r, pen);
+        wz_label(x1 - 4 - md_width(r), y, 2, r, pen);
 }
 
 static uint32_t slots_dirty(void)                   /* bit per slot: unsaved edits (project.c slot_dirty) */
@@ -1273,7 +1273,7 @@ static void graph_slots(void)
         list_row(2, 237, 22 + (int32_t)i * 16, row, 0, sel);
     }
     if (chain.name[0]) {
-        md_text(6, 92, &MD_F3, 2, "NOW", C_INK);
+        md_ink(6, 92, "NOW");
         md_fit(f, chain.name, sizeof f, 180);
         wz_label(40, 92, 2, f, C_INK);
     }
@@ -1346,7 +1346,7 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
     int h = rg.rh, pad = (h - (int)MX_RH) / 2;
     if (cv_wy == h - 2 && cv_h == 2 && cv_wx >= (int32_t)MX_CELL_X(0) && cv_wx + (int32_t)cv_w <= MX_LX) {
         if (ph)
-            cv_rect((int32_t)MX_CELL_X(ph - 1u), h - 2, 6, 2, C_INK);
+            cv_ink((int32_t)MX_CELL_X(ph - 1u), h - 2, 6, 2);
         return;
     }
     const track_t *t = &trk[c];
@@ -1355,21 +1355,21 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
     uint16_t accent = track_ink(c), pen = sel ? C_BG : C_INK;
     char b[2] = {(char)('1' + c), 0};
     int32_t lw;
-    cv_rect(0, 0, 1, h, C_INK);
-    cv_rect(239, 0, 1, h, C_INK);
+    cv_ink(0, 0, 1, h);
+    cv_ink(239, 0, 1, h);
     if (cv_wx < (int32_t)MX_CELL_X(0)) {
         cv_oy = pad;
         const char *mn = N_MODEL[(uint32_t)t->p[P_MODEL] % NMODELS];
         if (sel)                                      /* the cursor: number + model inverted */
-            cv_rect(2, 0, 20 + md_text_w(&MD_F3, 2, mn), 13, accent);
-        md_text(4, 2, &MD_F3, 2, b, sel ? C_BG : accent);
+            cv_rect(2, 0, 20 + md_width(mn), 13, accent);
+        md_label(4, 2, b, sel ? C_BG : accent);
         if (arm) {                                    /* REC armed: playing a solid dot, stopped an outline */
             if (song.playing)
                 cv_rect(12, 5, 4, 4, pen);
             else
                 cv_frame(12, 5, 4, 4, pen);
         }
-        md_text(18, 2, &MD_F3, 2, mn, pen);
+        md_label(18, 2, mn, pen);
         cv_oy = 0;
     }
     if (cv_wx < MX_LX) {
@@ -1386,17 +1386,17 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
                 else
                     cv_rect(x, y, 6, h - 3 - y, accent);
             } else {
-                cv_rect(x, h - 4, 6, 1, C_INK);
+                cv_ink(x, h - 4, 6, 1);
             }
             if (k + 1u == ph)
-                cv_rect(x, h - 2, 6, 2, C_INK);
+                cv_ink(x, h - 2, 6, 2);
         }
     }
     if (cv_wx + (int32_t)cv_w <= MX_LX)
         return;
     cv_oy = pad;
     if (mute) {
-        md_text(MX_LX + 2, 2, &MD_F3, 2, "MUTE", C_INK);
+        md_ink(MX_LX + 2, 2, "MUTE");
     } else {                                      /* the level: a solid bar over a dithered box; the live peak a
                                                    * 1 px mark (BG on the bar, ink past it) */
         lw = (int32_t)lvl * (MX_LW - 2) / 127;
@@ -1550,7 +1550,7 @@ static void graph_comp(uint16_t c, int curve)
     } else {
         str_cpy(r + n, "OFF", sizeof r - n);
     }
-    str_cpy(r + str_len(r), "  DUCK:", sizeof r - str_len(r));
+    str_append(r, "  DUCK:", sizeof r);
     n = str_len(r);
     for (k = 0; k < NTRK && n + 4u < sizeof r; k++)
         if (trk[k].p[P_DUCK] && k != src) {
@@ -1562,17 +1562,17 @@ static void graph_comp(uint16_t c, int curve)
         }
     if (!any)
         str_cpy(r + n, " -", sizeof r - n);
-    md_text(4, 2, &MD_F3, 2, r, C_INK);
-    md_text(4, 27, &MD_F3, 2, "GR", C_INK);
+    md_ink(4, 2, r);
+    md_ink(4, 27, "GR");
     hmeter(36, 27, curve ? 70 : 120, clamp(dbx10, 0, 240) * 1000 / 240, 0);
     comp_fmt_db10(v, -dbx10);
-    str_cpy(v + str_len(v), "DB", sizeof v - str_len(v));
-    md_text(curve ? 36 : 162, curve ? 42 : 27, &MD_F3, 2, v, C_INK);
-    md_text(4, curve ? 65 : 52, &MD_F3, 2, "IN", C_INK);
+    str_append(v, "DB", sizeof v);
+    md_ink(curve ? 36 : 162, curve ? 42 : 27, v);
+    md_ink(4, curve ? 65 : 52, "IN");
     hmeter(36, curve ? 65 : 52, curve ? 70 : 120, (comp_on() ? meter_px(comp.peak) : 0) * 1000 / MX_LW, 1);
     {                                                   /* the source in the mix, next to its level (IN) */
         const char *st = comp_src_state();
-        md_text(curve ? 36 : 162, curve ? 84 : 52, &MD_F3, 2, st, C_INK);
+        md_ink(curve ? 36 : 162, curve ? 84 : 52, st);
     }
     if (curve) {                                        /* the curve in a box, a dotted 4 x 4 grid */
         comp_set_t s = comp_knobs();
@@ -1588,7 +1588,7 @@ static void graph_comp(uint16_t c, int curve)
             int32_t out10 = (lvl + comp_atten(&cf, lvl) + cf.makeup) * 60 / 65536;
             int32_t y = 98 - (out10 + 480) * 76 / 600;
             if (y >= 23 && y <= 96)
-                cv_rect(120 + (int32_t)k, y, 1, 2, C_INK);
+                cv_ink(120 + (int32_t)k, y, 1, 2);
         }
     }
     (void)c;
@@ -1633,7 +1633,7 @@ static void lfo_route_text(const track_t *t, uint32_t l, char *b, uint32_t n)
         str_cpy(b + 2, lfo_dest_label(t, t->p[LS_ID[first][LS_DEST]]), n - 2u);
     else if (cnt) {
         fmt_int(b + 2, (int32_t)cnt);
-        str_cpy(b + str_len(b), " DEST", n - str_len(b));
+        str_append(b, " DEST", n);
     } else
         str_cpy(b + 2, "OFF", n - 2u);
 }
@@ -1648,15 +1648,15 @@ static void graph_lfo_half(const track_t *t, uint32_t l)
     int32_t m = clamp(q[LF_MORPH], 0, 127), x0 = l ? 120 : 0, gx = x0 + (int32_t)LG_X0, px, dx, dy;
     const char *mode = N_LMODE[clamp(q[LF_MODE], 0, 2)], *trig = N_LTRIG[clamp(q[LF_TRIG], 0, 2)];
     char b[16];
-    md_text(x0 + 6, 2, &MD_F3, 2, l ? "LFO 2" : "LFO 1", C_INK);
-    md_text(x0 + 114 - md_text_w(&MD_F3, 2, mode), 2, &MD_F3, 2, mode, C_INK);
+    md_ink(x0 + 6, 2, l ? "LFO 2" : "LFO 1");
+    md_ink(x0 + 114 - md_width(mode), 2, mode);
     cv_hdot(gx, gx + (int32_t)LTR_N - 1, LG_CY, C_INK);
     if (lfo_random(wave)) {
         for (k = 0, px = 0; k < ui.tr_n[l]; k++) {   /* newest at the right edge, older to the left */
             int32_t py = LG_CY - ui.tr[l][(ui.tr_h[l] + LTR_N - 1u - k) % LTR_N] * (2 * LG_A) / 32767;
             if (!k)
                 px = py;
-            cv_rect(gx + (int32_t)LTR_N - 1 - (int32_t)k, py < px ? py : px, 1, (py < px ? px - py : py - px) + 2, C_INK);
+            cv_ink(gx + (int32_t)LTR_N - 1 - (int32_t)k, py < px ? py : px, 1, (py < px ? px - py : py - px) + 2);
             px = py;
         }
         dx = gx + (int32_t)LTR_N - 1;
@@ -1670,18 +1670,18 @@ static void graph_lfo_half(const track_t *t, uint32_t l)
                 cv_dither(gx + (int32_t)k, py + 2, 1, LG_CY - py - 2, C_INK);
             else if (py > LG_CY + 1)
                 cv_dither(gx + (int32_t)k, LG_CY + 1, 1, py - LG_CY - 1, C_INK);
-            cv_rect(gx + (int32_t)k, py < px ? py : px, 1, (py < px ? px - py : py - px) + 2, C_INK);
+            cv_ink(gx + (int32_t)k, py < px ? py : px, 1, (py < px ? px - py : py - px) + 2);
             px = py;
         }
         k = t->lfo[l].ph / (0xFFFFFFFFu / LTR_N);
         dx = gx + (int32_t)(k < LTR_N ? k : LTR_N - 1u);
     }
     dy = LG_CY - lfo_out(t, l) * LG_A / 32767;
-    cv_rect(dx - 3, dy - 3, 7, 7, C_BG);             /* the live value: 5x5 solid, a clear ring round it */
-    cv_rect(dx - 2, dy - 2, 5, 5, C_INK);
-    md_text(x0 + 6, 86, &MD_F3, 2, trig, C_INK);
+    cv_bg(dx - 3, dy - 3, 7, 7);             /* the live value: 5x5 solid, a clear ring round it */
+    cv_ink(dx - 2, dy - 2, 5, 5);
+    md_ink(x0 + 6, 86, trig);
     lfo_route_text(t, l, b, sizeof b);
-    md_text(x0 + 114 - md_text_w(&MD_F3, 2, b), 86, &MD_F3, 2, b, C_INK);
+    md_ink(x0 + 114 - md_width(b), 86, b);
 }
 static void graph_lfo(uint16_t c)
 {
@@ -1711,17 +1711,17 @@ static void graph_ldest(void)
         int32_t y = 6 + (int32_t)s * 24, w = lfo_slot_now(t, s) * 20 / 32767;
         uint16_t pen = s == (song.lslot & 3u) ? C_BG : C_INK;
         if (s == (song.lslot & 3u))
-            cv_rect(1, y - 3, 238, 18, C_INK);
+            cv_ink(1, y - 3, 238, 18);
         b[0] = (char)('1' + s);
         b[1] = 0;
-        md_text(8, y, &MD_F3, 2, b, pen);
-        md_text(28, y, &MD_F3, 2, N_LSRC[t->p[LS_ID[s][LS_SRC]] ? 1 : 0], pen);
+        md_label(8, y, b, pen);
+        md_label(28, y, N_LSRC[t->p[LS_ID[s][LS_SRC]] ? 1 : 0], pen);
         str_cpy(b, "> ", sizeof b);
         str_cpy(b + 2, lfo_dest_label(t, t->p[LS_ID[s][LS_DEST]]), sizeof b - 2u);
-        md_text(76, y, &MD_F3, 2, b, pen);
+        md_label(76, y, b, pen);
         param_format(&TP[P_LS3DEPTH], t->p[LS_ID[s][LS_DEPTH]], v, &u);
-        str_cpy(v + str_len(v), u, sizeof v - str_len(v));
-        md_text(186 - md_text_w(&MD_F3, 2, v), y, &MD_F3, 2, v, pen);
+        str_append(v, u, sizeof v);
+        md_label(186 - md_width(v), y, v, pen);
         cv_rect(214, y, 1, 11, pen);                  /* the meter's middle; the modulation from it */
         if (w)
             cv_rect(w > 0 ? 215 : 214 + w, y + 2, w > 0 ? w : -w, 7, pen);
@@ -1750,15 +1750,15 @@ static void graph_reson(uint16_t c)
         note = note < 48 ? 48 : note;
         for (h = 0; h < 4u; h++) {                    /* "C3 E3 G3 C4" */
             int32_t nn = note + RS_CHORD_IV[rs_chord(t)][h];
-            str_cpy(b + str_len(b), N_NOTE[(uint32_t)nn % 12u], sizeof b - str_len(b));
+            str_append(b, N_NOTE[(uint32_t)nn % 12u], sizeof b);
             fmt_int(b + str_len(b), nn / 12 - 1);
-            str_cpy(b + str_len(b), " ", sizeof b - str_len(b));
+            str_append(b, " ", sizeof b);
         }
     } else {
         str_cpy(b, N_NOTE[(uint32_t)note % 12u], sizeof b);
         fmt_int(b + str_len(b), note / 12 - 1);
     }
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
+    md_ink(4, 44, b);
     cv_hdot(100, 235, 74, C_INK);
     if (m == RS_MODAL) {
         for (h = 0; h < PX_NMODE; h++) {
@@ -1770,7 +1770,7 @@ static void graph_reson(uint16_t c)
             lg += (r - 65536u) >> 8;
             x = lg * 34u / 256u;
             if (x < 136u)
-                cv_rect(100 + (int32_t)x, 74 - (int32_t)(56u - h * 4u), 2, (int32_t)(56u - h * 4u), C_INK);
+                cv_ink(100 + (int32_t)x, 74 - (int32_t)(56u - h * 4u), 2, (int32_t)(56u - h * 4u));
         }
     } else
     for (h = 0; h < (m == RS_CHORD ? 4u : 16u); h++) {
@@ -1778,7 +1778,7 @@ static void graph_reson(uint16_t c)
         if (m == RS_PIPE && (h & 1u))
             continue;                                 /* PIPE: odd partials only (h = 0 is the 1st) */
         n = m == RS_CHORD ? 50u : 56u - h * 3u;
-        cv_rect(100 + (int32_t)x, 74 - (int32_t)n, 2, (int32_t)n, C_INK);
+        cv_ink(100 + (int32_t)x, 74 - (int32_t)n, 2, (int32_t)n);
     }
     (void)c;
     hmeter(4, 80, 86, (int32_t)((uint32_t)t->rs.peak * 1000u / 32767u), 0);   /* the ring's level */
@@ -1813,8 +1813,8 @@ static void graph_filter(uint16_t c)
     }
     md_text(4, 4, &MD_F3, 4, N_FTYPE[ty], C_INK);
     param_format(&TP[P_FCUT], t->p[P_FCUT], b, &u);
-    str_cpy(b + str_len(b), u, sizeof b - str_len(b));    /* "1.0kHz" */
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
+    str_append(b, u, sizeof b);    /* "1.0kHz" */
+    md_ink(4, 44, b);
     cv_hdot(100, 235, 28, C_INK);                              /* 0 dB */
     for (x = 0; x < 136; x++) {
         int32_t db = clamp(flt_resp_db(ty, x - cx, clamp(t->p[P_FRESO], 0, 127)), -36, 18);
@@ -1826,7 +1826,7 @@ static void graph_filter(uint16_t c)
     ex = clamp(t->p[P_FCUT] + t->p[P_FENV], 0, 127) * 135 / 127;   /* ENV: the cutoff at the hit */
     if (t->p[P_FENV])
         for (x = 10; x < 84; x += 4)
-            cv_rect(100 + ex, x, 1, 2, C_INK);
+            cv_ink(100 + ex, x, 1, 2);
 }
 
 /* GLO > DLY (both pages): the TIME large, its length in ms and the MODE under it; at the right the echo train over
@@ -1840,13 +1840,13 @@ static void graph_delay(void)
     char b[16];
     md_text(4, 4, &MD_F3, 4, N_DTIME[(uint32_t)song.g[G_DTIME] % (sizeof N_DTIME / sizeof N_DTIME[0])], C_INK);
     fmt_int(b, (int32_t)ms);
-    str_cpy(b + str_len(b), " MS", sizeof b - str_len(b));
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
-    md_text(4, 60, &MD_F3, 2, ping ? "PING-PONG" : "NORMAL", C_INK);
+    str_append(b, " MS", sizeof b);
+    md_ink(4, 44, b);
+    md_ink(4, 60, ping ? "PING-PONG" : "NORMAL");
     if (ping) {
         cv_hdot(100, 235, mid, C_INK);
-        md_text(226, 4, &MD_F3, 2, "L", C_INK);
-        md_text(226, 78, &MD_F3, 2, "R", C_INK);
+        md_ink(226, 4, "L");
+        md_ink(226, 78, "R");
     } else {
         cv_hdot(100, 235, 88, C_INK);
     }
@@ -1857,11 +1857,11 @@ static void graph_delay(void)
             break;
         if (ping) {
             if (k & 1u)
-                cv_rect(x, mid - h, 3, h, C_INK);
+                cv_ink(x, mid - h, 3, h);
             else
-                cv_rect(x, mid + 1, 3, h, C_INK);
+                cv_ink(x, mid + 1, 3, h);
         } else {
-            cv_rect(x, 88 - h, 3, h, C_INK);
+            cv_ink(x, 88 - h, 3, h);
         }
         if (k > 1u && dark * (int32_t)(k - 1u) > 96)   /* COLR: the later repeats duller */
             cv_dither(x - 1, ping ? ((k & 1u) ? mid - h : mid + 1) : 88 - h, 5, h, C_BG);
@@ -1905,10 +1905,10 @@ static void graph_reverb(void)
     b[x] = '.';
     b[x + 1] = (char)('0' + t60 * 10 / 44100 % 10);
     str_cpy(b + x + 2, " S", sizeof b - x - 2);
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
+    md_ink(4, 44, b);
     cv_hdot(100, 235, 88, C_INK);
     for (x = 0; x <= 4u; x++)
-        cv_rect(100 + (int32_t)x * 34, 86, 1, 5, C_INK);
+        cv_ink(100 + (int32_t)x * 34, 86, 1, 5);
     for (x = 0; x < 136u; x++) {
         int32_t h = (int32_t)x < px ? 78 - 78 * (int32_t)x / px : 0, hb = (int32_t)x < pb ? 78 - 78 * (int32_t)x / pb : 0, y;
         if (spring && h > 6 && x % drip == 0u)
@@ -1918,7 +1918,7 @@ static void graph_reverb(void)
             cv_line(99 + (int32_t)x, py, 100 + (int32_t)x, y, C_INK);
         py = y;
         if (hb > 0)
-            cv_rect(100 + (int32_t)x, 88 - hb, 1, hb, C_INK);
+            cv_ink(100 + (int32_t)x, 88 - hb, 1, hb);
         if (h > hb + 1)
             cv_dither(100 + (int32_t)x, 89 - h, 1, h - hb - 1, C_INK);
     }
@@ -1936,19 +1936,19 @@ static void graph_chorus(void)
     const char *u;
     param_format(&GP[G_CRATE], song.g[G_CRATE], b, &u);
     x = (uint32_t)md_text(4, 4, &MD_F3, 4, b, C_INK);
-    md_text((int32_t)x + 4, 30, &MD_F3, 2, "HZ", C_INK);
+    md_ink((int32_t)x + 4, 30, "HZ");
     fmt_int(b, lo * 1000 / FS);
-    str_cpy(b + str_len(b), "-", sizeof b - str_len(b));
+    str_append(b, "-", sizeof b);
     fmt_int(b + str_len(b), hi * 1000 / FS);
-    str_cpy(b + str_len(b), " MS", sizeof b - str_len(b));
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
+    str_append(b, " MS", sizeof b);
+    md_ink(4, 44, b);
     cv_hdot(100, 235, ylo, C_INK);
-    cv_rect(100, 88, 136, 1, C_INK);
+    cv_ink(100, 88, 136, 1);
     for (x = 0; x <= 4u; x++)
-        cv_rect(100 + (int32_t)x * 34, 86, 1, 5, C_INK);
+        cv_ink(100 + (int32_t)x * 34, 86, 1, 5);
     if (hz > 850u) {                                         /* too fast to draw: the band it sweeps */
         cv_dither(100, yhi, 136, ylo - yhi + 1, C_INK);
-        cv_rect(100, yhi, 136, 1, C_INK);
+        cv_ink(100, yhi, 136, 1);
         return;
     }
     for (x = 0; x < 136u; x++) {                             /* phase: x / 34 s at hz / 100, 2^32 a cycle */
@@ -1979,13 +1979,13 @@ static void graph_insert(void)
     md_text(4, 4, &MD_F3, 4, N_ITYPE[ty], C_INK);
     str_cpy(b, "MIX ", sizeof b);
     param_format(&TP[P_IMIX], t->p[P_IMIX], b + 4, &u);
-    str_cpy(b + str_len(b), u, sizeof b - str_len(b));
+    str_append(b, u, sizeof b);
     if (ty)
-        md_text(4, 30, &MD_F3, 2, b, C_INK);
+        md_ink(4, 30, b);
     str_cpy(b, "SRR ", sizeof b);
     param_format(&TP[P_SRR], srr, b + 4, &u);
-    str_cpy(b + str_len(b), u, sizeof b - str_len(b));
-    md_text(4, 44, &MD_F3, 2, b, C_INK);
+    str_append(b, u, sizeof b);
+    md_ink(4, 44, b);
     cv_hdot(100, 235, 46, C_INK);                                /* 0 */
     for (i = 0; i < 136u; i++) {
         int32_t y, x = sine_i(i * 31580641u) * 3 / 4;        /* (one cycle across 136 px) */
@@ -2043,9 +2043,10 @@ static uint32_t graph_signature(void)
         h ^= slots_dirty() * 0x9E3779B1u + copy_src * 0x85EBCA6Bu;
         h = str_hash(h, chain.name);
     }
-    if (pg->graph == GR_STEPS || pg->graph == GR_GRID)
+    if (pg->graph == GR_STEPS || pg->graph == GR_GRID) {
         h ^= steps_hash(t) + (song.playing ? view_idx(t) + 1u : 0u) * 31u;
         h ^= (held_step() + 1u) * 977u;
+    }
     if (pg->graph == GR_GRID)                         /* step record's cursor, the key sounding, KEYS (the roll's view
                                                        * follows from these: draw_graph) */
         h ^= (ui.srec ? ui.sr_cur + 1u : 0u) * 1543u +
@@ -2098,10 +2099,10 @@ static const char *const PR_NAME[PR_N] = {"1/4", "1/8", "1/16", "1/32"};
 #define PF_CH 27                                      /* a cell's height; the rows 29 apart */
 static void perf_cell(int32_t x, int32_t y, int32_t w, const char *s, uint32_t st)   /* st: 0 off 1 held 2 run 3 dim */
 {
-    int32_t tx = x + (w - md_text_w(&MD_F3, 2, s)) / 2, ty = y + (PF_CH - 10) / 2;
+    int32_t tx = x + (w - md_width(s)) / 2, ty = y + (PF_CH - 10) / 2;
     if (st == 1u || st == 2u) {                      /* held / running: solid, the name in BG */
-        cv_rect(x, y, w, PF_CH, C_INK);
-        md_text(tx, ty, &MD_F3, 2, s, C_BG);
+        cv_ink(x, y, w, PF_CH);
+        md_bg(tx, ty, s);
         return;
     }
     if (st == 3u) {                                  /* not available: a dotted outline */
@@ -2112,7 +2113,7 @@ static void perf_cell(int32_t x, int32_t y, int32_t w, const char *s, uint32_t s
     } else {
         cv_frame(x, y, w, PF_CH, C_INK);
     }
-    md_text(tx, ty, &MD_F3, 2, s, C_INK);
+    md_ink(tx, ty, s);
 }
 static void graph_perf(void)
 {
@@ -2121,8 +2122,8 @@ static void graph_perf(void)
     for (nw = rg_plan(&ui.graph_sig, sig, 0, Y_GRAPH, 240, H_GRAPH), wi = 0; wi < nw; wi++) {
         rg_win(wi, Y_GRAPH, C_BG);
         cv_oy = 0;
-        cv_rect(0, 0, 1, H_GRAPH, C_INK);
-        cv_rect(239, 0, 1, H_GRAPH, C_INK);
+        cv_ink(0, 0, 1, H_GRAPH);
+        cv_ink(239, 0, 1, H_GRAPH);
         for (i = 0; i < 10u; i++) {
             uint32_t e = PF_BLACK[i];
             perf_cell(4 + (int32_t)(i % 5u) * 47, i < 5u ? 3 : 32, 44, PF_NAME[e],
@@ -2132,7 +2133,7 @@ static void graph_perf(void)
             char n[3] = {'T', (char)('1' + i), 0};
             perf_cell(4 + (int32_t)i * 29, 61, 27, n, (held >> (PF_T1 + i)) & 1u);
         }
-        md_text(4 + (44 - md_text_w(&MD_F3, 2, "RPT")) / 2, 90 + (PF_CH - 10) / 2, &MD_F3, 2, "RPT", C_INK);
+        md_ink(4 + (44 - md_width("RPT")) / 2, 90 + (PF_CH - 10) / 2, "RPT");
         for (i = 0; i < PR_N; i++)
             perf_cell(4 + (int32_t)(i + 1u) * 47, 90, 44, PR_NAME[i], i == rate);
         cv_blit(0, Y_GRAPH);
@@ -2177,8 +2178,8 @@ static void draw_mute(void)
     ui.force = 0;
     cv_begin_at(240, 124, MU_Y, C_BG);
     cv_oy = 0;
-    cv_rect(0, 0, 1, 124, C_INK);
-    cv_rect(239, 0, 1, 124, C_INK);
+    cv_ink(0, 0, 1, 124);
+    cv_ink(239, 0, 1, 124);
     for (k = 0; k < NTRK; k++) {                     /* audible: solid; muted: an outline; waiting for the bar: the
                                                        * box blinks solid / outline */
         int32_t bx = (int32_t)MU_BX(k), by = (int32_t)(MU_BY(k) - MU_Y);
@@ -2188,42 +2189,42 @@ static void draw_mute(void)
         uint16_t pen = on ? C_BG : C_INK;
         int hushed = on && song.solo && !((song.solo >> k) & 1u);   /* (another track's SOLO) */
         if (on)
-            cv_rect(bx, by, MU_BW, MU_BH, C_INK);
+            cv_ink(bx, by, MU_BW, MU_BH);
         else
             cv_frame(bx, by, MU_BW, MU_BH, C_INK);
         if (hushed)
             cv_dither(bx + 1, by + 1, (int32_t)MU_BW - 2, (int32_t)MU_BH - 2, C_BG);
         b[0] = (char)('1' + k);
         b[1] = 0;
-        md_text(bx + ((int32_t)MU_BW - md_text_w(&MD_F3, 2, b)) / 2, by + 6, &MD_F3, 2, b, pen);
-        md_text(bx + ((int32_t)MU_BW - md_text_w(&MD_F3, 2, mn)) / 2, by + 22, &MD_F3, 2, mn, pen);
+        md_label(bx + ((int32_t)MU_BW - md_width(b)) / 2, by + 6, b, pen);
+        md_label(bx + ((int32_t)MU_BW - md_width(mn)) / 2, by + 22, mn, pen);
         if ((song.solo >> k) & 1u)
-            md_text(bx + 4, by + 6, &MD_F3, 2, "S", pen);
+            md_label(bx + 4, by + 6, "S", pen);
         note_text(b, 53 + KEY_TRK_KEY[k]);
-        md_text(bx + ((int32_t)MU_BW - md_text_w(&MD_F3, 2, b)) / 2, by + (int32_t)MU_BH + 4, &MD_F3, 2, b, C_INK);
+        md_ink(bx + ((int32_t)MU_BW - md_width(b)) / 2, by + (int32_t)MU_BH + 4, b);
     }
     cv_blit(0, MU_Y);
     cv_begin_at(240, 62, 164, C_BG);                  /* "MUTE: NOW", "C# NOW  D# NEXT BAR" (the mode's dithered
                                                        * when not chosen), "G4 LEARN: OFF" / "ON" (MIDI LEARN) */
-    cv_rect(0, 0, 1, 62, C_INK);
-    cv_rect(239, 0, 1, 62, C_INK);
+    cv_ink(0, 0, 1, 62);
+    cv_ink(239, 0, 1, 62);
     str_cpy(b, settings.mutebar ? "MUTE: NEXT BAR" : "MUTE: NOW", sizeof b);
-    md_text((240 - md_text_w(&MD_F3, 2, b)) / 2, 4, &MD_F3, 2, b, C_INK);
-    w = md_text_w(&MD_F3, 2, "C# NOW  D# NEXT BAR");
+    md_ink((240 - md_width(b)) / 2, 4, b);
+    w = md_width("C# NOW  D# NEXT BAR");
     x = (240 - w) / 2;
-    k = (uint32_t)md_text(x, 24, &MD_F3, 2, "C# NOW", C_INK);
+    k = (uint32_t)md_ink(x, 24, "C# NOW");
     if (settings.mutebar)
         cv_dither(x, 24, (int32_t)k - x, 10, C_BG);
     x = (int32_t)k + 12;
-    k = (uint32_t)md_text(x, 24, &MD_F3, 2, "D# NEXT BAR", C_INK);
+    k = (uint32_t)md_ink(x, 24, "D# NEXT BAR");
     if (!settings.mutebar)
         cv_dither(x, 24, (int32_t)k - x, 10, C_BG);
-    w = md_text_w(&MD_F3, 2, "G4 LEARN") + 12 + md_text_w(&MD_F3, 2, solo_mom ? "F# SOLO MOM" : "F# SOLO TGL");
+    w = md_width("G4 LEARN") + 12 + md_width(solo_mom ? "F# SOLO MOM" : "F# SOLO TGL");
     x = (240 - w) / 2;
-    k = (uint32_t)md_text(x, 44, &MD_F3, 2, "G4 LEARN", C_INK);
+    k = (uint32_t)md_ink(x, 44, "G4 LEARN");
     if (!ui.ml.on)
         cv_dither(x, 44, (int32_t)k - x, 10, C_BG);
-    md_text((int32_t)k + 12, 44, &MD_F3, 2, solo_mom ? "F# SOLO MOM" : "F# SOLO TGL", C_INK);
+    md_ink((int32_t)k + 12, 44, solo_mom ? "F# SOLO MOM" : "F# SOLO TGL");
     cv_blit(0, 164);
 }
 /* PERFORM: KNOB 1..4 FILTER CRUSH THROW DEPTH (SHIMMER while OCT UP / DN plays) */
@@ -2272,14 +2273,14 @@ static void graph_motion(void)
             int ev = (int)((has[i >> 5] >> (i & 31u)) & 1u);
             cv_frame(x, y, 12, 22, C_INK);
             if (ev && motion_on(k))
-                cv_rect(x + 2, y + 2, 8, 18, C_INK);
+                cv_ink(x + 2, y + 2, 8, 18);
             else if (ev)
                 cv_dither(x + 2, y + 2, 8, 18, C_INK);
             if (i == ph)
                 cv_frame(x - 1, y - 1, 14, 24, C_INK);
         }
-        cv_rect(0, 0, 1, H_GRAPH, C_INK);
-        cv_rect(239, 0, 1, H_GRAPH, C_INK);
+        cv_ink(0, 0, 1, H_GRAPH);
+        cv_ink(239, 0, 1, H_GRAPH);
         cv_blit(0, Y_GRAPH);
     }
 }
@@ -2322,38 +2323,38 @@ static void graph_song(void)
             int s = i == sel, play = chain.running && i == chain.row;
             uint16_t pen = s ? C_BG : C_INK;
             if (s)
-                cv_rect(1, y - 3, 238, 16, C_INK);
+                cv_ink(1, y - 3, 238, 16);
             if (play)
                 md_text(4, y, &MD_ICON, 2, "p", pen);
             if (i >= c->count) {
-                md_text(16, y, &MD_F3, 2, "+", pen);
+                md_label(16, y, "+", pen);
                 if (!c->count)
-                    md_text(44, y, &MD_F3, 2, "KNOB 2: ADD A ROW", pen);
+                    md_label(44, y, "KNOB 2: ADD A ROW", pen);
                 continue;
             }
             fmt_int(b, (int32_t)i + 1);
-            md_text(16, y, &MD_F3, 2, b, pen);
+            md_label(16, y, b, pen);
             b[0] = (char)('A' + c->row[i].slot);
             b[1] = 0;
-            md_text(48, y, &MD_F3, 2, b, pen);
+            md_label(48, y, b, pen);
             b[0] = 'x';
             fmt_int(b + 1, c->row[i].repeat);
-            md_text(70, y, &MD_F3, 2, b, pen);
+            md_label(70, y, b, pen);
             if (play) {
                 fmt_int(b, chain.left);
                 str_cpy(b + str_len(b), " LEFT", 8);
-                md_text(234 - md_text_w(&MD_F3, 2, b), y, &MD_F3, 2, b, pen);
+                md_label(234 - md_width(b), y, b, pen);
             } else if (project_name(c->row[i].slot, nm) && nm[0]) {
                 char f[NAME_LEN + 1u];
                 md_fit(f, nm, sizeof f, 124);
-                md_text(108, y, &MD_F3, 2, f, pen);
+                md_label(108, y, f, pen);
             }
         }
         cv_vdot(40, 3, 112, C_INK);                       /* the column rules: row | slot | repeats | name (from the */
         cv_vdot(64, 3, 112, C_INK);                       /* first row's bar down) */
         cv_vdot(100, 3, 112, C_INK);
-        cv_rect(0, 0, 1, H_GRAPH, C_INK);
-        cv_rect(239, 0, 1, H_GRAPH, C_INK);
+        cv_ink(0, 0, 1, H_GRAPH);
+        cv_ink(239, 0, 1, H_GRAPH);
         cv_blit(0, Y_GRAPH);
     }
 }
@@ -2391,12 +2392,12 @@ static void scope_paint(void)
     if (ui.hot_t && settings.zoom) {                   /* ZOOM: the touched value large, under the tab */
         int32_t x;
         cv_popup(4, 16, 150, 50, "", C_INK, C_BG);
-        md_text(10, 20, &MD_F3, 2, ui.focus_l, C_INK);
+        md_ink(10, 20, ui.focus_l);
         x = md_text(10, 34, &MD_F3, 4, ui.focus_v, C_INK);
-        md_text(x + 4, 44, &MD_F3, 2, ui.focus_u, C_INK);
+        md_ink(x + 4, 44, ui.focus_u);
     }
-    cv_rect(0, 0, 1, 112, C_INK);
-    cv_rect(239, 0, 1, 112, C_INK);
+    cv_ink(0, 0, 1, 112);
+    cv_ink(239, 0, 1, 112);
 }
 
 /* Redraw the union of the old and new trace in each strip. A segment
@@ -2533,12 +2534,12 @@ static uint32_t graph_paint(int whole)
         int32_t x;
         top = 1;
         cv_popup(4, 4, 150, 50, "", C_INK, C_BG);
-        md_text(10, 8, &MD_F3, 2, ui.focus_l, C_INK);
+        md_ink(10, 8, ui.focus_l);
         x = md_text(10, 22, &MD_F3, 4, ui.focus_v, C_INK);
-        md_text(x + 4, 32, &MD_F3, 2, ui.focus_u, C_INK);
+        md_ink(x + 4, 32, ui.focus_u);
     }
-    cv_rect(0, 0, 1, H_GRAPH, C_INK);                 /* the frame's edges */
-    cv_rect(239, 0, 1, H_GRAPH, C_INK);
+    cv_ink(0, 0, 1, H_GRAPH);                 /* the frame's edges */
+    cv_ink(239, 0, 1, H_GRAPH);
     return top;
 }
 
@@ -2726,16 +2727,16 @@ static void draw_foot(void)
     str_cpy(b + 3, mn, sizeof b - 3);
     str_cpy(b + str_len(b), ">", 2);
     if (ui.layer) {
-        str_cpy(b + str_len(b), "PERFORM", sizeof b - str_len(b));
+        str_append(b, "PERFORM", sizeof b);
         str_cpy(right, "FX HOLD", sizeof right);
     } else if (ui.home) {
-        str_cpy(b + str_len(b), "SOUND", sizeof b - str_len(b));
+        str_append(b, "SOUND", sizeof b);
         str_cpy(right, "HOME 1/3", sizeof right);
     } else {
         uint32_t k, np = fam_pages(pg->fam, &k);
         if (pg->fam == FAM_HOME)                     /* COMP: HOME 2/3, 3/3 */
             k++, np++;
-        str_cpy(b + str_len(b), pg->title, sizeof b - str_len(b));
+        str_append(b, pg->title, sizeof b);
         if (np > 1) {
             fmt_int(right, (int32_t)k);
             str_cpy(right + str_len(right), "/", 4);
@@ -2758,14 +2759,14 @@ static void draw_foot(void)
         fmt_int(right + 5, (int32_t)ui.bank + 1);
     }
 #endif
-    md_fit(left, b, sizeof left, note ? 112 : 226 - (right[0] ? md_text_w(&MD_F3, 2, right) + 8 : 0));
+    md_fit(left, b, sizeof left, note ? 112 : 226 - (right[0] ? md_width(right) + 8 : 0));
     if (ui.hot_t && ui.hot_col < 4u && ui.focus_l[0]) {   /* a knob touched: its whole value ("CUT 16.0 KHZ") */
         str_cpy(b, ui.focus_l, sizeof b);
         str_cpy(b + str_len(b), " ", 2);
-        str_cpy(b + str_len(b), ui.focus_v, sizeof b - str_len(b));
+        str_append(b, ui.focus_v, sizeof b);
         if (ui.focus_u[0]) {
             str_cpy(b + str_len(b), " ", 2);
-            str_cpy(b + str_len(b), ui.focus_u, sizeof b - str_len(b));
+            str_append(b, ui.focus_u, sizeof b);
         }
         md_fit(left, b, sizeof left, 226);
         right[0] = 0;
@@ -2819,8 +2820,8 @@ static void draw_foot(void)
     ft.ph = (uint8_t)ph;
     for (i = 0; i < rg.n; i++) {
         rg_win(i, Y_TRIG, C_BG);
-        cv_rect(0, 0, 1, H_TRIG, C_INK);
-        cv_rect(239, 0, 1, H_TRIG, C_INK);
+        cv_ink(0, 0, 1, H_TRIG);
+        cv_ink(239, 0, 1, H_TRIG);
         cv_hdot(1, 238, 0, C_INK);
         cv_trigs(6, 5, n, on, acc, ph, C_INK, track_ink(song.sel));
         cv_lock_marks(6, 5, n, lmask, neon_theme() ? NEON_ACCENTS.caution : C_INK);
@@ -2832,17 +2833,17 @@ static void draw_foot(void)
     ui.foot_sig = sig;
     x0 = 240, x1 = 0;                                 /* the breadcrumb: the text's span (all else is ink) */
     if (ml[0]) {
-        int32_t hx = 234 - md_text_w(&MD_F3, 2, "OCT+ DONE"), e = 6 + md_text_w(&MD_F3, 2, ml);
+        int32_t hx = 234 - md_width("OCT+ DONE"), e = 6 + md_width(ml);
         x0 = 6, x1 = e;
         if (e + 2 + 8 <= hx)                          /* (as md_text's pen + 8 below) */
             x1 = 234;
     } else {
         if (left[0])
-            x0 = 6, x1 = 6 + md_text_w(&MD_F3, 2, left);
+            x0 = 6, x1 = 6 + md_width(left);
         if (note && fn[0])
-            x0 = x0 < 120 ? x0 : 120, x1 = x1 > 120 + md_text_w(&MD_F3, 2, fn) ? x1 : 120 + md_text_w(&MD_F3, 2, fn);
+            x0 = x0 < 120 ? x0 : 120, x1 = x1 > 120 + md_width(fn) ? x1 : 120 + md_width(fn);
         else if (!note && right[0])
-            x0 = x0 < 234 - md_text_w(&MD_F3, 2, right) ? x0 : 234 - md_text_w(&MD_F3, 2, right), x1 = 234;
+            x0 = x0 < 234 - md_width(right) ? x0 : 234 - md_width(right), x1 = 234;
     }
     rg_region(0, Y_CRUMB, 240, H_CRUMB);
     if (ui.force)
@@ -2854,15 +2855,15 @@ static void draw_foot(void)
     for (i = 0; i < rg.n; i++) {
         rg_win(i, 0, panel_pink());
         if (ml[0]) {                                 /* "T3 DECAY: SEND A CC", OCT+ DONE at the right where it fits */
-            int32_t hx = 234 - md_text_w(&MD_F3, 2, "OCT+ DONE");
-            if (md_text(6, 8, &MD_F3, 2, ml, C_BG) + 8 <= hx)
-                md_text(hx, 8, &MD_F3, 2, "OCT+ DONE", C_BG);
+            int32_t hx = 234 - md_width("OCT+ DONE");
+            if (md_bg(6, 8, ml) + 8 <= hx)
+                md_bg(hx, 8, "OCT+ DONE");
         } else {
-            md_text(6, 8, &MD_F3, 2, left, C_BG);
+            md_bg(6, 8, left);
             if (note)
-                md_text(120, 8, &MD_F3, 2, fn, C_BG);     /* "C#3 ACC SLD" */
+                md_bg(120, 8, fn);     /* "C#3 ACC SLD" */
             else if (right[0])
-                md_text(234 - md_text_w(&MD_F3, 2, right), 8, &MD_F3, 2, right, C_BG);
+                md_bg(234 - md_width(right), 8, right);
         }
         cv_blit(0, Y_CRUMB);
     }
@@ -2878,7 +2879,7 @@ static struct {
 } msgp;
 static int32_t msg_w(void)
 {
-    int32_t w = md_text_w(&MD_F3, 2, ui.msg) + 24;
+    int32_t w = md_width(ui.msg) + 24;
     return w > 236 ? 236 : w;
 }
 static void draw_msg(int again)
@@ -2890,7 +2891,7 @@ static void draw_msg(int again)
     ui.msg_sig = sig;
     cv_begin((uint32_t)w, (uint32_t)h + 1u, C_BG);
     cv_popup(0, 0, w, h, "", C_INK, C_BG);
-    md_text(12, 10, &MD_F3, 2, ui.msg, C_INK);
+    md_ink(12, 10, ui.msg);
     cv_blit((uint32_t)(120 - w / 2), MSG_Y);
     msgp.x = (int16_t)(120 - w / 2);
     msgp.w = (int16_t)w;
@@ -2900,9 +2901,9 @@ static void draw_msg(int again)
  * starts at the box (cv_popup drew the tab's lower part in it), so nothing beside the tab is wiped */
 static void popup_tab(int32_t x, int32_t y, int32_t w, const char *title)
 {
-    int32_t tw = md_text_w(&MD_F3, 2, title) + 12;
+    int32_t tw = md_width(title) + 12;
     cv_begin((uint32_t)tw, 6u, C_INK);
-    md_text(6, 3, &MD_F3, 2, title, C_BG);
+    md_bg(6, 3, title);
     cv_blit((uint32_t)(x + w / 2 - tw / 2), (uint32_t)(y - 6));
 }
 
@@ -2939,9 +2940,9 @@ static void draw_confirm(const char *q, const char *q2)
     verb[n] = 0;
     cv_begin(184, 75, C_BG);
     cv_popup(0, 0, 184, 74, verb, C_INK, C_BG);
-    md_text(92 - md_text_w(&MD_F3, 2, q) / 2, 10, &MD_F3, 2, q, C_INK);
+    md_ink(92 - md_width(q) / 2, 10, q);
     if (q2)
-        md_text(92 - md_text_w(&MD_F3, 2, q2) / 2, 24, &MD_F3, 2, q2, C_INK);
+        md_ink(92 - md_width(q2) / 2, 24, q2);
     cv_keycap(11, 40, "OCT-", "NO", C_INK);
     cv_keycap(99, 40, "OCT+", "YES", C_INK);
     cv_blit(28, 82);
@@ -2984,15 +2985,15 @@ static void draw_home_lev(int again)
         return;
     ui.lev_sig = sig;
     cv_begin_at(24, !ui.force && pp_on() ? (uint32_t)(Y_GRAPH - Y_KNOB) : 51u, Y_KNOB, C_BG);
-    md_text(12 - md_text_w(&MD_F3, 2, "LEV") / 2, 2, &MD_F3, 2, "LEV", C_INK);
+    md_ink(12 - md_width("LEV") / 2, 2, "LEV");
     if (m)
         cv_rect(9, 49 - m, 6, m, track_ink(song.sel));
     for (y = 14; y <= 48; y += 4) {
-        cv_rect(5, y, 2, 1, C_INK);
-        cv_rect(17, y, 2, 1, C_INK);
+        cv_ink(5, y, 2, 1);
+        cv_ink(17, y, 2, 1);
     }
     hs = lvl * 35 / 127;
-    cv_rect(7, 47 - hs, 10, 2, C_INK);               /* the setting */
+    cv_ink(7, 47 - hs, 10, 2);               /* the setting */
     cv_blit(63, Y_KNOB);
 }
 
@@ -3054,7 +3055,7 @@ static void draw_home_strip(void)
         str_cpy(m, "SONG ", sizeof m);
         fmt_int(m + 5, (int32_t)chain.row + 1);
     }
-    if (lock_view_step() < NSTEP && 4 + md_text_w(&MD_F3, 2, m) > 61) {   /* the left block's 58 px (LEV's column
+    if (lock_view_step() < NSTEP && 4 + md_width(m) > 61) {   /* the left block's 58 px (LEV's column
                                                        * paints over more): "LOCK 5" (the top bar has LOCK STEP 5) */
         str_cpy(m, "LOCK ", sizeof m);
         fmt_int(m + 5, (int32_t)lock_view_step() + 1);
@@ -3073,7 +3074,7 @@ static void draw_home_strip(void)
         str_cpy(nm, "SESSION", sizeof nm);
     }
 #endif
-    lx1 = m[0] ? 4 + md_text_w(&MD_F3, 2, m) : 0;
+    lx1 = m[0] ? 4 + md_width(m) : 0;
     rg_region(0, Y_KNOB, 240, 52);
     if (ui.force) {                                   /* whole, but LEV's column (its own canvas, next) */
         rg_add(0, 0, 63, 52);
@@ -3107,38 +3108,38 @@ static void draw_home_strip(void)
         rg_clip_h(Y_GRAPH - Y_KNOB);
     for (i = 0; i < rg.n; i++) {
         rg_win(i, Y_KNOB, C_BG);
-        cv_rect(0, 0, 1, 52, C_INK);
-        cv_rect(239, 0, 1, 52, C_INK);
+        cv_ink(0, 0, 1, 52);
+        cv_ink(239, 0, 1, 52);
         for (c = 0; c < 4u; c++)                      /* the bar boxes (home_bar) */
             if (c == cur)
-                cv_rect(6 + (int32_t)c * 13, 3, 10, 6, C_INK);
+                cv_ink(6 + (int32_t)c * 13, 3, 10, 6);
             else
                 cv_frame(6 + (int32_t)c * 13, 3, 10, 6, C_INK);
-        cv_rect(2, 13, 59, 24, C_INK);                /* the project box */
-        md_text(31 - md_text_w(&MD_F3, 2, pj) / 2, 15, &MD_F3, 2, pj, C_BG);
-        md_text(31 - md_text_w(&MD_F3, 2, nm) / 2, 26, &MD_F3, 2, nm, C_BG);
-        md_text(4, 40, &MD_F3, 2, m, C_INK);
-        cv_rect(62, 0, 1, 51, C_INK);
-        cv_rect(87, 0, 1, 51, C_INK);
+        cv_ink(2, 13, 59, 24);                /* the project box */
+        md_bg(31 - md_width(pj) / 2, 15, pj);
+        md_bg(31 - md_width(nm) / 2, 26, nm);
+        md_ink(4, 40, m);
+        cv_ink(62, 0, 1, 51);
+        cv_ink(87, 0, 1, 51);
         cv_vdot(125, 0, 50, C_INK);
         cv_vdot(163, 0, 50, C_INK);
         cv_vdot(201, 0, 50, C_INK);
         cv_hdot(88, 238, 12, C_INK);
         for (c = 0; c < 4u; c++) {
-            int32_t cx = HS_CX(c), vw = md_text_w(&MD_F3, 2, v[c]), vy = r[c] >= 0 ? 37 : 24;
+            int32_t cx = HS_CX(c), vw = md_width(v[c]), vy = r[c] >= 0 ? 37 : 24;
             if (!l[c][0])
                 continue;
-            md_text(cx - md_text_w(&MD_F3, 2, l[c]) / 2, 2, &MD_F3, 2, l[c], C_INK);
+            md_ink(cx - md_width(l[c]) / 2, 2, l[c]);
             if (r[c] >= 0)
                 cv_knob(cx, 24, 7, r[c], md[c], track_ink(song.sel));
             if ((inv >> c) & 1u) {                    /* touched, or a step's lock: the value inverted */
                 cv_rect(cx - vw / 2 - 2, vy - 2, vw + 4, 13, track_ink(song.sel));
-                md_text(cx - vw / 2, vy, &MD_F3, 2, v[c], C_BG);
+                md_bg(cx - vw / 2, vy, v[c]);
             } else {
-                md_text(cx - vw / 2, vy, &MD_F3, 2, v[c], C_INK);
+                md_ink(cx - vw / 2, vy, v[c]);
             }
         }
-        cv_rect(1, 51, 238, 1, C_INK);
+        cv_ink(1, 51, 238, 1);
         cv_blit(0, Y_KNOB);
     }
     draw_home_lev((int)lev);
@@ -3381,7 +3382,7 @@ __attribute__((always_inline)) static inline void ui_draw(void)
         rg_keep(120 - msg_w() / 2, MSG_Y, msg_w(), MSG_H);
     if (ui.bpm_t) {                                   /* (TEMPO: its box, its tab) */
         rg_keep(30, 76, 180, 91);
-        rg_keep(120 - (md_text_w(&MD_F3, 2, "TEMPO") + 12) / 2, 70, md_text_w(&MD_F3, 2, "TEMPO") + 12, 6);
+        rg_keep(120 - (md_width("TEMPO") + 12) / 2, 70, md_width("TEMPO") + 12, 6);
     }
     if (ui.force)
         draw_frame();

@@ -467,6 +467,14 @@ static int32_t md_text_w(const md_font_t *f, uint32_t sc, const char *s)
     return w ? w - (int32_t)sc : 0;
 }
 
+
+static int32_t md_label(int32_t x, int32_t y, const char *s, uint16_t c) { return md_text(x, y, &MD_F3, 2, s, c); }
+static int32_t md_ink(int32_t x, int32_t y, const char *s) { return md_label(x, y, s, C_INK); }
+static int32_t md_bg(int32_t x, int32_t y, const char *s) { return md_label(x, y, s, C_BG); }
+static int32_t md_width(const char *s) { return md_text_w(&MD_F3, 2, s); }
+static void cv_ink(int32_t x, int32_t y, int32_t w, int32_t h) { cv_rect(x, y, w, h, C_INK); }
+static void cv_bg(int32_t x, int32_t y, int32_t w, int32_t h) { cv_rect(x, y, w, h, C_BG); }
+
 /* ---- Machinedrum-style primitives (spec 2026-10-19-md-ui §4); all 1 px, two colours */
 
 /* a canvas that will be blitted at screen row sy (so cv_dither's pattern is continuous across strips) */
@@ -580,9 +588,9 @@ static void cv_knob(int32_t cx, int32_t cy, int32_t r, int32_t v, int32_t lfo, u
 /* inverted title tab: ink box 13 px tall, the text in bg; returns its width */
 static int32_t cv_tab(int32_t x, int32_t y, const char *s, uint16_t ink, uint16_t bg)
 {
-    int32_t w = md_text_w(&MD_F3, 2, s) + 6;
+    int32_t w = md_width(s) + 6;
     cv_rect(x, y, w, 13, ink);
-    md_text(x + 3, y + 2, &MD_F3, 2, s, bg);
+    md_label(x + 3, y + 2, s, bg);
     return w;
 }
 
@@ -599,30 +607,30 @@ static void cv_popup(int32_t x, int32_t y, int32_t w, int32_t h, const char *tit
     cv_rect(x + w - 1, y, 1, 1, bg);
     cv_rect(x, y + h, 1, 1, bg);
     if (title && title[0]) {
-        int32_t tw = md_text_w(&MD_F3, 2, title) + 12, tx = x + w / 2 - tw / 2;
+        int32_t tw = md_width(title) + 12, tx = x + w / 2 - tw / 2;
         cv_rect(tx, y - 6, tw, 15, ink);
-        md_text(tx + 6, y - 3, &MD_F3, 2, title, bg);
+        md_label(tx + 6, y - 3, title, bg);
     }
 }
 
 /* a key name in a 1 px box (14 px tall), the action 4 px after it; returns the end x */
 static int32_t cv_keycap(int32_t x, int32_t y, const char *key, const char *act, uint16_t ink)
 {
-    int32_t w = md_text_w(&MD_F3, 2, key) + 6;
+    int32_t w = md_width(key) + 6;
     cv_frame(x, y, w, 14, ink);
-    md_text(x + 3, y + 2, &MD_F3, 2, key, ink);
-    return act && act[0] ? md_text(x + w + 4, y + 2, &MD_F3, 2, act, ink) : x + w;
+    md_label(x + 3, y + 2, key, ink);
+    return act && act[0] ? md_label(x + w + 4, y + 2, act, ink) : x + w;
 }
 
 /* a button 15 px tall: outline + ink text (off), ink box + bg text (on) */
 static void cv_button(int32_t x, int32_t y, int32_t w, const char *s, int on, uint16_t ink, uint16_t bg)
 {
-    int32_t tx = x + (w - md_text_w(&MD_F3, 2, s)) / 2;
+    int32_t tx = x + (w - md_width(s)) / 2;
     if (on)
         cv_rect(x, y, w, 15, ink);
     else
         cv_frame(x, y, w, 15, ink);
-    md_text(tx, y + 3, &MD_F3, 2, s, on ? bg : ink);
+    md_label(tx, y + 3, s, on ? bg : ink);
 }
 
 /* the first n of 16 trigs: 10x10 boxes on a 14 px pitch, +2 px per beat; a trig (bit i of on16) solid when accented
@@ -689,8 +697,8 @@ static void cv_vu(int32_t ox, int32_t oy, uint32_t f, uint32_t half, int16_t *pe
             peaks[i] = (int16_t)(p2 < lvl * 2 ? lvl * 2 : p2);
             ph = peaks[i] / 2;
         }
-        cv_rect(x, oy + 58 / s - ph - 4 / s, w, 2 / s, C_INK);
-        cv_rect(x, bot + ph + 2 / s, w, 2 / s, C_INK);
+        cv_ink(x, oy + 58 / s - ph - 4 / s, w, 2 / s);
+        cv_ink(x, bot + ph + 2 / s, w, 2 / s);
     }
 }
 

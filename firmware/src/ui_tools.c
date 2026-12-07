@@ -176,7 +176,7 @@ static void tl_copy_step(uint32_t s)              /* COPY STEP: step s of the se
     tl.st_ok = 1;
     tl.st_from = (uint8_t)s;
     tl_range(m, "STEP ", s, s);
-    str_cpy(m + str_len(m), " COPIED", sizeof m - str_len(m));
+    str_append(m, " COPIED", sizeof m);
     ui_message(m);
 }
 static void tl_paste_step(uint32_t s)             /* PASTE STEP: the step buffer into step s */
@@ -459,7 +459,7 @@ static void tools_leds(uint8_t *nl)
 #define TL_Y 22u                                    /* the upper canvas: 240 x 124 at y 22 */
 #define TL_Y2 146u                                  /* the lower one: 240 x 93 */
 #define TL_H2 93u
-static void tl_text_r(int32_t xr, int32_t y, const char *s, uint16_t c) { md_text(xr - md_text_w(&MD_F3, 2, s), y, &MD_F3, 2, s, c); }
+static void tl_text_r(int32_t xr, int32_t y, const char *s, uint16_t c) { md_label(xr - md_width(s), y, s, c); }
 static void draw_tools(void)
 {
     static const struct { uint8_t key; const char *note, *name; } TOOL[10] = {
@@ -497,10 +497,10 @@ static void draw_tools(void)
     ui.force = 0;
     cv_begin_at(240, 124, TL_Y, C_BG);
     cv_oy = 0;
-    cv_rect(0, 0, 1, 124, C_INK);
-    cv_rect(239, 0, 1, 124, C_INK);
+    cv_ink(0, 0, 1, 124);
+    cv_ink(239, 0, 1, 124);
     tl_range(b, "STEPS ", a, a + 15u);                /* (the track: the top bar's T<n>) */
-    md_text(6, 3, &MD_F3, 2, b, C_INK);
+    md_ink(6, 3, b);
     str_cpy(b, "LEN ", sizeof b);
     fmt_int(b + 4, (int32_t)len);
     tl_text_r(234, 3, b, C_INK);
@@ -511,62 +511,62 @@ static void draw_tools(void)
         if (si >= len) {
             cv_dither(x, y, 12, 24, C_INK);
         } else if (st->on) {
-            cv_rect(x, y, 12, 24, C_INK);
+            cv_ink(x, y, 12, 24);
             if (st->acc)
-                cv_rect(x + 3, y + 3, 6, 4, C_BG);
+                cv_bg(x + 3, y + 3, 6, 4);
         } else {
             cv_frame(x, y, 12, 24, C_INK);
         }
         if ((lkm >> k) & 1u)
-            cv_rect(x + 4, y + 27, 4, 3, C_INK);
+            cv_ink(x + 4, y + 27, 4, 3);
         if (tl.sel ? si >= tl.s0 && si <= tl.s1 : si == ph)
-            cv_rect(tl.sel ? x - 1 : x, y + 31, tl.sel ? 14 : 12, 3, C_INK);   /* the selection, or the playhead */
+            cv_ink(tl.sel ? x - 1 : x, y + 31, tl.sel ? 14 : 12, 3);   /* the selection, or the playhead */
         if (!(k & 3u)) {
             fmt_int(b, (int32_t)si + 1);
-            md_text(x, y + 36, &MD_F3, 2, b, C_INK);
+            md_ink(x, y + 36, b);
         }
     }
     for (k = 0; k < NSTEP; k++) {                   /* the pattern: 4 rows of 16, 12 x 4 cells, every 8 px from y 70 */
         int32_t x = 8 + (int32_t)(k % 16u) * 14, y = 70 + (int32_t)(k / 16u) * 8;
         if (tl.sel && k >= tl.s0 && k <= tl.s1) {    /* the selection: a solid band, its steps on holes in it */
-            cv_rect(x - 1, y - 1, 14, 6, C_INK);
+            cv_ink(x - 1, y - 1, 14, 6);
             if (k < len && t->step[k].on)
-                cv_rect(x + 2, y + 1, 8, 2, C_BG);
+                cv_bg(x + 2, y + 1, 8, 2);
         } else if (k >= len) {
             cv_hdot(x, x + 11, y + 3, C_INK);
         } else if (t->step[k].on) {
-            cv_rect(x, y, 12, 4, C_INK);
+            cv_ink(x, y, 12, 4);
         } else {
-            cv_rect(x, y + 3, 12, 1, C_INK);
+            cv_ink(x, y + 3, 12, 1);
         }
     }
-    cv_rect(2, 70 + (int32_t)ui.bank * 8, 3, 4, C_INK);   /* the bank shown */
+    cv_ink(2, 70 + (int32_t)ui.bank * 8, 3, 4);   /* the bank shown */
     if (tl.sel) {                                   /* the selection page: START / END on KNOB 1 / 2 */
         str_cpy(b, "K1 START ", sizeof b);
         fmt_int(b + str_len(b), (int32_t)tl.s0 + 1);
-        md_text(6, 108, &MD_F3, 2, b, C_INK);
+        md_ink(6, 108, b);
         str_cpy(b, "K2 END ", sizeof b);
         fmt_int(b + str_len(b), (int32_t)tl.s1 + 1);
         tl_text_r(234, 108, b, C_INK);
     } else if (tl.arm) {
-        md_text(6, 108, &MD_F3, 2, "PASTE SEL: PICK A STEP", C_INK);
+        md_ink(6, 108, "PASTE SEL: PICK A STEP");
     }
     cv_blit(0, TL_Y);
     cv_begin_at(240, TL_H2, TL_Y2, C_BG);
     cv_oy = 0;
-    cv_rect(0, 0, 1, (int32_t)TL_H2, C_INK);
-    cv_rect(239, 0, 1, (int32_t)TL_H2, C_INK);
+    cv_ink(0, 0, 1, (int32_t)TL_H2);
+    cv_ink(239, 0, 1, (int32_t)TL_H2);
     cv_hdot(1, 238, 0, C_INK);
     for (k = 0; k < 10u; k++) {                     /* the tools: two columns, five rows */
         uint32_t key = TOOL[k].key;
         int32_t x = k < 5u ? 5 : 125, y = 4 + (int32_t)(k % 5u) * 12, xe;
         uint16_t pen = tl_tool_act(key) ? C_BG : C_INK;
-        xe = md_text(x, y, &MD_F3, 2, TOOL[k].note, C_INK) + 5;   /* (the key, then its tool) */
+        xe = md_ink(x, y, TOOL[k].note) + 5;   /* (the key, then its tool) */
         if (pen == C_BG)
-            cv_rect(xe - 2, y - 1, md_text_w(&MD_F3, 2, TOOL[k].name) + 4, 12, C_INK);
-        md_text(xe, y, &MD_F3, 2, TOOL[k].name, pen);
+            cv_ink(xe - 2, y - 1, md_width(TOOL[k].name) + 4, 12);
+        md_label(xe, y, TOOL[k].name, pen);
         if (!tl_tool_ok(key))
-            cv_dither(x, y, xe + md_text_w(&MD_F3, 2, TOOL[k].name) - x, 10, C_BG);
+            cv_dither(x, y, xe + md_width(TOOL[k].name) - x, 10, C_BG);
     }
     cv_hdot(1, 238, 64, C_INK);
     if (ui.msg_t) {                                 /* the last message (over the clipboard's line) */
@@ -577,22 +577,22 @@ static void draw_tools(void)
         str_cpy(b, "CLIP EMPTY", sizeof b);
     }
     if (!ui.msg_t && tl.lkn) {
-        str_cpy(b + str_len(b), " +", sizeof b - str_len(b));
+        str_append(b, " +", sizeof b);
         fmt_int(b + str_len(b), (int32_t)tl.lkn);
-        str_cpy(b + str_len(b), tl.lkn == 1u ? " LOCK" : " LOCKS", sizeof b - str_len(b));
+        str_append(b, tl.lkn == 1u ? " LOCK" : " LOCKS", sizeof b);
     }
-    md_text(5, 68, &MD_F3, 2, b, C_INK);
+    md_ink(5, 68, b);
     if (tl.st_ok) {                                 /* the step buffer */
         tl_range(b, "STEP ", tl.st_from, tl.st_from);
         if (tl.st_n) {
-            str_cpy(b + str_len(b), " +", sizeof b - str_len(b));
+            str_append(b, " +", sizeof b);
             fmt_int(b + str_len(b), (int32_t)tl.st_n);
-            str_cpy(b + str_len(b), tl.st_n == 1u ? " LOCK" : " LOCKS", sizeof b - str_len(b));
+            str_append(b, tl.st_n == 1u ? " LOCK" : " LOCKS", sizeof b);
         }
     } else {
         str_cpy(b, "STEP EMPTY", sizeof b);
     }
-    md_text(5, 80, &MD_F3, 2, b, C_INK);
+    md_ink(5, 80, b);
     tl_text_r(234, 80, "OCT BANK", C_INK);         /* (OCT- / OCT+: the bank; the tenth tool slot is CLEAR's) */
     cv_blit(0, TL_Y2);
 }

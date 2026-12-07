@@ -269,18 +269,18 @@ static void draw_name(void)
     str_cpy(b, "NAME PROJECT A", sizeof b);        /* the title bar: an ink bar, the title and n/12 in BG */
     b[str_len(b) - 1u] = (char)('A' + nm.slot);
     cv_begin(240, 16, C_INK);
-    md_text(6, 3, &MD_F3, 2, ui.msg_t ? ui.msg : b, C_BG);
+    md_bg(6, 3, ui.msg_t ? ui.msg : b);
     fmt_int(b, nm.len);
     str_cpy(b + str_len(b), "/12", 4);
-    md_text(234 - md_text_w(&MD_F3, 2, b), 3, &MD_F3, 2, b, C_BG);
+    md_bg(234 - md_width(b), 3, b);
     cv_blit(0, 0);
     for (x = 0; x < 2u; x++) {                     /* the rest in two bands */
         uint32_t y0 = 16u + x * 112u;
         cv_begin_at(240, 112, y0, C_BG);
         cv_oy = -(int32_t)y0;
-        cv_rect(0, (int32_t)y0, 1, 112, C_INK);
-        cv_rect(239, (int32_t)y0, 1, 112, C_INK);
-        cv_rect(0, 239, 240, 1, C_INK);
+        cv_ink(0, (int32_t)y0, 1, 112);
+        cv_ink(239, (int32_t)y0, 1, 112);
+        cv_ink(0, 239, 240, 1);
         for (i = 0; i <= NAME_LEN; i++) {           /* the name: F3 at 3x in 18 px slots; the cursor a solid block
                                                      * (dithered while a key's letters cycle) */
             int32_t cx = 12 + 18 * (int32_t)i;
@@ -291,7 +291,7 @@ static void draw_name(void)
                 if (nm.key)
                     cv_dither(cx, 70, 18, 3, C_INK);
                 else
-                    cv_rect(cx, 70, 18, 3, C_INK);
+                    cv_ink(cx, 70, 18, 3);
             }
             if (c[0] && c[0] != ' ')
                 md_text(cx + (18 - md_text_w(&MD_F3, 3, c)) / 2, 44, &MD_F3, 3, c, C_INK);
@@ -299,9 +299,9 @@ static void draw_name(void)
         if (nm.key) {
             str_cpy(b, nm_group(nm.key - 1u), sizeof b);
             str_cpy(b + str_len(b), "  TAP AGAIN: NEXT", 20);
-            md_text(6, 84, &MD_F3, 2, b, C_INK);
+            md_ink(6, 84, b);
         } else {
-            md_text(6, 84, &MD_F3, 2, nm.num ? "123: ONE TAP, ONE CHARACTER" : "ABC: TAP AGAIN, NEXT LETTER", C_INK);
+            md_ink(6, 84, nm.num ? "123: ONE TAP, ONE CHARACTER" : "ABC: TAP AGAIN, NEXT LETTER");
         }
         for (i = 0; i < 2u; i++) {                 /* the white keys: the left octave, then the right one */
             uint32_t p;
@@ -311,14 +311,14 @@ static void draw_name(void)
                 if (p < i * 8u + 7u)
                     str_cpy(b + str_len(b), " ", 2);
             }
-            md_text(120 - md_text_w(&MD_F3, 2, b) / 2, 104 + 16 * (int32_t)i, &MD_F3, 2, b, C_INK);
+            md_ink(120 - md_width(b) / 2, 104 + 16 * (int32_t)i, b);
         }
         i = (uint32_t)cv_keycap(8, 142, "F#", "LEFT", C_INK);
         i = (uint32_t)cv_keycap((int32_t)i + 10, 142, "G#", "SPACE", C_INK);
         cv_keycap((int32_t)i + 10, 142, "A#", "RIGHT", C_INK);
         i = (uint32_t)cv_keycap(8, 162, "C#", "DELETE", C_INK);
         cv_keycap((int32_t)i + 10, 162, "D#", nm.num ? "ABC" : "123", C_INK);
-        md_text(8, 186, &MD_F3, 2, "KNOB 1 MOVE   KNOB 2 CHAR", C_INK);
+        md_ink(8, 186, "KNOB 1 MOVE   KNOB 2 CHAR");
         i = (uint32_t)cv_keycap(8, 206, "OCT-", "CANCEL", C_INK);
         cv_keycap((int32_t)i + 12, 206, "OCT+", "RENAME", C_INK);
         cv_oy = 0;

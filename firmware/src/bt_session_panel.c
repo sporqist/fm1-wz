@@ -196,7 +196,7 @@ static void ws_draw_pads(uint16_t accent)
         cv_rect(x, y, 25, 25, active ? accent : accents->surface);
         if (!active)
             cv_frame(x, y, 25, 25, accents->edge);
-        md_text(x + (25 - md_text_w(&MD_F3, 2, number)) / 2, y + 7, &MD_F3, 2, number, active ? C_BG : C_INK);
+        md_label(x + (25 - md_width(number)) / 2, y + 7, number, active ? C_BG : C_INK);
         if (waiting & (1u << i))
             cv_rect(x + 2, y + 26, 21, 3, accents->caution);
     }
@@ -222,7 +222,7 @@ static void ws_panel_draw(void)
             char address[] = "   A V1";
             address[3] += (char)(ws.view.slot - 1);
             address[6] += (char)ws.view.variation;
-            str_cpy(target + str_len(target), address, sizeof target - str_len(target));
+            str_append(target, address, sizeof target);
         }
         for (unsigned i = 0; i < 16; i++)
             grid[i] = i >= ws.view.count ? ' ' : (ws.view.mask & (1u << i)) ? 'X' : '.';
@@ -350,19 +350,19 @@ static void ws_panel_draw(void)
             cv_wz_background(135, 47);
         if (multicolour) {
             uint16_t accent = global ? C_INK : track_ink(ws.track);
-            int width = md_text_w(&MD_F3, 2, scope) + 10;
+            int width = md_width(scope) + 10;
             cv_rect(0, 0, 240, 36, accents->surface);
             cv_wz_initials(5, 9, accent);
-            md_text(44, 13, &MD_F3, 2, WS_TITLES[c.section], C_INK);
+            md_ink(44, 13, WS_TITLES[c.section]);
             cv_rect(232 - width, 9, width, 18, accent);
-            md_text(237 - width, 13, &MD_F3, 2, scope, C_BG);
-            md_text(8, 40, &MD_F3, 2, target, accents->secondary);
+            md_bg(237 - width, 13, scope);
+            md_label(8, 40, target, accents->secondary);
             if (pads) {
                 ws_draw_pads(accent);
-                md_text(8, 126, &MD_F3, 2, ws.pending ? "SENDING" : name, ws.pending ? accents->caution : C_INK);
+                md_label(8, 126, ws.pending ? "SENDING" : name, ws.pending ? accents->caution : C_INK);
             } else {
                 if (c.section || !online)
-                    md_text(8, 62, &MD_F3, 2, name, online ? C_INK : accents->error);
+                    md_label(8, 62, name, online ? C_INK : accents->error);
                 unsigned scale = md_text_w(&MD_F3, 4, value) <= 224 ? 4 : 3;
                 md_text(8, 87, &MD_F3, scale, value, accent);
             }
@@ -377,25 +377,25 @@ static void ws_panel_draw(void)
                 status = accents->error;
             cv_rect(0, 149, 240, 27, accents->surface);
             cv_rect(0, 149, 3, 27, status);
-            md_text(8, 157, &MD_F3, 2, hint, status);
+            md_label(8, 157, hint, status);
             if (online) {
-                md_text(8, 184, &MD_F3, 2, c.section ? fields : "EDIT SOUND   FX EFFECTS", C_INK);
-                md_text(8, 201, &MD_F3, 2, global ? "K3 PAGE" : "K3 PAGE   ALGO TRACK", accents->secondary);
+                md_ink(8, 184, c.section ? fields : "EDIT SOUND   FX EFFECTS");
+                md_label(8, 201, global ? "K3 PAGE" : "K3 PAGE   ALGO TRACK", accents->secondary);
             }
-            md_text(8, 222, &MD_F3, 2, back, accents->secondary);
+            md_label(8, 222, back, accents->secondary);
         } else {
-            cv_rect(0, 0, 240, 36, C_INK);
+            cv_ink(0, 0, 240, 36);
             cv_wz_initials(5, 9, C_BG);
-            md_text(44, 13, &MD_F3, 2, WS_TITLES[c.section], C_BG);
-            md_text(168, 13, &MD_F3, 2, scope, C_BG);
+            md_bg(44, 13, WS_TITLES[c.section]);
+            md_bg(168, 13, scope);
             wz_label(8, 40, 2, target, C_INK);
             wz_label(8, 59, 2, name, C_INK);
             wz_label(8, 86, c.section ? 3 : 2, value, C_INK);
             cv_hdot(8, 232, 120, C_INK);
             wz_label(8, 136, 2, hint, C_INK);
-            md_text(8, 161, &MD_F3, 2, c.section ? fields : "EDIT SOUND   FX EFFECTS", C_INK);
-            md_text(8, 184, &MD_F3, 2, global ? "K3 PAGE" : "K3 PAGE   ALGO TRACK", C_INK);
-            md_text(8, 212, &MD_F3, 2, back, C_INK);
+            md_ink(8, 161, c.section ? fields : "EDIT SOUND   FX EFFECTS");
+            md_ink(8, 184, global ? "K3 PAGE" : "K3 PAGE   ALGO TRACK");
+            md_ink(8, 212, back);
         }
 #if FELUCCA_HEADPHONE_AUDIO
         if (*monitor)

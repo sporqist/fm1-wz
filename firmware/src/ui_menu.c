@@ -147,7 +147,7 @@ static void about_wrap(void)                         /* once: the credits as row
             for (cut = fit = 0, end = at + 1u; end <= len && end - at < sizeof b; end++) {
                 memcpy(b, s + at, end - at);
                 b[end - at] = 0;
-                if (x + md_text_w(&MD_F3, 2, b) > AB_R)
+                if (x + md_width(b) > AB_R)
                     break;
                 fit = end;
                 if (end == len || s[end] == ' ')
@@ -180,14 +180,14 @@ static void draw_about(void)                         /* the credits' rows and th
     for (i = 0; i < AB_ROWS && (r = ui.about_top + i) < ab_lines; i++) {
         int32_t y = AB_Y0 + (int32_t)i * AB_DY;
         ab_str(b, r);
-        md_text(ab_line[r].at ? AB_X + AB_IND : AB_X, y, &MD_F3, 2, b, C_INK);
+        md_ink(ab_line[r].at ? AB_X + AB_IND : AB_X, y, b);
         if (ab_line[r].c == 1u && !ab_line[r].at)   /* the version's row: the build date at the right */
-            md_text(AB_R - md_text_w(&MD_F3, 2, __DATE__), y, &MD_F3, 2, __DATE__, C_INK);
+            md_ink(AB_R - md_width(__DATE__), y, __DATE__);
     }
     th = mx ? AB_BH * (int32_t)AB_ROWS / (int32_t)ab_lines : AB_BH;
     th = th < 10 ? 10 : th;
     ty = AB_Y0 + (mx ? (AB_BH - th) * (int32_t)ui.about_top / mx : 0);
-    cv_rect(AB_BX, ty, 3, th, C_INK);
+    cv_ink(AB_BX, ty, 3, th);
 }
 
 #if USB10_BUILD
@@ -242,9 +242,9 @@ static void draw_menu(void)
         }
         cv_begin_at(240, h, y0, C_BG);
         cv_oy = -(int32_t)y0;                       /* (drawn in screen rows) */
-        cv_rect(0, (int32_t)y0, 1, (int32_t)h, C_INK);
-        cv_rect(239, (int32_t)y0, 1, (int32_t)h, C_INK);
-        cv_rect(0, 239, 240, 1, C_INK);
+        cv_ink(0, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(239, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(0, 239, 240, 1);
         if (ui.menu == 2) {                         /* ABOUT: the logo, the credits (scrolled) */
             cv_wz_logo(22, 18, panel_pink());
             if (pass == 0u && fr != pf) {           /* (the peaks step once a frame, not once a band) */
@@ -320,7 +320,7 @@ static void draw_boot_title(void)
         if (neon_theme())
             cv_wz_logo(74, 56, panel_pink());
         cv_wz_logo(72, 54, panel_cyan());
-        md_text(120 - md_text_w(&MD_F3, 2, "HORTATOR") / 2, 168, &MD_F3, 2, "HORTATOR", C_INK);
+        md_ink(120 - md_width("HORTATOR") / 2, 168, "HORTATOR");
         cv_frame(0, 0, 240, 240, C_INK);
         cv_oy = 0;
         cv_blit(0, pass * 120u);

@@ -45,8 +45,10 @@ static void preset_user_delete(uint32_t slot);
 #define CONFIRM_DISCARD 7u             /* ui.confirm: DISCARD EDITS? (LOAD of a slot with unsaved edits) */
 #define CONFIRM_OVERWRITE 8u           /* .. OVERWRITE B*? (SAVE onto a slot, not the loaded one, with unsaved edits) */
 enum { CV_NORM, CV_HOT, CV_DIM };              /* a knob cell's value: plain, touched (inverted), inactive (dithered) */
-#define HOT(c) ((c) == ui.hot_col && ui.hot_t ? CV_HOT : CV_NORM)
-#define RATIO(d, v) ((d)->max > (d)->min ? (enum_rank((d), (int32_t)(v)) - (d)->min) * 1000 / ((d)->max - (d)->min) : -1)
+static int32_t RATIO(const param_desc_t *d, int32_t v)
+{
+    return d->max > d->min ? (enum_rank(d, v) - d->min) * 1000 / (d->max - d->min) : -1;
+}
 /* layout A (spec 2026-10-19-md-ui §5): top bar 0..15, knob row 17..59, rule 60, graph 61..180 (a 20-row band over
  * the 100-row graph proper), trig strip 181..211 (dotted rule on its first row), breadcrumb 212..239 */
 #define Y_HEAD 0
@@ -152,6 +154,15 @@ static struct {
         uint8_t pv_fx;
     } pr;
 } ui;
+
+static uint32_t HOT(uint32_t c) { return c == ui.hot_col && ui.hot_t ? CV_HOT : CV_NORM; }
+
+static void str_append(char *dst, const char *text, unsigned capacity)
+{
+    unsigned used = str_len(dst);
+    if (used < capacity)
+        str_cpy(dst + used, text, capacity - used);
+}
 
 static const page_t *cur_page(void) { return &PAGES[ui.page]; }
 

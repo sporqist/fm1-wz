@@ -20,6 +20,17 @@ static inline int32_t mulq16(int32_t a, uint32_t k)
 #endif
 static inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+#if FELUCCA_HEADPHONE_AUDIO && defined(__GNUC__)
+/* Avoid passing two constant limits at every MIDI and PCM clamp. Only
+ * compile-time pairs select a helper. Dynamic bounds are evaluated once. */
+static int32_t clamp_midi(int32_t v) { return v < 0 ? 0 : v > 127 ? 127 : v; }
+static int32_t clamp_pcm(int32_t v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
+#define clamp(v, lo, hi) \
+    (__builtin_constant_p(lo) && __builtin_constant_p(hi) && (int32_t)(lo) == 0 && (int32_t)(hi) == 127 ? clamp_midi(v) : \
+     __builtin_constant_p(lo) && __builtin_constant_p(hi) && (int32_t)(lo) == -32768 && (int32_t)(hi) == 32767 ? clamp_pcm(v) : \
+     clamp(v, lo, hi))
+#endif
+
 /* Keep one quarter in RAM. The generated table's other quadrants are exact mirrors and negations. */
 #if FELUCCA_HEADPHONE_AUDIO && defined(__PI32V2__)
 /* dsp_lut_init fills every entry before audio starts. The table can share

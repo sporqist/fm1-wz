@@ -42,6 +42,7 @@ GCC 14.2 and Clang 19.1.7 passed audio, paired playback, recovery, Split, Shared
 The [handoff and rollback procedure](experiments/cloud.md) preserves both reference packages. Physical qualification remains outstanding.
 
 - [x] Establish the Wi-Fi candidate on the host. Run panel pairing, independent audio encoding, outage recovery and wide saves on simulated instruments.
+- [x] [Share drawing helpers and optimize constant bounds](experiments/ui-space.md). Recover 4,192 bytes in the Wi-Fi build. All 898 integrated LCD fixtures matched.
 - [ ] Accelerate project and position transfer. Verify accepted revisions, conflict handling, clock, recovery and dual-headset playback.
 - [ ] Session, pairing, monitoring and sound browser flows, tempo feedback, mixer and track handover.
 - [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
