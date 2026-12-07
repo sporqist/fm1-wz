@@ -59,6 +59,10 @@ static struct {
 #define WZ_PAIR_RANDOM() fm1_random_word()
 #endif
 static uint8_t pair_code[8], pair_digit, pair_editing, pair_active;
+static uint8_t wz_route, wz_radio_request;
+static void wz_input(uint32_t pressed);
+static void wz_draw(void);
+static void wz_close(void);
 #endif
 static void bt_say(const char *s)
 {
@@ -232,7 +236,11 @@ __attribute__((noinline)) static void bt_page_on(void)
 #if FELUCCA_HEADPHONE_AUDIO
     headphone_radio_enable();
     bt_st_load();
-    if (!transport_busy() && (bt_st.r.rsv[0] == 1 || bt_st.r.rsv[0] == 2)) {
+    if (!transport_busy() &&
+#if WZ_WIFI_SESSION
+        (pair_active || (!wz_pref.left && !wz_pref.manual)) &&
+#endif
+        (bt_st.r.rsv[0] == 1 || bt_st.r.rsv[0] == 2)) {
         song.g[G_CLOCK] = bt_st.r.rsv[0] == 2 ? CLK_LINK : 0;
         session_clock_pinned = 1;
     }
@@ -240,7 +248,8 @@ __attribute__((noinline)) static void bt_page_on(void)
     btp.on = 1;
     ble_ui_role((int)bt_role());                    /* (applied once the stack is up and idle) */
 #if WZ_WIFI_SESSION
-    if (!pair_active && memcmp(wifi_bond.code, (uint8_t[8]){0}, 8)) {
+    if (!pair_active && !wz_pref.manual && !wz_pref.left &&
+        memcmp(wifi_bond.code, (uint8_t[8]){0}, 8)) {
         memcpy(pair_code, wifi_bond.code, sizeof pair_code);
         pair_active = 1;
         ble_ui_role(bt_st.r.rsv[0] == 1);
@@ -305,6 +314,7 @@ static void bt_session_role(int join)
     bt_devs_page(0);
     btp.sel = BTR_SESSION;
     pair_active = 1;
+    if (wz_pref.left) { wz_pref.left = 0; bt_st_save(); }
     pair_digit = 0;
     pair_editing = join;
     memset(pair_code, 0, sizeof pair_code);
@@ -384,6 +394,9 @@ static void bt_session_open(int editor)
 
 static void bt_session_pending(void)
 {
+#if WZ_WIFI_SESSION
+    if (ss_resume_pending()) return;
+#endif
     if (bt_time_only()) {
         if (ws.mode && !ws_file_active()) {
             ws_mode(WS_OFF);
@@ -462,6 +475,9 @@ static void bt_page_open(void)                      /* MENU > BLUETOOTH, OCT+ */
 
 static void bt_page_close(void)                     /* OCT- or HOME held: the page's scan and list end */
 {
+#if WZ_WIFI_SESSION
+    wz_close();
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
     align_click = 0;
 #else
@@ -482,6 +498,16 @@ static uint32_t bt_step(uint32_t v, int32_t s, uint32_t ok, uint32_t max)   /* a
 
 static void bt_page_input(uint32_t pressed)
 {
+#if WZ_WIFI_SESSION
+    if (wz_route) {
+        wz_input(pressed);
+        if (wz_radio_request) {
+            wz_radio_request = 0;
+            bt_page_on();
+        }
+        return;
+    }
+#endif
     uint32_t ok = (pressed >> panel.btn[B_OCTUP]) & 1u, back = (pressed >> panel.btn[B_OCTDN]) & 1u;
     uint32_t rows = bt_page_rows(), st = ble_ui_state(), k, n = bt_devs_n();
     int32_t s, sel;
@@ -808,6 +834,9 @@ static void bt_keys(const char *const *k, uint32_t n)
  * lines and states, the ADD list, the cursor, the head's message, the palette */
 static void bt_page_draw(void)
 {
+#if WZ_WIFI_SESSION
+    if (wz_route) { wz_draw(); return; }
+#endif
     static const char *const KEYS[] = {"SEL", "", "OCT+", "OK", "OCT-", "BACK"};
     static const char *const DKEYS[] = {"K1", "FORGET", "OCT+", "USE", "OCT-", "BACK"};
     static const char *const AKEYS[] = {"SEL", "", "OCT+", "ADD", "OCT-", "BACK"};
@@ -1063,4 +1092,7 @@ static void bt_service(void)
 
 #if FELUCCA_HEADPHONE_AUDIO
 #include "bt_session_native.c"
+#endif
+#if WZ_WIFI_SESSION
+#include "wz_panel.c"
 #endif

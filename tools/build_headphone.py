@@ -91,6 +91,10 @@ def sdk_config(wifi=False):
     subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
                     *("-I" + str(d) for d in includes), "tests/headphone_radio_test.c", "-o", test], check=True)
     subprocess.run([test], check=True)
+    if wifi:
+        subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
+                        *("-I" + str(d) for d in includes), "tests/wz_phones_radio.c", "-o", test], check=True)
+        subprocess.run([test], check=True)
     for source in ble_libs.SDK_CONFIG_SOURCES:
         path = ble_libs.SDK / source
         dest = OUT / (path.stem + ".o")
@@ -106,7 +110,8 @@ def sdk_config(wifi=False):
         build.tc("cc", "-I" + str(OUT), *flags, "-c", str(path), "-o", dest)
         objects.append(dest)
     radio = OUT / "headphone_radio.o"
-    build.tc("cc", "-I" + str(OUT), *flags, "-ffunction-sections", "-fdata-sections", "-c",
+    build.tc("cc", "-I" + str(OUT), *flags, *(["-DWZ_WIFI_SESSION=1"] if wifi else []),
+             "-ffunction-sections", "-fdata-sections", "-c",
              build.FW / "src/ble/headphone_radio.c", "-o", radio)
     objects.append(radio)
     return objects

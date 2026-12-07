@@ -19,4 +19,19 @@ enum { HEADPHONE_RSSI_UNAVAILABLE = -127 };
 int headphone_radio_rssi(void); /* Selected Classic ACL's RSSI, or HEADPHONE_RSSI_UNAVAILABLE. */
 const char *headphone_radio_label(void);
 int core_headphone_last(uint8_t addr[6], int save);
+
+/* Stage 1 panel. Discovery order is append-only until the next scan. */
+typedef struct { uint8_t addr[6]; char label[34]; } hp_device_t;
+enum { HP_IDLE, HP_BOOT, HP_SEARCH, HP_RESULTS, HP_PAGE, HP_PAIRING, HP_AUDIO, HP_SENDING,
+       HP_PAUSED, HP_CLOSING, HP_FAILED, HP_OFFLINE, HP_VOLUME };
+enum { HP_SCAN = 1, HP_CHOOSE, HP_CONNECT, HP_REPAIR };
+typedef struct {
+    uint8_t phase, count, retry;
+    int8_t volume, pending;
+} hp_status_t;
+hp_status_t hp_status(void);
+const hp_device_t *hp_device(unsigned index);
+int hp_request(unsigned action, unsigned index);
+int hp_forget(const uint8_t addr[6]);
+void core_headphone_name(const hp_device_t *device);
 #endif

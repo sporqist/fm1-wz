@@ -4,9 +4,17 @@
 /* ------------------------------------------------------------ menu --- */
 #if FELUCCA_BLE                                     /* the Bluetooth page's row (bt_page.c) before ABOUT */
 /* (no USB AUDIO row: 10 CH is the standard build's only, fx.c USB10_BUILD) */
+#if WZ_WIFI_SESSION
+enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_COLOR, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_BACK,
+       MI_COUNT, MI_SPKEQ, MI_USB };
+static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "COLOR", "PERFORM", "ZOOM",
+                                              "ACCEL", "BACKLIGHT", "HARDWARE CALIBRATION", "ABOUT", "BACK"};
+static void wz_open(unsigned which);
+#else
 enum { MI_COLOR, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_BT, MI_ABOUT, MI_BACK, MI_COUNT };
 static const char *const MI_NAME[MI_COUNT] = {"COLOR", "SPEAKER EQ", "USB LEVEL", "PERFORM", "ZOOM", "ACCEL",
                                               "BACKLIGHT", "HARDWARE CALIBRATION", "BLUETOOTH", "ABOUT", "BACK"};
+#endif
 #define MENU_DY 14u                                 /* eleven rows above the hints (screen y) */
 #define MENU_HY 196u
 static void bt_page_open(void);                     /* bt_page.c (after ble/ble_core.h): ui.menu 3 */
@@ -403,8 +411,13 @@ static void menu_input(uint32_t pressed)
             ui.force = 1;
             break;
 #if FELUCCA_BLE
+#if WZ_WIFI_SESSION
+        case MI_SESSION: case MI_BT: case MI_OUTPUT:
+            wz_open(ui.menu_sel);
+#else
         case MI_BT:
             bt_page_open();
+#endif
             break;
 #endif
         case MI_ABOUT:

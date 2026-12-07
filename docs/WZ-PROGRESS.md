@@ -17,7 +17,7 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] [Measure incremental builds](experiments/incremental.md). The radio edit took 25.14 s versus 38.13 s clean. A menu edit still rebuilt both large objects. Keep clean release builds.
 - [x] Verify [signed build reports](experiments/report.md) using disposable keys on the actual reference builds. Application, loader and installer match. Runtime stack headroom is unknown.
 - [x] Run Windows web and editor automation locally. Both passed, including 233 editor checks. Regeneration of device data needs a C compiler on PATH. The package-specific browser check requires a separate installer fixture.
-- [ ] Confirm hosted CI on the latest revision. Both Linux jobs passed on 2b334b8. Windows found a compiler but lacked the Pillow dependency for font generation. Pin its wheel and rerun.
+- [x] Correct the Windows generator dependency. [Run 47908190943](https://github.com/sporqist/fm1-wz/actions/runs/47908190943) passed GCC, Clang and Windows. Recheck the new Wi-Fi candidate job before release.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
 - [x] C4. [Compare four packaged builds](experiments/comparison.md). Vendor WZ26 and the patched vendor build matched. Open builds saved the same project but missed fast encoder input and started 256 audio frames earlier in the emulator.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.
@@ -49,7 +49,11 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] [Negotiate track handover and presence](experiments/handover.md). Test delayed and duplicate operations, competing offers and return after link loss with both software peers.
 - [x] [Measure the stereo bus and add optional peak protection](experiments/master.md). The default Classic render remains bit-exact. Test the mixer and routing controls separately.
 - [ ] Verify accepted revisions, conflict handling, clock, recovery and dual-headset playback together on real instruments.
-- [ ] Session, pairing, monitoring and sound browser flows, tempo feedback, mixer and track handover.
+- [x] [Reuse verified turn grants and retire stale replies](experiments/live.md). Median simulated guest knob acceptance fell from 26.11 to 8.70 ms. Ten of 32 turns still exceeded 20 ms. The median engine application time was 37.72 ms.
+- [x] Separate Session, [Bluetooth](experiments/headsets.md) and Audio Output. Exercise pairing, duplicate receiver names, shared and personal click controls, cancellation, and the Digital Only warning. Unsupported headphone battery telemetry is labelled N/A.
+- [x] Show session overview and offer, request and accept track transfers. Check incremental display, ownership conflicts and Time Sync transport hints.
+- [x] [Offer stopped recovery at startup](experiments/stopped-recovery.md). Verify both choices through the actual panel input handlers. Simulate interrupted writes, corruption, full A–D and cold rejoin. Playback edits in RAM remain vulnerable until a stopped checkpoint.
+- [ ] Finish private auditions, mixer, personal settings, device identity and performance measurements.
 - [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
 - [ ] Wireless installation subject to demonstrated recovery. Preserve USB rescue.
 - [ ] Two-player hardware qualification, listening tests and release documentation.

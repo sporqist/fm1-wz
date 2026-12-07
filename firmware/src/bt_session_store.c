@@ -241,11 +241,14 @@ enum { SS_KEY_WORDS = 5 };
 static struct {
     uint32_t checked, retry, seen[SS_KEY_WORDS], saved[SS_KEY_WORDS];
     uint8_t initialized, stable, accepted;
+#if WZ_WIFI_SESSION
+    uint8_t pending, track, slot, variation, written;
+    uint32_t last, stamp, digest;
+#endif
 } ss_stop __attribute__((section(".pool")));
 
-static void ss_checkpoint_parts(const uint8_t *data[SR_PARTS], unsigned sizes[SR_PARTS], uint32_t key[SS_KEY_WORDS])
+static void ss_checkpoint_key(const uint8_t *data[SR_PARTS], const unsigned sizes[SR_PARTS], uint32_t key[SS_KEY_WORDS])
 {
-    for (unsigned i = 0; i < SR_PARTS; ++i) data[i] = ss_export_part(i, &sizes[i]);
     const project_t *p = (const project_t *)data[SR_PROJECT];
     int16_t globals[G_NSTORED];
     memcpy(globals, p->g, sizeof globals);
@@ -260,29 +263,59 @@ static void ss_checkpoint_parts(const uint8_t *data[SR_PARTS], unsigned sizes[SR
     key[4] = sizes[SR_VARS];
 }
 
+static void ss_checkpoint_parts(const uint8_t *data[SR_PARTS], unsigned sizes[SR_PARTS], uint32_t key[SS_KEY_WORDS])
+{
+    for (unsigned i = 0; i < SR_PARTS; ++i) data[i] = ss_export_part(i, &sizes[i]);
+    ss_checkpoint_key(data, sizes, key);
+}
+
+#if WZ_WIFI_SESSION
+#include "wz_resume.c"
+#endif
+
 /* Seed from the state restored by a cold boot, before the first input or
  * playback. Reloading an older named slot cannot replace a newer recovery. */
 static void ss_recovery_boot(void)
 {
     if (ss_stop.initialized || safe_start) return;
+#if !WZ_WIFI_SESSION
     if (!ss_recovery_stamp()) { ss_stop.initialized = 1; return; }
+#endif
     if (!ss_export_begin()) return;
     unsigned sizes[SR_PARTS];
     const uint8_t *data[SR_PARTS];
     ss_checkpoint_parts(data, sizes, ss_stop.saved);
     ss_stop.initialized = ss_stop.accepted = 1;
     ss_export_end();
+#if WZ_WIFI_SESSION
+    if (!ss_returning_guest()) ss_resume_probe();
+#endif
 }
 
 static void ss_recovery_tick(void)
 {
     if (!ss_stop.initialized) ss_recovery_boot();
+#if WZ_WIFI_SESSION
+    if (!ss_stop.initialized || ss_stop.pending || ws.mode == WS_EDIT || ss_returning_guest() ||
+        safe_start || bt_time_only() || song.g[G_CLOCK] == CLK_LINK ||
+        (ss_stop.written && fm1_ms - ss_stop.last < 30000u) ||
+#else
     unsigned remembered_host = bt_st.r.rsv[0] == 1u && bt_st.r.rsv[1] != BT_SESSION_NONE;
     if (safe_start || bt_time_only() || song.g[G_CLOCK] == CLK_LINK || (!remembered_host && !(ws.mode == WS_SHARE && live.active)) ||
+#endif
         transport_busy() || chain_busy() || UI_RESTORING() || ui.confirm || ws_file_active() ||
         cue.q_slot || cue.q_var || ss_import.active || ss_source <= 4u) { ss_stop.stable = 0; return; }
     if (fm1_ms - ss_stop.checked < 700u) return;
     ss_stop.checked = fm1_ms;
+#if WZ_WIFI_SESSION
+    /* Cheap unlocked scan for a quiet panel. Always do both full checks
+     * after a change and recheck periodically even on a hash collision. */
+    uint32_t digest = ss_digest();
+    if (ss_stop.stable && ss_stop.accepted && ss_stop.digest == digest &&
+        !memcmp(ss_stop.seen, ss_stop.saved, sizeof ss_stop.saved) &&
+        fm1_ms - ss_stop.retry < 30000u) return;
+    ss_stop.digest = digest;
+#endif
     if (!ss_export_begin()) return;
     unsigned sizes[SR_PARTS];
     const uint8_t *data[SR_PARTS];
@@ -290,10 +323,19 @@ static void ss_recovery_tick(void)
     ss_checkpoint_parts(data, sizes, key);
     int stable = ss_stop.stable && !memcmp(ss_stop.seen, key, sizeof key);
     if (!stable) ss_stop.retry = fm1_ms;
+#if WZ_WIFI_SESSION
+    else if (ss_stop.accepted && !memcmp(ss_stop.saved, key, sizeof key)) ss_stop.retry = fm1_ms;
+#endif
     if (stable && fm1_ms - ss_stop.retry < 0x80000000u && (!ss_stop.accepted || memcmp(ss_stop.saved, key, sizeof key))) {
         uint32_t dependencies;
         if (sf_recovery_deps((const project_t *)data[SR_PROJECT], (const lk_bank_t *)data[SR_LOCKS], &dependencies) &&
+#if WZ_WIFI_SESSION
+            !transport_busy() && sr_checkpoint_at(data, sizes, dependencies, var_cur)) {
+            ss_stop.last = fm1_ms;
+            ss_stop.written = 1;
+#else
             sr_checkpoint(data, sizes, dependencies)) {
+#endif
             memcpy(ss_stop.saved, key, sizeof key);
             ss_stop.accepted = 1;
         } else ss_stop.retry = fm1_ms + 10000u;
@@ -318,4 +360,11 @@ static int ss_recovery_save(void) { return 0; }
 static int ss_recovery_load(unsigned slot) { (void)slot; return 0; }
 static void ss_recovery_boot(void) {}
 static void ss_recovery_tick(void) {}
+#if WZ_WIFI_SESSION
+static int ss_resume_pending(void) { return 0; }
+static unsigned ss_resume_slot(void) { return SS_UNSLOTTED; }
+static unsigned ss_resume_track(void) { return 0; }
+static unsigned ss_resume_variation(void) { return 0; }
+static int ss_resume_choice(int recover) { return !recover; }
+#endif
 #endif

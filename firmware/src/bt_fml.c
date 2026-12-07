@@ -27,6 +27,9 @@ static int bt_play_pulse(void)
  * leaving the guest panel keeps the clock-only link until the next offer. */
 enum { BT_NO_OFFER, BT_OFFER, BT_OFFER_USED };
 static uint8_t bt_offer, ws_offer_layout, bt_time_peer;
+#if WZ_WIFI_SESSION
+static uint8_t wz_peer_name;
+#endif
 enum { BT_TIME_ONLY = 64 };
 /* A local preference is sticky. The peer's request expires with its link.
  * Both sides keep their session identity for a later return to sharing. */
@@ -41,6 +44,12 @@ static uint32_t bt_fml_heard;                        /* (the host tests: set by 
 #include "bt_session.c"
 #if FELUCCA_HEADPHONE_AUDIO
 #include "bt_split.c"
+#if WZ_HANDOVER
+/* HELLO bits 2..3 carry observed sequencer state in Time Sync. Legacy
+ * peers leave them zero. Never treat a transport hint as a command. */
+static uint8_t ov_transport; /* 0 unknown, 1 stopped, 2 playing */
+static uint32_t ov_transport_at;
+#endif
 #endif
 static struct {
     uint8_t b[20], len;                              /* a message ble_fml_send had no room for: first, next pass */
@@ -196,6 +205,14 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         unsigned flags = len == 4 ? p[3] : 0;
         bt_time_peer = !!(flags & BT_TIME_ONLY);
         align_peer = flags & 3u;
+#if WZ_WIFI_SESSION
+        wz_peer_name = ((flags >> 4) & 3u) | ((flags >> 5) & 4u);
+#endif
+#if WZ_HANDOVER
+        ov_transport = (flags >> 2) & 3u;
+        if (ov_transport == 3) ov_transport = 0;
+        ov_transport_at = t;
+#endif
     }
     if (accepted_state && len >= 16) {
         if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
@@ -244,6 +261,9 @@ static void bt_fml_frame(void)
         /* Never mix the previous peer's clock samples or unacknowledged
          * transport with a new link, even if its address is unchanged. */
         align_peer = 0;
+#if WZ_HANDOVER
+        ov_transport = 0;
+#endif
         if (bt_fo.said || bt_fml.seen) {
             fm1_irq_off();
             if (role == FML_FOLLOWER) {
@@ -278,7 +298,13 @@ static void bt_fml_frame(void)
             if (len == 5 && bt_fo.b[0] == 'T') len = tempo_beacon(bt_fo.b);
             if (len == 10 && bt_fo.b[0] == 'Q' && ctl.ack) bt_fo.b[len++] = ctl.ack;
             if (len == 3 && bt_fo.b[0] == 'H') {
-                unsigned flags = (bt_st.r.set & BT_TIME_ONLY) | headphone_radio_has_media() | (align_click << 1);
+                unsigned flags = (bt_st.r.set & BT_TIME_ONLY) | headphone_radio_has_media() | ((align_click & 1u) << 1);
+#if WZ_HANDOVER
+                if (bt_time_only()) flags |= (1u + !!song.playing) << 2;
+#endif
+#if WZ_WIFI_SESSION
+                flags |= ((wz_pref.name & 3u) << 4) | ((wz_pref.name & 4u) << 5);
+#endif
                 if (flags) bt_fo.b[len++] = (uint8_t)flags;
             }
             if (len == 16 && bt_fo.b[0] == 'S') {

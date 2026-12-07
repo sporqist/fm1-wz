@@ -71,10 +71,33 @@ int core_headphone_db(unsigned slot, void *data, unsigned len, int write)
 {
     return bt_headphone_db(slot, data, len, write);
 }
+#if WZ_WIFI_SESSION
+void core_headphone_name(const hp_device_t *device)
+{
+    if (phone_db.has_last && !memcmp(device->addr, phone_db.last, 6) &&
+        memcmp(&phone_card.peer, device, sizeof *device)) {
+        phone_card.peer = *device;
+        bt_st_save();
+    }
+}
+#endif
 int core_headphone_last(uint8_t addr[6], int save)
 {
     bt_st_load();
+#if WZ_WIFI_SESSION
+    if (save < 0) {
+        if (!phone_db.has_last || memcmp(phone_db.last, addr, 6)) return 0;
+        memset(phone_db.last, 0, sizeof phone_db.last);
+        memset(&phone_card, 0, sizeof phone_card);
+        phone_db.has_last = 0;
+        bt_st_save();
+        return 1;
+    }
+#endif
     if (save && (!phone_db.has_last || memcmp(phone_db.last, addr, 6))) {
+#if WZ_WIFI_SESSION
+        wz_load_delay(addr);
+#endif
         memcpy(phone_db.last, addr, 6);
         phone_db.has_last = 1;
         bt_st_save();

@@ -1411,6 +1411,9 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
 }
 #endif
 
+#if WZ_WIFI_SESSION
+static int wz_resume_prompt(uint32_t pressed);
+#endif
 static void ui_input(void)
 {
     uint32_t pressed, notes, now, id, b, k, fam;
@@ -1426,6 +1429,9 @@ static void ui_input(void)
     int32_t s, dt;
     if (safe_start)                                     /* safe start: no pages, no edits */
         return;
+#if WZ_WIFI_SESSION
+    if (wz_resume_prompt(pressed)) { enc_drop(); return; }
+#endif
 #if FELUCCA_BLE
     if (ui.menu == 4u) {
         cue_poll();                                     /* file any switch from the follower's own transport */

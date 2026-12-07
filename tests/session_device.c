@@ -56,6 +56,13 @@ const char *headphone_radio_label(void) { return "SCAN"; }
 static int volume_turns;
 int device_volume_turns(void) { return volume_turns; }
 int headphone_radio_volume(int direction) { volume_turns += direction; return 32; }
+#if WZ_WIFI_SESSION && !defined(WZ_PHONES_TEST)
+hp_status_t hp_status(void) { return (hp_status_t){HP_OFFLINE}; }
+const hp_device_t *hp_device(unsigned i) { (void)i; return 0; }
+int hp_request(unsigned op, unsigned i) { (void)op; (void)i; return 0; }
+int hp_forget(const uint8_t addr[6]) { (void)addr; return 0; }
+int headphone_radio_reconnect(void) { return 0; }
+#endif
 int device_bond(unsigned slot, uint8_t bytes[32], int write)
 {
     int n = bt_headphone_db(slot, bytes, 32, write);

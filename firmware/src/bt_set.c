@@ -55,6 +55,18 @@ static struct {
 #if WZ_WIFI_SESSION
 /* Separate CRC and offset preserve existing headphone bonds and settings. */
 static struct { uint8_t code[8]; uint32_t crc; } wifi_bond;
+#include "ble/headphone_radio.h"
+static struct { hp_device_t peer; uint32_t crc; } phone_card;
+_Static_assert(320 + sizeof wifi_bond <= 352 && 352 + sizeof phone_card <= 408, "headset name offset");
+/* Personal controls share the stopped, alternating magic-last transaction.
+ * Older records and an interrupted extension retain the Classic detector. */
+static struct {
+    uint8_t version, guard, manual, name;
+    uint8_t left, reserved[3];
+    struct { uint8_t id[6], mode, ticks; } delay[3];
+    uint32_t crc;
+} wz_pref;
+_Static_assert(408 + sizeof wz_pref <= 512, "local controls overlap headphone data");
 _Static_assert(sizeof(bt_st_rec_t) <= 320 && 320 + sizeof wifi_bond <= 512, "Wi-Fi bond offset");
 #endif
 #define PHONE_DB_OFFSET 512u
@@ -71,6 +83,14 @@ static void phone_db_load(uint32_t base)
     if (st_read(base + 320, &wifi_bond, sizeof wifi_bond) ||
         wifi_bond.crc != st_crc32(wifi_bond.code, sizeof wifi_bond.code))
         memset(&wifi_bond, 0, sizeof wifi_bond);
+    if (st_read(base + 352, &phone_card, sizeof phone_card) ||
+        phone_card.crc != st_crc32(&phone_card.peer, sizeof phone_card.peer))
+        memset(&phone_card, 0, sizeof phone_card);
+    phone_card.peer.label[sizeof phone_card.peer.label - 1] = 0;
+    if (st_read(base + 408, &wz_pref, sizeof wz_pref) || wz_pref.version != 1 ||
+        wz_pref.crc != st_crc32(&wz_pref, sizeof wz_pref - 4u))
+        memset(&wz_pref, 0, sizeof wz_pref);
+    master_guard_set(wz_pref.guard == 1);
 #endif
     if (st_read(base + PHONE_DB_OFFSET, &phone_db, sizeof phone_db) ||
         phone_db.crc != st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc))
@@ -81,7 +101,16 @@ static int phone_db_save(uint32_t base)
     uint8_t check[256];
     const uint8_t *p = (const uint8_t *)&phone_db;
 #if WZ_WIFI_SESSION
+    wz_pref.version = 1;
+    wz_pref.crc = st_crc32(&wz_pref, sizeof wz_pref - 4u);
+    if (st_prog(base + 408, &wz_pref, sizeof wz_pref) ||
+        st_read(base + 408, check, sizeof wz_pref) || memcmp(check, &wz_pref, sizeof wz_pref))
+        return -1;
     wifi_bond.crc = st_crc32(wifi_bond.code, sizeof wifi_bond.code);
+    phone_card.crc = st_crc32(&phone_card.peer, sizeof phone_card.peer);
+    if (st_prog(base + 352, &phone_card, sizeof phone_card) ||
+        st_read(base + 352, check, sizeof phone_card) || memcmp(check, &phone_card, sizeof phone_card))
+        return -1;
     if (st_prog(base + 320, &wifi_bond, sizeof wifi_bond) ||
         st_read(base + 320, check, sizeof wifi_bond) || memcmp(check, &wifi_bond, sizeof wifi_bond))
         return -1;
@@ -230,8 +259,32 @@ static void mute_local_dac(void);
 #define ALIGN_MODE bt_st.r.rf[69]
 #define ALIGN_TICKS bt_st.r.rf[70]
 enum { ALIGN_OFF, ALIGN_MANUAL, ALIGN_AUTO, ALIGN_MAX = 60 };
+#if WZ_WIFI_SESSION
+static struct { uint8_t mode, ticks, compare, active, id[6], local; } calibration;
+static void wz_load_delay(const uint8_t *addr)
+{
+    calibration.active = align_click = 0;
+    ALIGN_MODE = ALIGN_TICKS = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        if (memcmp(wz_pref.delay[i].id, addr, 6)) continue;
+        if (wz_pref.delay[i].mode <= ALIGN_AUTO && wz_pref.delay[i].ticks <= ALIGN_MAX) {
+            ALIGN_MODE = wz_pref.delay[i].mode;
+            ALIGN_TICKS = wz_pref.delay[i].ticks;
+        }
+        break;
+    }
+}
+#endif
 static unsigned output_delay(void)
 {
+#if WZ_WIFI_SESSION
+    if (calibration.active && !calibration.compare) {
+        if (calibration.mode == ALIGN_MANUAL || (calibration.mode == ALIGN_AUTO &&
+            ((align_peer & 1u) || headphone_radio_has_media())))
+            return (calibration.ticks * FS + 100u) / 200u;
+        return 0;
+    }
+#endif
     if (ALIGN_MODE == ALIGN_MANUAL ||
         (ALIGN_MODE == ALIGN_AUTO && ((align_peer & 1u) || headphone_radio_has_media())))
         return ALIGN_TICKS <= ALIGN_MAX ? (ALIGN_TICKS * FS + 100u) / 200u : 0;

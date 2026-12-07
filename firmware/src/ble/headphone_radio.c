@@ -40,19 +40,36 @@ static struct {
     uint8_t n, selected, target[6], attempts, last[6], remembered, scan;
     uint8_t reuse_acl, page_retried, restored_media, stopping_inquiry;
     uint16_t hci, retry_ms; /* Zero while the user's manual selection takes precedence. */
+#if WZ_WIFI_SESSION
+    hp_device_t devices[8];
+    uint8_t queued, pairing;
+    int8_t pending;
+    uint32_t requested_at;
+#else
     struct { uint8_t addr[6]; char label[16]; } devices[8];
+#endif
     uint32_t since, packets;
     uint32_t duplicate_at;
 } phones;
 
 static int8_t remote_volume;
-static int volume_current(void) { return remote_volume < 0 ? 0 : remote_volume; }
+static int volume_current(void)
+{
+#if WZ_WIFI_SESSION
+    if (phones.pending >= 0) return phones.pending;
+#endif
+    return remote_volume < 0 ? 0 : remote_volume;
+}
 
 /* SDK weak callback for EVENT_VOLUME_CHANGED. Only one Classic peer. */
 void emitter_rx_vol_change(u8 value)
 {
-    if (phones.state >= CONNECTING && phones.state <= STREAMING && value <= 127)
+    if (phones.state >= CONNECTING && phones.state <= STREAMING && value <= 127) {
         remote_volume = (int8_t)value;
+#if WZ_WIFI_SESSION
+        phones.pending = -1;
+#endif
+    }
 }
 
 int headphone_radio_volume(int direction)
@@ -60,11 +77,20 @@ int headphone_radio_volume(int direction)
     if (phones.state != STREAMING || !(get_device_curr_channel_state(phones.target) & AVCTP_CH))
         return -2;
     if (direction) {
-        int previous = remote_volume;
         int next = volume_current() + (direction > 0 ? 4 : -4);
+#if WZ_WIFI_SESSION
+        int previous = phones.pending;
+        phones.pending = next < 0 ? 0 : next > 127 ? 127 : next;
+        if (avctp_try_send(phones.target, AVCTP_SET_VOLUME, 0))
+            phones.pending = previous;
+        else
+            phones.requested_at = core_ms();
+#else
+        int previous = remote_volume;
         remote_volume = next < 0 ? 0 : next > 127 ? 127 : next;
         if (avctp_try_send(phones.target, AVCTP_SET_VOLUME, 0))
             remote_volume = previous;
+#endif
     }
     return remote_volume;
 }
@@ -113,6 +139,9 @@ static u8 inquiry_result(char *name, u8 len, u8 *addr, u32 dev_class, char rssi)
         return 0;
     char *label = phones.devices[i].label;
     if (i == phones.n) {
+#if WZ_WIFI_SESSION
+        memset(label, 0, sizeof phones.devices[i].label);
+#endif
         static const char hex[] = "0123456789ABCDEF";
         memcpy(phones.devices[i].addr, addr, 6);
         for (unsigned j = 0; j < 6; j++) {
@@ -133,6 +162,9 @@ static u8 inquiry_result(char *name, u8 len, u8 *addr, u32 dev_class, char rssi)
 
 void headphone_radio_init(void)
 {
+#if WZ_WIFI_SESSION
+    phones.pending = remote_volume = -1;
+#endif
     music_vol_change_handle_register(NULL, volume_current);
     __set_simple_pair_flag(1);
     __set_simple_pair_param(3, 0, 2);
@@ -171,6 +203,9 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         phones.hci = (uint16_t)(event << 8 | (value & 255u));
     if (event == HCI_EVENT_USER_CONFIRMATION_REQUEST || event == HCI_EVENT_PIN_CODE_REQUEST) {
         u8 accept = selected;
+#if WZ_WIFI_SESSION
+        phones.pairing = selected;
+#endif
         user_send_cmd_prepare(USER_CTRL_PAIR, 1, &accept);
     } else if (event == HCI_EVENT_CONNECTION_COMPLETE && !value && !selected) {
         disconnect_peer(addr);
@@ -209,6 +244,9 @@ static void stop_link(void)
 
 void headphone_radio_stop(void)
 {
+#if WZ_WIFI_SESSION
+    phones.queued = 0;
+#endif
     phones.retry_ms = 0;
     stop_link();
 }
@@ -223,6 +261,10 @@ void headphone_radio_enable(void)
 
 static int connect_peer(const uint8_t addr[6])
 {
+#if WZ_WIFI_SESSION
+    phones.pending = -1;
+    phones.pairing = 0;
+#endif
     remote_volume = -1;
     memcpy(phones.target, addr, 6);
     phones.hci = 0;
@@ -285,6 +327,60 @@ int headphone_radio_pair_last(void)
     return begin_scan();
 }
 
+#if WZ_WIFI_SESSION
+static int hp_valid(const uint8_t addr[6])
+{
+    static const uint8_t zero[6], ones[6] = {255, 255, 255, 255, 255, 255};
+    return addr && memcmp(addr, zero, 6) && memcmp(addr, ones, 6);
+}
+
+const hp_device_t *hp_device(unsigned index)
+{
+    return phones.scan == SCAN && index < phones.n ? &phones.devices[index] : NULL;
+}
+
+hp_status_t hp_status(void)
+{
+    static const uint8_t phase[] = {HP_BOOT, HP_IDLE, HP_SEARCH, HP_RESULTS, HP_PAGE, HP_AUDIO,
+        HP_SENDING, HP_CLOSING, HP_FAILED, HP_OFFLINE, HP_PAIRING, HP_PAIRING};
+    hp_status_t s = {phase[phones.state], phones.scan == SCAN ? phones.n : 0, !!phones.retry_ms,
+                     headphone_radio_volume(0), phones.pending};
+    if (s.phase == HP_PAGE && phones.pairing) s.phase = HP_PAIRING;
+    if (s.phase == HP_AUDIO && !phones.attempts && remote_volume < 0) s.phase = HP_VOLUME;
+    if (s.phase == HP_SENDING && core_ms() - phones.since >= 3000u) s.phase = HP_PAUSED;
+    return s;
+}
+
+/* Only an explicit panel choice may interrupt another attempt. Wait for
+ * the SDK to release inquiry or the previous ACL before issuing a page. */
+int hp_request(unsigned action, unsigned index)
+{
+    const hp_device_t *d = hp_device(index);
+    if (!action || action > HP_REPAIR || phones.state == UNAVAILABLE ||
+        (action == HP_CHOOSE && (!d || !hp_valid(d->addr) ||
+         (phones.state != INQUIRY && phones.state != CHOOSING && phones.state != FAILED &&
+          phones.state != IDLE)))) return 0;
+    headphone_radio_stop();
+    phones.selected = (uint8_t)index;
+    phones.queued = (uint8_t)action;
+    return 1;
+}
+
+int hp_forget(const uint8_t addr[6])
+{
+    if (!hp_valid(addr) || !phones.remembered || memcmp(addr, phones.last, 6) ||
+        (phones.state != IDLE && phones.state != FAILED) || phones.queued ||
+        connection_handler_for_address(addr, ACL_LINK_TYPE))
+        return 0;
+    uint8_t db = get_remote_dev_info_index();
+    if (db > 1 || !core_headphone_last(phones.last, -1)) return 0;
+    phones.retry_ms = phones.remembered = 0;
+    delete_link_key(&phones.last, db);
+    memset(phones.last, 0, 6);
+    return 1;
+}
+#endif
+
 void headphone_radio_select(int direction, int press)
 {
     if ((phones.state == IDLE || phones.state == FAILED) && phones.remembered && direction) {
@@ -335,6 +431,31 @@ static int resume_profile(unsigned state, u16 handle)
 void headphone_radio_service(void)
 {
     unsigned state = phones.state;
+#if WZ_WIFI_SESSION
+    if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u)
+        phones.pending = -1;
+    if (phones.queued && (state == IDLE || state == FAILED)) {
+        unsigned op = phones.queued;
+        phones.queued = 0;
+        phones.retry_ms = 0;
+        if (op == HP_SCAN) {
+            phones.scan = SCAN;
+            begin_scan();
+        } else if (op == HP_CHOOSE) {
+            const hp_device_t *d = hp_device(phones.selected);
+            if (d) connect_peer(d->addr);
+            else transition(FAILED);
+        } else if (!phones.remembered || !hp_valid(phones.last)) {
+            transition(FAILED);
+        } else if (op == HP_CONNECT) {
+            phones.scan = RECALL;
+            connect_peer(phones.last);
+        } else {
+            headphone_radio_pair_last();
+        }
+        return;
+    }
+#endif
     if (phones.reuse_acl && state >= CONNECTING && state <= STREAMING) {
         int handle = connection_handler_for_address(phones.target, ACL_LINK_TYPE);
         if (handle) {
@@ -399,6 +520,10 @@ void headphone_radio_service(void)
             if (state == OPENING) {
                 memcpy(phones.last, phones.target, 6);
                 phones.remembered = core_headphone_last(phones.last, 1);
+#if WZ_WIFI_SESSION
+                const hp_device_t *d = hp_device(phones.selected);
+                if (d && !memcmp(d->addr, phones.last, 6)) core_headphone_name(d);
+#endif
                 phones.retry_ms = 2000;
                 phones.scan = RECALL;
             }
@@ -416,6 +541,9 @@ void headphone_radio_service(void)
     } else if ((state == CONNECTING || state == INQUIRY) && elapsed > 20000u) {
         stop_link();
     } else if (state == STOPPING && elapsed > 8000u) {
+#if WZ_WIFI_SESSION
+        phones.queued = 0; /* a timed-out cancellation cannot safely start another page */
+#endif
         transition(FAILED);
     }
 }

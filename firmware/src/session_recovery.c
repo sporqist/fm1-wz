@@ -125,8 +125,16 @@ static int sr_write(sr_head_t *h, const uint8_t *data[SR_PARTS], const sr_head_t
         if (old && old->size[part]) used[part] |= 1u << old->sector[part];
         h->sector[part] = SR_NONE;
         if (!h->size[part]) continue;
-        for (unsigned i = 0; i < SR_SECTORS; ++i)
-            if (!(used[part] & (1u << i))) { h->sector[part] = (uint8_t)i; break; }
+        for (unsigned i = 0; i < SR_SECTORS; ++i) {
+#if WZ_WIFI_SESSION
+            /* Rotate through all eligible sectors instead of hot-spotting
+             * the lowest two. Never reclaim the current verified record. */
+            unsigned n = old && old->size[part] ? (old->sector[part] + 1u + i) % SR_SECTORS : i;
+#else
+            unsigned n = i;
+#endif
+            if (!(used[part] & (1u << n))) { h->sector[part] = (uint8_t)n; break; }
+        }
         if (h->sector[part] == SR_NONE) return 0;
     }
     for (unsigned part = 0; part < SR_PARTS; ++part) {
@@ -151,21 +159,28 @@ static int sr_write(sr_head_t *h, const uint8_t *data[SR_PARTS], const sr_head_t
     return 1;
 }
 
-static int sr_checkpoint(const uint8_t *data[SR_PARTS], const unsigned size[SR_PARTS], uint32_t dependencies)
+static int sr_checkpoint_at(const uint8_t *data[SR_PARTS], const unsigned size[SR_PARTS],
+                            uint32_t dependencies, unsigned variation)
 {
     if (size[SR_PROJECT] != sizeof(project_t) || size[SR_LOCKS] != sizeof(lk_bank_t) ||
         (size[SR_VARS] && (size[SR_VARS] < 8u || size[SR_VARS] > VAR_BYTES))) return 0;
     sr_head_t h = {0}, old;
     int previous = sr_current(&old);
     h.dependencies = dependencies;
+    h.reserved = (uint8_t)variation; /* WCR1, CRC covered. Legacy readers ignore it. */
     for (unsigned i = 0; i < SR_PARTS; ++i) {
         h.size[i] = (uint16_t)size[i];
         h.crc[i] = size[i] ? st_crc32(data[i], size[i]) : 0;
     }
-    if (previous && h.dependencies == old.dependencies && !memcmp(h.size, old.size, sizeof h.size) &&
+    if (previous && h.reserved == old.reserved && h.dependencies == old.dependencies && !memcmp(h.size, old.size, sizeof h.size) &&
         !memcmp(h.crc, old.crc, sizeof h.crc)) return 1;
     static const unsigned none[SR_PARTS];
     return sr_write(&h, data, previous ? &old : 0, none);
+}
+
+static int sr_checkpoint(const uint8_t *data[SR_PARTS], const unsigned size[SR_PARTS], uint32_t dependencies)
+{
+    return sr_checkpoint_at(data, size, dependencies, 0);
 }
 
 /* Snapshot the possible targets of all three phases before doing any of
