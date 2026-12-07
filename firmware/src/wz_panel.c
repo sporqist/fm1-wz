@@ -373,6 +373,7 @@ static void wz_input(uint32_t pressed)
     if (wz_route == WZ_CODE) {
         if (ble_fml_ready()) { wz_go(WZ_SESSION, 0); return; }
         if (pair_editing) {
+            if (move) pair_digit = row_turn(pair_digit, move, 16);
             unsigned shift = pair_digit & 1 ? 0 : 4;
             uint8_t *digit = &pair_code[pair_digit / 2];
             *digit = (*digit & ~(15u << shift)) | ((((*digit >> shift) + s) & 15u) << shift);
@@ -381,7 +382,13 @@ static void wz_input(uint32_t pressed)
             else if (ok && pair_digit == 15) pair_editing = 0;
             else if (ok) pair_digit++;
         } else if (back) wz_quit(0);
-        if (s || ok || back) ui.force = 1;
+        else if (ok && song.g[G_CLOCK] == CLK_LINK) {
+            /* Stop presenting a rejected code while correcting it. Keep
+             * both the entered digits and the last authenticated bond. */
+            pair_editing = 1;
+            pair_digit = 0;
+        }
+        if (s || move || ok || back) ui.force = 1;
         return;
     }
     if (back) { wz_back(); return; }
@@ -440,7 +447,19 @@ static void wz_draw(void)
     uint32_t sig = wz_route + 16u * (online + 2u * ws.mode + 8u * replica.ready + 16u * bt_time_only() +
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
-    if (wz_route == WZ_SESSION) sig = str_hash(sig, wz_player_name(1));
+    if (wz_route == WZ_SESSION) {
+        sig = str_hash(sig, wz_player_name(1));
+        if (ws.mode == WS_EDIT) {
+            status = ws_local_label();
+            if (!replica.blocked && !replica.ready)
+                status = replica.part >= RP_SAMPLE && replica.part < RP_PROJECT ?
+                    "GUEST / SYNCING SAMPLES" : "GUEST / SYNCING PROJECT";
+            else if (!replica.blocked && replica.ready && !replica.warming &&
+                     bt_fml.off_ok && !(bt_fml.l_playing && !song.playing))
+                status = "GUEST  /  READY";
+            sig = str_hash(sig, status);
+        }
+    }
     if (wz_route == WZ_ALIGN) {
         if (!calibration.active) { wz_back(); bt_say("CHECK NEW HEADSET"); return; }
         sig ^= output_delay() * 7919u + !!song.playing + 2u * wz_analogue_off() + 4u * (align_peer & 1u);
@@ -481,7 +500,7 @@ static void wz_draw(void)
         count = wz_actions_for(actions);
         if (wz_sel >= count) wz_sel = 0;
         if (online) status = bt_time_only() ? "TIME SYNC  /  LINKED" :
-            ws.mode == WS_EDIT ? (replica.ready ? "GUEST  /  READY" : "GUEST  /  RECEIVING") :
+            ws.mode == WS_EDIT ? status :
             ws.mode == WS_SHARE ? (live.active ? "HOST  /  READY" : "HOST  /  SHARING") : "LINKED";
         else if (pair_active || ws.mode) status = "WAITING FOR PARTNER";
         for (unsigned i = 0; i < count; ++i) {
@@ -494,6 +513,17 @@ static void wz_draw(void)
             if (a == WA_LAYOUT) values[i] = !ws_host_layout() ? "SHARED" : ws_host_layout() == 1 ? "1-4 / 5-8" : "5-8 / 1-4";
         }
         unsigned a = actions[wz_sel];
+        if (a == WA_HOST) {
+            int slot = proj_loaded();
+            if (slot < 0) status = "SHARE UNSAVED PROJECT";
+            else {
+                str_cpy(code, "SHARE SLOT A", sizeof code);
+                code[11] = (char)('A' + slot);
+                if (slot_dirty((unsigned)slot) || live_globals_edited()) str_append(code, " + EDITS", sizeof code);
+                status = code;
+            }
+            hint = "OCT+ SHARE WORKING COPY";
+        }
         if (a == WA_LAYOUT) hint = "K1 CHANGE   OCT- BACK";
         if (a == WA_AUTO) hint = "K1 AUTO JOIN ON POWER UP";
         if (a == WA_NAME) hint = "K1 PICK   OCT+ TYPE NAME";
@@ -514,7 +544,8 @@ static void wz_draw(void)
             fmt_int(delay, pair_digit + 1);
             values[1] = delay;
         } else count = 1;
-        hint = pair_editing ? "K1 EDIT  OCT- PREV  + NEXT" : "OCT- CANCEL";
+        hint = pair_editing ? "K1 EDIT  OCT- PREV  + NEXT" :
+            song.g[G_CLOCK] == CLK_LINK ? "OCT+ FIX CODE  OCT- QUIT" : "OCT- CANCEL";
         break;
     }
     case WZ_TIME:

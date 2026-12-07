@@ -41,7 +41,17 @@ int main(void)
     change(11);
     assert(pair_code[0] == 0xab);
     capture("build/code.ppm");
-    back(); back();
+    uint8_t code[8];
+    assert(!core_wifi_code(code));
+    select_by(14); ok();
+    assert(!pair_editing && core_wifi_code(code) && code[0] == 0xab);
+    ok();
+    assert(pair_editing && !core_wifi_code(code) && pair_code[0] == 0xab);
+    change(1);
+    select_by(15); ok();
+    assert(core_wifi_code(code) && code[0] == 0xbb);
+    assert(!memcmp(wifi_bond.code, (uint8_t[8]){0}, 8));
+    back();
     assert(!pair_active && !bt_time_only());
     transport_req = 0;
     back();
