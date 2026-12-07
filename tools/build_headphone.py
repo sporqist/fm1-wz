@@ -27,6 +27,7 @@ import pack_model_edits
 
 
 EDITION = "WZ26"
+WIFI_EDITION = "WZ1.0-RC1"
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -260,8 +261,8 @@ def main():
     parser.add_argument("--energy", type=Path, default=ble_libs.SDK / "cpu/wl82/liba/lib_sbc_eng.a")
     args = parser.parse_args()
     if args.wifi:
-        EDITION = "WZ26-WIFI"
-        OUT = OUT.with_name(OUT.name + "-wifi")
+        EDITION = WIFI_EDITION
+        OUT = OUT.with_name("headphone-session-" + EDITION.lower())
     if args.sanitize:
         if not args.host_only:
             parser.error("--sanitize requires --host-only")

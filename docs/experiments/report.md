@@ -1,6 +1,24 @@
 # Vendor build reports and detached signatures
 
-The [report tool](../../tools/wz_report.py) checks the WZ26 vendor headphone-session build and compares builds with matching settings. It does not flash hardware, hold a signing key or change the installer. A detached signature lets a recipient check the release on another computer. The FM-1 loader does not verify this report.
+The [report tool](../../tools/wz_report.py) checks the WZ26 and Wi-Fi vendor builds and compares builds with matching settings. It does not flash hardware, hold a signing key or change the installer. A detached signature lets a recipient check the release on another computer. The FM-1 loader does not verify this report.
+
+## Wi-Fi release candidate
+
+Use a clean Linux checkout with the release tag history and a fresh dependency directory. Keep the dependency directory between builds to reuse the verified export. Unset any inherited SDK and compiler overrides before using these defaults.
+
+```sh
+unset JIELI_TOOLCHAIN AC79_SDK AC79_BT_SDK
+export WZ_DEPS="$PWD/build/wz-deps"
+make bootstrap
+make wifi
+export JIELI_TOOLCHAIN="$WZ_DEPS/jieli-linux-toolchains-20260730.1"
+export AC79_SDK="$WZ_DEPS/package"
+python3 tools/wz_report.py create . --wifi --sdk "$WZ_DEPS/radio-export" --out build/rc.json
+```
+
+The **WZ1.0-RC1** installer lives in `build/headphone-session-wz1.0-rc1/`. The report checks the package name, digest, clean source status and revision against the build metadata. Treat the installer and unsigned report as local test outputs. See the [rollback procedure](cloud.md) before considering physical tests. The optional `make wifi-relink` experiment produces a different application and is excluded from the release recipe.
+
+Bootstrap exports the pinned radio Git objects directly so line ending conversion cannot affect the libraries. Two local bootstrap runs reused a verified export. A third run with an extra file in a disposable copy rejected the modified SDK.
 
 ## Generate a report
 

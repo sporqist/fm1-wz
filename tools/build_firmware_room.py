@@ -55,7 +55,7 @@ def write_sources(out, revision):
 
 
 def packages(out, zip_bundle):
-    for stem, label in [("wz26-wifi", "WZ26-WIFI"), ("wz26", "WZ26")]:
+    for stem, label in [("wz1.0-rc1", "WZ1.0-RC1"), ("wz26-wifi", "WZ26-WIFI"), ("wz26", "WZ26")]:
         directory = BUILD / ("headphone-session-" + stem)
         package = directory / f"Wanderzirkus-FM1-{label}.fwsc"
         if not package.exists():
@@ -80,7 +80,7 @@ def packages(out, zip_bundle):
         digest = hashlib.sha256(data).hexdigest()
         name = f"{stem}-{digest[:16]}.fwsc"
         (out / "packages" / name).write_bytes(data)
-        transport = "Wi-Fi" if stem.endswith("wifi") else "Bluetooth"
+        transport = "Bluetooth" if stem == "wz26" else "Wi-Fi"
         yield dict(id=stem, name=f"{label} · Wanderzirkus",
                    description=f"Eight-track drum machine · {transport} session build for the FM-1." +
                                ("" if source else " Local preview only. Do not redistribute."),

@@ -4,7 +4,7 @@ WZ_DEPS ?= $(CURDIR)/build/wz-deps
 export WZ_DEPS
 export JIELI_TOOLCHAIN ?= $(WZ_DEPS)/jieli-linux-toolchains-20260730.1
 export AC79_SDK ?= $(WZ_DEPS)/package
-export AC79_BT_SDK ?= $(WZ_DEPS)/bt
+export AC79_BT_SDK ?= $(WZ_DEPS)/radio-export
 export CC
 export WZ_CCACHE ?= $(shell command -v ccache)
 
@@ -47,7 +47,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/save.py
 wifi: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --wifi --package
-	$(PYTHON) tools/wz_space.py build/headphone-session-wz26-wifi
+	$(PYTHON) tools/wz_space.py build/headphone-session-wz1.0-rc1
 
 .PHONY: demo wifi-relink
 demo:

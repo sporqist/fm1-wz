@@ -114,7 +114,7 @@ def inspect(elf, link_map, app):
             "dma_addresses": {n: addresses[n] for n in DMA}}, symbols
 
 
-def collect(tree, identity):
+def collect(tree, identity, wifi=False):
     if Path(ref.git(tree, "rev-parse", "--show-toplevel").decode().strip()).resolve() != tree.resolve():
         raise ValueError("expected the build checkout root")
     if ref.git(tree, "status", "--porcelain", "--untracked-files=normal").strip():
@@ -122,8 +122,8 @@ def collect(tree, identity):
     commit = ref.git(tree, "rev-parse", "HEAD").decode().strip()
     def define(file, name):
         src = (tree / "tools" / file).read_text()
-        return re.search(r"^" + name + r' = "([\w-]+)"', src, re.M)[1]
-    edition = define("build_headphone.py", "EDITION")
+        return re.search(r"^" + name + r' = "([\w.-]+)"', src, re.M)[1]
+    edition = define("build_headphone.py", "WIFI_EDITION" if wifi else "EDITION")
     product = define("build.py", "PRODUCT")
     folder = tree / "build" / ("headphone-session-" + edition.lower())
     files = {"installer": folder / f"Wanderzirkus-FM1-{edition}.fwsc",
@@ -132,6 +132,11 @@ def collect(tree, identity):
     data = {key: path.read_bytes() for key, path in files.items()}
     if digest(data["loader"]) != ref.OUTPUTS["loader/ota.bin"]:
         raise ValueError("unrecognized update loader")
+    if wifi:
+        meta = json.loads((folder / "build-report.json").read_text())
+        if (meta.get("source_dirty") is not False or meta["source_commit"] != commit or
+                meta["package"] != files["installer"].name or meta["sha256"] != digest(data["installer"])):
+            raise ValueError("Wi-Fi package provenance differs from the clean checkout")
     if commit == ref.WZ26:
         ref.verify(tree / "build", ref.OUTPUTS)
     flash = package.flash_image(data["application"], package.KEY)
@@ -140,8 +145,8 @@ def collect(tree, identity):
     usage, symbols = inspect(data["elf"], data["map"].decode(), data["application"])
     # A revision bump alone does not change the compiler or linker recipe.
     builder = (tree / "tools/build_headphone.py").read_bytes()
-    recipe = re.sub(rb'^EDITION = "[\w-]+"', b'EDITION = "<revision>"', builder, flags=re.M)
-    config = {**identity, "product": product, "target": "headphone-session",
+    recipe = re.sub(rb'^((?:WIFI_)?EDITION) = "[\w.-]+"', rb'\1 = "<revision>"', builder, flags=re.M)
+    config = {**identity, "product": product, "target": "wifi-session" if wifi else "headphone-session",
               "audio_profile": any(n == "audio_profile" for section, n in symbols),
               "configuration": {n: digest((folder / n).read_bytes()) for n in CONFIG_FILES},
               "recipe_sha256": digest(recipe)}
@@ -194,6 +199,7 @@ def main():
     create = commands.add_parser("create")
     create.add_argument("tree", type=Path)
     create.add_argument("--baseline", type=Path)
+    create.add_argument("--wifi", action="store_true", help="require matching Wi-Fi package and clean build record")
     create.add_argument("--sdk", type=Path, required=True)
     create.add_argument("--out", type=Path, required=True)
     check = commands.add_parser("verify")
@@ -211,10 +217,10 @@ def main():
         print("Verified report and installer", result["edition"], result["source"])
     else:
         identity = inputs(args.sdk)
-        current = collect(args.tree, identity)
+        current = collect(args.tree, identity, args.wifi)
         result = current[0]
         if args.baseline:
-            result["comparison"] = compare(current, collect(args.baseline, identity))
+            result["comparison"] = compare(current, collect(args.baseline, identity, args.wifi))
         with args.out.open("xb") as output:
             output.write(canonical(result))
         print("Unsigned report", args.out, result["memory"]["free_after_reserves"])

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Repeat the WZ26-WIFI size experiments against an existing make wifi build."""
+"""Repeat the Wi-Fi size experiments against an existing make wifi build."""
 from pathlib import Path
 import re
 import subprocess
@@ -8,7 +8,9 @@ import tempfile
 import ble_libs
 import build
 
-OUT = build.OUT / "headphone-session-wz26-wifi"
+from build_headphone import WIFI_EDITION
+
+OUT = build.OUT / ("headphone-session-" + WIFI_EDITION.lower())
 FLASH = (".text", ".ram_text", ".data")
 
 
