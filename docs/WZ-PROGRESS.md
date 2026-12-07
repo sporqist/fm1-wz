@@ -6,12 +6,15 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 
 - [ ] Import the cloud Wi-Fi source, research and Firmware Room. Review provenance and credentials before integration.
 - [x] [Reproduce WZ26 twice](experiments/reference.md) from clean checkouts. Both application, loader and installer checks passed byte for byte.
-- [ ] Resolve separate upstream checks. The public remote lacks the pinned frozen-base-11 Git object. Keep the public release checks and report the gap.
+- [x] Establish a [separate public comparison](experiments/reference.md#separate-public-source-and-stack-comparison). All 50 non-BLE functions matched. Keep the missing historical frozen-base-11 comparison explicitly skipped. Classic task stacks still need physical measurements.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
 - [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
 - [x] Pin the Linux toolchain archive, verify it before extraction and check existing tools on reuse.
 - [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. Firmware Room import awaits the cloud source.
-- [ ] Verify incremental builds, Windows automation and signed build reports.
+- [x] [Measure incremental builds](experiments/incremental.md). The radio edit took 25.14 s versus 38.13 s clean. A menu edit still rebuilt both large objects. Keep clean release builds.
+- [x] Verify [signed build reports](experiments/report.md) using disposable keys on the actual reference builds. Application, loader and installer match. Runtime stack headroom is unknown.
+- [x] Run Windows web and editor automation locally. Both passed, including 233 editor checks. Regeneration of device data needs a C compiler on PATH. The package-specific browser check requires a separate installer fixture.
+- [ ] Confirm hosted CI on the latest revision. Following the initial green run, GitHub reported a startup failure with no jobs. The manual rerun queued. Keep running local suites independently.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
 - [x] C4. [Compare four packaged builds](experiments/comparison.md). Vendor WZ26 and the patched vendor build matched. Open builds saved the same project but missed fast encoder input and started 256 audio frames earlier in the emulator.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.

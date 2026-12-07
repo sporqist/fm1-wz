@@ -11,6 +11,7 @@
 // - fm1ota.js: a full install and an unplug during the write against a simulated FM-1
 // - sim/counter.js: the GoatCounter install count (off without a site code; never blocks or breaks an install)
 
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,8 +22,8 @@ import { GC_CODE, counterOn, countInstall, installCount, loadPageCounter } from 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${what.padEnd(64)} ${cond ? "ok" : "FAIL"}`); if (!cond) failed++; };
 const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-const py = (code, ...args) => execFileSync("python3", ["-c", code, ...args], { maxBuffer: 1 << 26 });
-const HERE = new URL(".", import.meta.url).pathname;
+const py = (code, ...args) => execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", code, ...args], { maxBuffer: 1 << 26 });
+const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 /* ------------------------------------------------------------ the editor page --- */
 // editor.html is Hortator's editor (protocol 1, web/EDITOR_PROTOCOL.md); its logic lives in editor/*.mjs and is
@@ -70,7 +71,7 @@ async function editorSite() {
       && /font\/woff;base64,/.test(rest) && urls.every((u) => anchors.has(u) || counter(u))
       && [...mods.matchAll(/\bfetch\(([^)]*)\)/g)].every((x) => x[1] === "url") && /globalThis\.HORTATOR_DEVICE_DATA/.test(mods),
     `editor site (${where}): fetches nothing but itself (typeface embedded; only the site's guarded visit counter)`);
-    const lm = page.match(/\/\/ link:begin\n([\s\S]*?)\/\/ link:end/);
+    const lm = page.match(/\/\/ link:begin\r?\n([\s\S]*?)\/\/ link:end/);
     let r = { failed: 1, passed: 0 };
     if (lm && m) {
       const linkModules = new Function(`${lm[1]}; return linkModules;`)();

@@ -8,6 +8,9 @@ set -e
 cd "$(dirname "$0")/.."
 BT="firmware/src/ble firmware/src/core_ble_api.c firmware/src/bt_set.c firmware/src/bt_midi.c firmware/src/bt_fml.c
     firmware/src/fmlink.c firmware/src/bt_devs.c firmware/src/smc.c firmware/src/bt_page.c firmware/hal/fm1_ble_hal.h
+    firmware/src/bt_session.c firmware/src/bt_session_file.c firmware/src/bt_session_menu.c firmware/src/bt_session_native.c
+    firmware/src/bt_session_panel.c firmware/src/bt_session_store.c firmware/src/bt_split.c firmware/src/bt_transport.c
+    firmware/src/bt_live.c firmware/src/bt_replica.c
     firmware/hal/fm1_ctx.h firmware/hal/fm1_ctx.S firmware/app_ble.ld"
 bld() {                                         # a build, retried (up to 5) on Docker's "exec format error"
     for i in 1 2 3 4 5; do
@@ -20,7 +23,15 @@ bld() {                                         # a build, retried (up to 5) on 
 W=build/gate5/nobt
 rm -rf build/gate5
 mkdir -p "$W"
-git ls-files -z | rsync -a --from0 --files-from=- ./ "$W/"     # the tracked files as they are in the working tree
+python3 - "$W" <<'PY'
+import os, pathlib, shutil, subprocess, sys
+for raw in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):
+    if raw:
+        path = pathlib.Path(os.fsdecode(raw))
+        dest = pathlib.Path(sys.argv[1]) / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest, follow_symlinks=False)
+PY
 for p in $BT; do
     [ -e "$W/$p" ] || { echo "gate 5: $p is not in the tree (update tools/check_default_build.sh's list)"; exit 1; }
     rm -rf "${W:?}/$p"

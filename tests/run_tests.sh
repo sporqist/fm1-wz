@@ -14,7 +14,7 @@ mkdir -p "$OUT"
 CC="${CC:-cc} -O1 -Wall -Wno-unused-function"
 fail=0
 UPSKIP=""
-run() { echo "== $1"; shift; "$@" || fail=1; }
+run() { echo "== $1"; shift; "$@" || { echo "FAILED: $*" >&2; fail=1; }; }
 
 [ -f "$PKG" ] || { echo "run DRUM_PACKAGE=1 ./build.sh first"; exit 1; }
 if grep -q "^ble_service:" build/felucca.dis 2>/dev/null; then

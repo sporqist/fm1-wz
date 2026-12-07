@@ -8,6 +8,7 @@
 //   avoidance, backup files (.fsmp) checked
 // - the mock device's SMP_INFO .. SMP_RENAME: every rule of §2.7 (limits, hostile requests, order, the header last, a
 //   power cut, STOP, RESTORING, update traffic, the idle drop, the loader window, READ / CLEAR / RENAME)
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import * as P from "./proto.mjs";
 import * as S from "./sample.mjs";
@@ -80,8 +81,8 @@ export async function runSampleTests(log = console.log) {
     ok(eqb(S.adpcmDecode(S.adpcmEncode(full), 2000), refDecode(S.adpcmEncode(full), 2000)), "ADPCM: a full-scale square, clamped as the firmware");
     let py = "skipped";
     try {
-      const out = execFileSync("python3", ["-c", `import sys, json; sys.path.insert(0, "tools"); import sampleio as s
-x = json.loads(sys.stdin.read()); b, st = s.ima_encode(x, 0); sys.stdout.write(b.hex())`], { input: JSON.stringify(Array.from(x)), cwd: new URL("../..", import.meta.url).pathname });
+      const out = execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", `import sys, json; sys.path.insert(0, "tools"); import sampleio as s
+x = json.loads(sys.stdin.read()); b, st = s.ima_encode(x, 0); sys.stdout.write(b.hex())`], { input: JSON.stringify(Array.from(x)), cwd: fileURLToPath(new URL("../..", import.meta.url)) });
       py = out.toString() === Buffer.from(b).toString("hex") ? "same" : "different";
     } catch (e) { py = `skipped (${e.message.split("\n")[0]})`; }
     ok(py === "same" || py.startsWith("skipped"), `ADPCM: the same bytes as tools/sampleio.py ima_encode (${py})`);

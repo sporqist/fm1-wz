@@ -9,6 +9,7 @@
 // - the objects and files: byte-exact round trips, re-sealing, refusals of newer / damaged / foreign files
 // - the mock device: every command and its refusals, pushes, cue, backup, restore, the update silence, duplicates
 
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ const ok = (cond, what) => { if (cond) passed++; else { failed++; console.log(`F
 const eqb = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 const eqn = (a, b) => (!a && !b) || eqb(a, b); // (null = null)
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const HERE = new URL(".", import.meta.url).pathname, ROOT = join(HERE, "../..");
+const HERE = fileURLToPath(new URL(".", import.meta.url)), ROOT = join(HERE, "../..");
 const data = await loadDeviceData();
 const fresh = (o) => createMockDevice(data, o);
 

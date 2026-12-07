@@ -8,6 +8,11 @@ export PYTHONUNBUFFERED=1
 python3 -c 'import PIL, sys; print(sys.version, "Pillow", PIL.__version__); sys.exit(0 if __debug__ else "Enable Python assertions")'
 "$CC" --version
 python3 tools/build.py --gen-only
+mkdir -p build/host
+"$CC" -O2 -fsanitize=integer-divide-by-zero -fno-sanitize-recover=all \
+    -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src \
+    tests/usb8_test.c tests/usb8_ref.c -lm -o build/host/usb8
+build/host/usb8
 python3 tools/build_headphone.py --host-only
 out=$(PYTHONPATH=tools python3 -c 'import build_headphone; print(build_headphone.OUT)')
 # Golden from WZ26 at 14d2468 with GCC 14 and Clang 19. Review changes by listening

@@ -13,9 +13,9 @@
 // - one editor per browser (instance.mjs): a second tab finds it open, "Use here" takes it over and the first tab
 //   disconnects (Web Locks, or a BroadcastChannel alone), two sessions on one mock FM-1
 
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import * as proto from "./proto.mjs";
 import * as mockDevice from "./mock_device.mjs";
 import * as linkMod from "./link.mjs";
@@ -56,7 +56,7 @@ export function fakeLocks() {
   };
 }
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(cond, ms = 3000) {
   for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(2)) if (cond()) return true;

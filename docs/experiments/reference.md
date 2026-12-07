@@ -35,6 +35,14 @@ python3 tools/wz_reference.py --twice
 
 Omit `--twice` for a single check. The [runner](../../tools/wz_reference.py) creates an ignored `build/reference-*` directory, two clean detached clones with different path lengths, and a common read-only input set for the builds. Both clones borrow Git objects from this repository. Retain the source repository if keeping those scratch clones. The command checks the vendor executables, plugin, packaging files and public update tag. WZ26 also checks archive, configuration, codec and loader hashes. Each run has its own log. A successful invocation writes `reference.json` with elapsed build times and verified hashes.
 
+## Separate public source and stack comparison
+
+Run `python3 tools/wz_public_baseline.py` with the same environment to build the committed HEAD and [drum-v1.0.1](https://github.com/DeadActive/Hortator/commit/c8cca2ce9a6a1ba5a055ef3bd4aadc9ef5237bb4) in the default configuration without Bluetooth. The [comparison](../../tools/wz_public_baseline.py) leaves the repository's original `frozen-base-11` pin and its build directory untouched. That object is missing here. This is a public alternative for WZ development with different coverage. The optional `--suite` also runs the legacy suite using an isolated WZ26 source pin. It still reports the unavailable historical comparison as skipped.
+
+On 7 December at `972c8f7`, all 50 independently compiled frozen functions matched the public release. The comparison self-test caught changes to branches, stores, offsets, masks and calls. For inlined helpers the script compares the source of the loader, startup, storage, USB, OTA and HAL. Two HAL headers contain additional WZ26 helpers for the audio jack, interrupt state and fixed-point arithmetic. The script checks both complete headers against WZ26 and retains the original source guard's boot checks.
+
+The static main path used 2,900 of 24,320 bytes, up from 2,880. Interrupt paths used 1,312 of 7,936 bytes, down from 1,544. The Classic build has cooperative task switches that explicitly replace the stack pointer. The non-Bluetooth stack analyzer rejects that instruction. These numbers cannot establish Classic stack headroom. Measure all active stacks separately on the hardware.
+
 ## Reproduction results
 
 Two unmodified builds from fresh paths on 7 December 2026 agreed with each other. Against the original 6 December app, exactly one byte changed at offset 325201, counting from zero. The About page in `firmware/src/ui_menu.c` embeds the compiler's `__DATE__`. The vendor compiler ignored `SOURCE_DATE_EPOCH=0` in a preprocessor probe. The runner supplies the historical date only as a compiler definition on the WZ26 core compilation. No post-link patching is needed.

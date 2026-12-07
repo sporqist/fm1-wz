@@ -28,3 +28,23 @@ jobs:
       - name: Exercise synthetic signed update and recovery model
         if: matrix.cc == 'gcc'
         run: python3 tests/wz_update_model.py -v
+      - name: Exercise Ninja cache invalidation
+        if: matrix.cc == 'gcc'
+        run: python3 tests/wz_incremental_test.py -v
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.5'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - run: python tools/gen_presets.py --check
+      - run: node web/editor/test_editor.mjs
+      - run: node web/test_web.mjs
