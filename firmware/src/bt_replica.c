@@ -123,7 +123,8 @@ static struct {
     uint32_t cookie, hash, length, offset, sent, heard, sample_gen;
     uint8_t part, fetching, valid, ready, blocked, dest, song_start;
     uint32_t peer_seen, manifest, cue_serial, cue_scheduled, cue_armed;
-    uint8_t cue_kind, cue_loaded, edited_while_receiving;
+    uint8_t cue_kind, cue_loaded;
+    volatile uint8_t edited_while_receiving;
     volatile uint8_t want_start, release_start, resume, warming;
 } replica;
 
@@ -317,6 +318,14 @@ static void rp_join_frame(void)
     if (replica.part == RP_PARTS && (!bt_fml.l_playing || song.playing || fm1_ms - replica.peer_seen > 2000u))
         rp_next();
 #if WZ_WIFI_SESSION
+    /* Only foreground code advances a cookie. A scheduled edit may have
+     * overtaken either the initial query or the subsequent transfer. */
+    if (replica.valid == RP_BULK_FORMAT && replica.edited_while_receiving) {
+        replica.edited_while_receiving = replica.fetching = 0;
+        replica.offset = 0;
+        ++replica.cookie;
+        replica.sent = fm1_ms - 100u;
+    }
     if (replica.part == RP_PARTS && !bt_fml.off_ok) return;
 #endif
     if (replica.peer_seen && fm1_ms - replica.peer_seen > 4500u) {
@@ -801,7 +810,10 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
             return;
         }
         replica.offset = 0;
-        replica.edited_while_receiving = 0;
+#if WZ_WIFI_SESSION
+        if (replica.valid != RP_BULK_FORMAT)
+#endif
+            replica.edited_while_receiving = 0;
         replica.heard = fm1_ms;
         replica.fetching = 1;
         replica.sent = fm1_ms - 100u;
@@ -939,6 +951,13 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
             return;
         }
         fm1_irq_off();
+#if WZ_WIFI_SESSION
+        /* Recheck after the hash pass, inside the installation guard. */
+        if (replica.valid == RP_BULK_FORMAT && replica.edited_while_receiving) {
+            fm1_irq_on();
+            return;
+        }
+#endif
         if (part < NTRK) rp_set_track(part, &rp_buf.track);
         else if (part == RP_GLOBAL) rp_set_global(&rp_buf.global);
         else {
@@ -1123,6 +1142,16 @@ static int session_cue_apply(void)
 
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record)
 {
+#if WZ_WIFI_SESSION
+    /* An INFO already in flight can describe the state before this
+     * scheduled edit. Retire that query too, not only an active GET. */
+    if (ws.mode == WS_EDIT && replica.valid == RP_BULK_FORMAT &&
+        ((replica.part == track && (action == LIVE_STEP || action == LIVE_KNOB)) ||
+         (replica.part == RP_GLOBAL && (action == LIVE_GLOBAL || action == LIVE_FILL || action == LIVE_SOLO)) ||
+         (replica.part == RP_LOCKS && (action == LIVE_MOTION || action == LIVE_LOCK || record)))) {
+        replica.edited_while_receiving = 1;
+    }
+#endif
     if (ws.mode == WS_EDIT && replica.fetching && (replica.part < RP_SAMPLE || replica.part == RP_PARTS))
         replica.edited_while_receiving = 1;
     if (action == LIVE_STEP && id < NSTEP) {

@@ -36,6 +36,17 @@ static void ws_knob_result(const uint8_t *p)
             memcpy(name, p + 10, 10);
             ui_message(name);
         }
+#if WZ_WIFI_SESSION
+        /* A successful native TURN returns a fresh grant for the new
+         * value. The host still rechecks address, identity and ownership
+         * under its usual guard. A conflict is never replayed. */
+        if (replica.valid == RP_BULK_FORMAT && ws_knobs.grant &&
+            (p[9] & (0x70 | WS_CAN_TURN)) == WS_CAN_TURN) {
+            ws_knob_t k = ws_knobs.queue[0];
+            ws_knobs.repeat = (uint8_t)(1u + k.track * 4u + k.knob);
+            ws_knobs.grant = fml_rd32(p + 5);
+        }
+#endif
         ws_knob_finish();
     }
 }
@@ -47,7 +58,15 @@ static int ws_knob_frame(void)
         if (ws.pending || ws.menu.op >= WS_TURN || ws.menu.queued) return 0;
         ++ws_knobs.request;
         ws_knobs.active = 1;
+#if WZ_WIFI_SESSION
+        ws_knob_t k = ws_knobs.queue[0];
+        if (replica.valid != RP_BULK_FORMAT || fm1_ms - ws_knobs.started >= 150u ||
+            ws_knobs.repeat != 1u + k.track * 4u + k.knob)
+            ws_knobs.grant = 0;
+        ws_knobs.repeat = 0;
+#else
         ws_knobs.grant = 0;
+#endif
         ws_knobs.started = fm1_ms;
         ws_knobs.sent = fm1_ms - 150u;
     }
@@ -58,7 +77,11 @@ static int ws_knob_frame(void)
         ws_knob_finish();
         return 0;
     }
-    if (fm1_ms - ws_knobs.sent >= 45u) {
+    unsigned retry = 45u;
+#if WZ_WIFI_SESSION
+    if (replica.valid == RP_BULK_FORMAT) retry = 24u;
+#endif
+    if (fm1_ms - ws_knobs.sent >= retry) {
         ws_knob_t k = ws_knobs.queue[0];
         uint8_t p[16] = {WS_QUERY, k.track, k.knob == 2 ? WS_PATTERN : WS_MIX, k.knob == 3, 1};
         if (!k.knob) {

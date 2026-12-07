@@ -53,7 +53,7 @@ class Wire:
         return sender.peer.messages.pop()
 
 
-def build(folder):
+def build(folder, harness="tests/wz_bulk_device.c"):
     subprocess.run([sys.executable, "tools/pack_factory_samples.py", "build/gen/felucca_samples.h",
                     folder / "felucca_samples.h"], check=True, cwd=ROOT)
     def compile(name, *flags):
@@ -63,7 +63,7 @@ def build(folder):
     with ThreadPoolExecutor(4) as pool:
         jobs = [pool.submit(compile, name, "-Wno-int-to-pointer-cast", "-DSESSION_WIRE_CLOCK",
                             "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1", *(["-DWZ_WIFI_SESSION=1"] if mode else []),
-                            "-I" + str(folder), "-Ibuild/gen", "-Ifirmware/src", "tests/wz_bulk_device.c", "-lm")
+                            "-I" + str(folder), "-Ibuild/gen", "-Ifirmware/src", harness, "-lm")
                 for mode, name in enumerate(("legacy", "wifi"))]
         jobs.append(pool.submit(compile, "phones", "-Ifirmware/third_party/libsbc/include", "tests/wz_pair_audio.c",
                                 "firmware/third_party/libsbc/src/sbc.c", "firmware/third_party/libsbc/src/bits.c"))

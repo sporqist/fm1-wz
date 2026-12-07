@@ -33,11 +33,19 @@ static int live_absolute(unsigned action, unsigned id, int record)
     return !record && (action == LIVE_GLOBAL || (action == LIVE_KNOB && id != P_MODEL));
 }
 
+/* Keep four send opportunities on the negotiated Wi-Fi path. Busy queues
+ * and unsynchronized or older peers retain their existing lead time. */
+static unsigned live_interval(void)
+{
+#if WZ_WIFI_SESSION
+    if (replica.valid == RP_BULK_FORMAT) return 7u;
+#endif
+    return 12u;
+}
+
 static void live_schedule(session_note_t e)
 {
-    /* PLAY still gets the full start window. Live edits get four 12 ms
-     * transmit opportunities, with extra room when the queue is busy. */
-    e.at = bt_fml_heard + (live.count >= 6 ? FML_START_DELAY : 48u * FML_MS);
+    e.at = bt_fml_heard + (live.count >= 6 ? FML_START_DELAY : 4u * live_interval() * FML_MS);
     if (live.count && (int32_t)(e.at - live.note[live.count-1].at) < 0)
         e.at = live.note[live.count-1].at;
     e.serial = ++live.serial;
@@ -172,7 +180,7 @@ static void live_transmit(void)
     for (unsigned i = 0; i < LIVE_COUNT; ++i) {
         fm1_irq_off();
         if (live.next >= live.count) {
-            if (!live.count || fm1_ms - live.retry < 12u) {
+            if (!live.count || fm1_ms - live.retry < live_interval()) {
                 fm1_irq_on();
                 break;
             }

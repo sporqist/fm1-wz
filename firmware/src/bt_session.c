@@ -71,6 +71,9 @@ static struct {
     ws_knob_t queue[8];
     uint32_t request, grant, started, sent;
     uint8_t count, active;
+#if WZ_WIFI_SESSION
+    uint8_t repeat; /* 1 + track * 4 + knob while the next grant is usable */
+#endif
 } ws_knobs;
 static int ws_knob_frame(void);
 static void ws_knob_result(const uint8_t *p);
@@ -108,6 +111,9 @@ static int ws_file_frame(void);
 
 static void ws_refresh(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO && WZ_WIFI_SESSION
+    ws_knobs.repeat = 0;
+#endif
     ++ws.request;
     ws.queued_steps = ws.pending = ws.valid = 0;
     ws.sent = fm1_ms - 150u;
@@ -323,8 +329,15 @@ static void ws_editor_frame(void)
     }
     if ((ws.valid || ws.pending) && fm1_ms - ws.heard >= 1000u)
         ws_refresh();
-    if (fm1_ms - ws.sent < (ws.pending || !ws.valid ? 45u : 150u))
+    unsigned retry = 45u;
+#if FELUCCA_HEADPHONE_AUDIO && WZ_WIFI_SESSION
+    if (replica.valid == RP_BULK_FORMAT) retry = 24u;
+#endif
+    if (fm1_ms - ws.sent < (ws.pending || !ws.valid ? retry : 150u))
         return;
+#if FELUCCA_HEADPHONE_AUDIO && WZ_WIFI_SESSION
+    ws_knobs.repeat = 0; /* WS_READ and WS_EDIT_STEPS retire the native grant. */
+#endif
     uint8_t msg[13] = {ws.pending ? WS_EDIT_STEPS : WS_READ, ws.track, ws.bank};
     fml_wr32(msg + 3, ws.request);
     fml_wr32(msg + 7, ws.token);
