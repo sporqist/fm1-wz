@@ -1,6 +1,8 @@
 # FM-1 WZ roadmap
 
-**First, finish the instrument people already play. Then build the instrument we want to invent.** Stage 1 should stand on its own as a supported eight-track Hortator edition. Stage 2 can change how a project sounds, looks and works without stranding anyone's Stage 1 music.
+**Wanderzirkus 1.0** finishes the eight-track Hortator edition, including the complete multiplayer state model. **Wanderzirkus 2.0** builds a synthesis-only instrument on that foundation. These are release goals. WZ26 remains the public firmware baseline.
+
+See the [Stage 1 delivery plan](WZ-STAGE-1.md), [panel and pairing flows](WZ-PANEL-FLOWS.md) and [audio architecture research](WZ-AUDIO-RESEARCH.md). These describe planned work. The [WZ26 guide](../WANDERZIRKUS.md) describes the controls available today.
 
 ## Starting point • 7 December 2026
 
@@ -23,13 +25,19 @@ Both stages keep the same basic promise. Two musicians can browse independently,
 - Recover the Wi-Fi firmware and tests separately from Firmware Room, design studies and research. Preserve the cloud project status, synthesis research and packet experiments with their reproduction steps. Review third-party redistribution rights. Keep device dumps, pair credentials, personal projects and generated installers out of public source.
 - Rebuild from a clean checkout with the pinned SDK. Run the existing [build and regression checks](../WANDERZIRKUS.md#verification) and the cloud Wi-Fi suite. Verify loader compatibility, memory reserves and DMA buffer placement. Check that one common image works on independently provisioned devices.
 
-### 2. Change the link while keeping the instrument familiar
+### 2. Establish one shared musical state
+
+Stage 1 owns the [multiplayer rules](WZ-STAGE-1.md#one-project-on-two-instruments) for saves, editing, recovery and joining a running set. The host orders accepted changes and assigns musical time. Define stable identities for tracks, sounds, samples, steps, locks, motion and song rows. Both engines must converge on the same revision and position, including probability decisions. Preserve Hortator projects through compatible readers and writers. Keep private auditions and panel navigation local. In Time Sync only clock and transport are shared.
+
+### 3. Change the link while keeping the instrument familiar
 
 Use a private WPA2 network created by the host. Join directly without a router, phone or internet connection. Use the later on-panel pairing flow with a fresh code and remembered partner. Avoid the earlier build with a credential baked into the image. Keep Bluetooth Classic for local headphones. Retain the BLE edition as a separate fallback during qualification. Both players use the same session transport.
 
 Keep eight tracks, Split 4+4, Shared, Time Sync, independent menus, guest sound browsing, tempo and transport from either panel, local rendering and next-bar recovery. Keep factory and user samples, the slicer, performance effects, USB audio, editor, backups, slots A–D and automatic recovery. Check older projects in both directions using copies. Validate the new LAYER voice and its three presets separately, including how an older unit handles an unknown model.
 
-### 3. Spend the extra capacity on responsiveness
+Separate **Session**, **Bluetooth** and **Audio Output** in the device menu. Give discovery, device selection, progress, failure and listening checks dedicated screens. Keep Host and Join independent of headset pairing. Show partner activity on the track grid without moving the other player's cursor.
+
+### 4. Spend the extra capacity on responsiveness
 
 | Remaining after reserves | WZ26 | Cloud Wi-Fi build with LAYER |
 | --- | ---: | ---: |
@@ -44,7 +52,11 @@ These figures come from different target builds. Recheck them together and track
 3. Qualify Wi-Fi link-time optimization with both DMA symbols retained. The isolated relink saved 1,664 bytes of flash and 32 bytes of static RAM. Count those savings only after packaging and device checks.
 4. Profile TRACKS, the scope, menu scrolling, LEDs, encoder response and worst audio blocks on both roles. Aim for 60 visible updates per second on active views. Measure actual display updates and long frames separately from main-loop iterations. Preserve partial redraws and give audio deadlines priority.
 
-### 4. Decide whether Wi-Fi is ready to ship
+### 5. Finish the instrument
+
+Improve audio scheduling, stream recovery, volume feedback, per-headset calibration and routing fades. Give players faster preset audition, more expressive velocity and modulation, and improved filtering, dynamics and saturation. Preserve existing kit sounds. Use neon track colours, musical animation, clearer meters, a responsive scope and contextual Wanderzirkus artwork. Benchmark each addition against the full paired workload.
+
+### 6. Decide whether Wi-Fi is ready to ship
 
 Run the same project on WZ26 and the Wi-Fi candidate. Swap host and guest, then swap headsets separately. Compare no headset, one headset and two. Test at the desk and while walking or turning. Record build IDs, project, tempo, roles, routing and duration for every result.
 
@@ -67,7 +79,7 @@ Carry forward the verified transport, timing, audio drivers, output controls, re
 - **Any synth on any track.** Aim for eight interchangeable tracks with four per player in Split. Let several tracks run different patches of the same engine. Measure the full eight-track mix with independent effects, Wi-Fi and two headsets before considering a four-track limit.
 - **Synthesis only.** Generate attacks, bodies, noise and pitched voices in real time. Drop sample playback and the per-track slicer. Keep rhythmic retriggering through Repeat Step. The slicer's 64 KiB buffer also supports master capture effects. Decide which to redesign or retire before counting that memory as free.
 - **Independent effects.** A bass and a snare must be able to use different delay times, feedback and reverb decays. Existing sends into a shared processor cannot do that alone. Compare processing costs and tail memory with several simultaneous voices.
-- **One musical state.** Give engines, parameters, patches, patterns and automation stable identities. A patch edit, a step lock and a recorded sweep address the same parameter with different durations. The host orders edits and assigns musical time. Use the same versioned data for saves, backups and joins. Define how held notes, random strikes and effect tails resume.
+- **Extend the Stage 1 project model.** Register new synth engines, parameter units, voice behaviour and independent effect settings in the existing multiplayer model. Specify how each new engine reconstructs held notes and tails. Keep the same ordering, save and rejoin rules.
 - **Every musical parameter leaves a visible trace.** Cover the number and turn the knob. The player should see what changed. Step locks, automation and partner edits must drive the same drawing. Keep the playhead, track ownership and pending edits readable throughout.
 
 ### First playable duet
