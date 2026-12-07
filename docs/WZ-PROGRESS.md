@@ -10,9 +10,10 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
 - [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
 - [ ] Verify native Windows tools, incremental builds, package emulator and signed build reports.
-- [ ] C1–C4. Compare target LLVM, AC79 SDK 1.2.14, open binary tools and deterministic output.
+- [ ] C1/C3/C4. Compare target LLVM, open binary tools and deterministic output.
+- [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.
 - [ ] O1–O3. Measure selective LTO, profile-guided optimization and DSP kernels.
-- [ ] R1–R3. Compare independent radios, scheduling and Ableton Link.
+- [x] R1–R3. [Radio and Link host probes](experiments/radio.md) passed. Advance bounded scheduling to Wi-Fi integration. Retain the current headset implementation and qualify interoperability on hardware separately.
 - [ ] M1–M3. Model RAM, alternative flash layouts and recovery after interrupted wireless updates.
 - [ ] Qualify candidates on a physical pair after consent. Record fallback choices and the [Stage 1 handoff](WZ-STAGE-0.md#handoff-to-stage-1).
 
