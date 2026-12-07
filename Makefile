@@ -49,6 +49,8 @@ wifi: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --wifi --package
 	$(PYTHON) tools/wz_space.py build/headphone-session-wz26-wifi
 
-.PHONY: demo
+.PHONY: demo wifi-relink
 demo:
 	$(PYTHON) tools/build_firmware_room.py --fetch
+wifi-relink:
+	$(PYTHON) tools/wz_wifi_relink.py
