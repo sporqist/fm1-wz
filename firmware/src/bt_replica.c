@@ -1102,14 +1102,21 @@ static int session_control(unsigned action, unsigned track, unsigned id, int val
 {
     /* A guarded menu write already checked the requesting panel's role. */
     if (!ws.guarded && action != LIVE_GLOBAL && action != LIVE_FILL && !ws_owned(track, 0)) return 1;
-    if (!live.active || ws.mode != WS_SHARE || fm1_ms-live.heard > 1500u) return 0;
+    if (ws.mode != WS_SHARE) return 0;
     int mirror = !song.playing;
-    if (mirror && action != LIVE_KNOB && action != LIVE_STEP) return 0;
     if (action == LIVE_GLOBAL && !rp_musical_global(id)) return 0;
     if (!ws.guarded) fm1_irq_off();
-    int queued = session_enqueue(action, track, id, mirror ? 0 : record, (uint32_t)(int32_t)value);
+    int result = 0;
+    if (!ws.guarded && (action == LIVE_KNOB || action == LIVE_LOCK) &&
+        !session_asset_ok(track, id, action == LIVE_LOCK ? (int8_t)value : value)) {
+        result = -1;
+    } else if (live.active && fm1_ms - live.heard <= 1500u &&
+               (!mirror || action == LIVE_KNOB || action == LIVE_STEP)) {
+        int queued = session_enqueue(action, track, id, mirror ? 0 : record, (uint32_t)(int32_t)value);
+        if (!mirror) result = queued;
+    }
     if (!ws.guarded) fm1_irq_on();
-    return mirror ? 0 : queued;
+    return result;
 }
 
 static int session_value(unsigned action, unsigned track, unsigned id, int value)

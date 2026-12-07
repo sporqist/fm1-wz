@@ -5,3 +5,32 @@ int state_queued(void) { return live.count + live.pending; }
 int state_ready(void) { return ws_handover_ready(); }
 void state_disconnect(void) { device_link(0); ws_frame(); }
 void state_join(void) { if (!ws.mode) bt_session_open(0); }
+
+void state_banks(void)
+{
+    replica_test_sample_install(0, 92);
+    track_t *t = &trk[4];
+    drum_set_model(t, DM_SMPL);
+    t->p[P_E4] = SMP_NSETS;
+    assert(!preset_user_save(0, t));
+    t->p[P_E4] = 0;
+    t->p[P_LSET] = t->p[P_LLEVEL] = 0;
+    trk[5].p[P_LSET] = SMP_NSETS;
+    trk[5].p[P_LLEVEL] = 0;
+}
+
+unsigned state_mapped(void)
+{
+    return sample_map[0] < SMP_USER_SLOTS ? rp_sample_hash(sample_map[0]) : 0;
+}
+
+unsigned state_set_id(void) { return P_E4; }
+unsigned state_user(void) { return PRE_NFACT; }
+unsigned state_bank(void) { return motion_rest(4, P_E4); }
+unsigned state_locks(void) { return mo.b.count; }
+int state_local_bank(void)
+{
+    drum_set_model(&trk[0], DM_SMPL);
+    motion_rebase(0);
+    return session_control(LIVE_KNOB, 0, P_E4, SMP_NSETS, 0);
+}

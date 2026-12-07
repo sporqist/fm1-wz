@@ -4,9 +4,10 @@
 import ctypes as C
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
-from session_pair import HOME, OK, PLAY, ROOT, device, take
+from session_pair import HOME, OK, PLAY, LOCK, PRESET, SOUND, ROOT, device, take
 from session_replica_test import choose
 
 
@@ -23,6 +24,9 @@ class Session:
             d.device_known_peer()
             d.device_open_session_row()
             d.replica_test_patch(47 if not i else 22)
+        if name == "assets":
+            self.h.state_banks()
+            self.g.replica_test_sample_install(0, 69)
         self.until(self.g.replica_test_clock)
         for d in self.pair:
             d.device_button(OK)
@@ -115,9 +119,48 @@ class Session:
             assert h.mixer_level(1 + i % 7) == i
         print("PASS all 80 accepted edits survive link loss in order before presentation")
 
+    def assets(self):
+        h, g = self.pair
+        original = g.replica_test_sample(0)
+        assert original != h.replica_test_sample(0)
+        self.until(lambda: not h.state_queued())
+        request = 0
+
+        def edit(track, section, field, target=0, turn=1):
+            nonlocal request
+            token = 0
+            for op in (1, 2 if turn else 3):  # VALUE, then TURN or APPLY
+                request += 1
+                packet = struct.pack("<c4BIIBh", b"j", track, section, field, target,
+                                     request, token, op, turn)
+                h.device_rx(packet, len(packet))
+                reply = take(h)
+                assert reply[:5] == b"k" + struct.pack("<I", request), reply
+                token = int.from_bytes(reply[5:9], "little")
+                assert token and (op != 1 or reply[9] & (1 if turn else 2)), reply
+            return reply[9] >> 4 & 7
+
+        before = h.state_locks()
+        assert edit(4, SOUND, 5) == 3  # sampler SET
+        assert edit(4, LOCK, h.state_set_id()) == 3
+        assert edit(4, SOUND, 9) == 3  # layer SET
+        assert edit(5, SOUND, 11) == 3  # activate a latent user layer
+        assert edit(4, PRESET, 0, h.state_user(), 0) == 3
+        assert h.state_local_bank() < 0
+        assert not h.state_queued() and h.state_locks() == before and not h.state_bank()
+        assert edit(4, SOUND, 11) == 0  # layer on a factory set
+        assert h.state_queued()
+        h.replica_test_stop()
+        self.until(lambda: not h.playing() and not g.playing() and not h.state_queued())
+        assert edit(4, SOUND, 5) == 0
+        self.until(lambda: h.state_bank() == g.state_bank() == 1)
+        self.until(lambda: g.state_mapped() == h.replica_test_sample(0))
+        assert original == g.replica_test_sample(0)
+        print("PASS guest SET, layer, step lock and legacy preset obey the asset gate")
+
 
 def run(folder, lib):
-    for name in ("repair", "replay", "disconnect"):
+    for name in ("repair", "replay", "disconnect", "assets"):
         getattr(Session(folder, lib, name), name)()
 
 

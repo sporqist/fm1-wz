@@ -355,8 +355,20 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
             if (delta < -255 || delta > 255) return WS_REFUSED;
             for (; delta; delta += delta > 0 ? -1 : 1)
                 id = preset_step(t, id, delta);
-            return preset_load(t, id) < 0 ? WS_REFUSED : WS_OK;
+            if (id >= PRE_NID) return WS_REFUSED;
+            c.target = (uint8_t)id;
+            c.field = 0;
         }
+#if FELUCCA_HEADPHONE_AUDIO
+        /* Raw legacy LOAD has no staged peer acknowledgement. A user
+         * sampler patch may reference a bank the guest never received. */
+        if (!c.field && c.target >= PRE_NFACT && (song.playing || transport_req == 1)) {
+            const upr_slot_t *u = &upr.s[c.target - PRE_NFACT];
+            if (u->model == DM_SMPL && upr_knob(u, 4) >= SMP_NSETS &&
+                (motion_rest(c.track, P_MODEL) != DM_SMPL || motion_rest(c.track, P_E4) != upr_knob(u, 4)))
+                return WS_REFUSED;
+        }
+#endif
         if (c.field ? preset_user_save(c.target - PRE_NFACT, t) < 0 : preset_load(t, c.target) < 0)
             return WS_REFUSED;
         if (c.field) {
@@ -375,6 +387,10 @@ static uint8_t ws_apply(ws_cursor_t c, const ws_item_t *x, unsigned op, int delt
             v = SMP_SLOT_V(clamp(smp_slot_of(set, x->v) + delta, 0, count - 1));
         }
 #if FELUCCA_HEADPHONE_AUDIO
+        /* Include lock turns and APPLY before lock_set packs the step
+         * and value. A declined turn must never be acknowledged as OK. */
+        if ((c.section == WS_SOUND || c.section == WS_LOCK) && !session_asset_ok(c.track, id, v))
+            return WS_REFUSED;
         if (c.target == 1 && (c.section == WS_MIX || c.section == WS_PATTERN)) {
             /* Match TRACKS' first LEVEL turn on mute and armed motion recording. */
             if (id == P_LEVEL && session_value(LIVE_KNOB, c.track, P_MUTE, t->p[P_MUTE])) {
