@@ -75,6 +75,16 @@ static int ws_file_frame(void)
     return 1;
 }
 
+/* A lock may predate the current model. Resolve SET exactly as motion_step
+ * does, even if the stored knob value exceeds the sampler's range. */
+static int sf_lock_set(const project_t *p, unsigned key, int value)
+{
+    unsigned id = key & 127u, k = key >> 13;
+    if (id == P_LSET || (id == P_E4 && p->t[k].p[P_MODEL] == DM_SMPL))
+        return clamp(value, 0, SMP_NALL - 1);
+    return -1;
+}
+
 /* Preserve absolute references on standalone playback. A bank selected by a
  * sample-set LFO can reach other user sets depending on depth and automation.
  * Check every user set in that case, including empty sets on the source. */
@@ -95,11 +105,8 @@ static int sf_sample_needed(const project_t *p, const lk_bank_t *b, unsigned set
             if ((id < P_NSTORED ? v[id] : proj_xp_get(p, k, id)) == 5) absolute = 1;
         }
     }
-    for (unsigned i = 0; b && i < b->count; ++i) {
-        unsigned id = b->key[i] & 127u, k = b->key[i] >> 13;
-        if (b->val[i] == (int)set && (id == P_LSET || (id == P_E4 && p->t[k].p[P_MODEL] == DM_SMPL)))
-            direct = 1;
-    }
+    for (unsigned i = 0; b && i < b->count; ++i)
+        if (sf_lock_set(p, b->key[i], b->val[i]) == (int)set) direct = 1;
     unsigned from = p->rsv[2] == SS_UNSLOTTED ? SS_UNSLOTTED : b ? b->slot : source;
     for (unsigned j = 0; sample && j < p->song.count; ++j)
         if (p->song.row[j].slot != from) absolute = 1; /* external row banks keep their selectors */
@@ -358,8 +365,8 @@ static void sf_remap_import(project_t *p, lk_bank_t *b)
         if (v[P_MODEL] == DM_SMPL) v[P_E4] = (int16_t)sf_set(v[P_E4]);
     }
     for (unsigned i = 0; i < b->count; ++i) {
-        unsigned id = b->key[i] & 127u, k = b->key[i] >> 13;
-        if (id == P_LSET || (id == P_E4 && p->t[k].p[P_MODEL] == DM_SMPL))
-            b->val[i] = (int8_t)sf_set(b->val[i]);
+        int set = sf_lock_set(p, b->key[i], b->val[i]);
+        int mapped = sf_set(set);
+        if (mapped != set) b->val[i] = (int8_t)mapped;
     }
 }

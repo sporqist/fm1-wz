@@ -17,9 +17,11 @@ done
 build/host/wz_frames
 build/host/wz_frames --check dim
 for wifi in 0 1; do
-    "$CC" -O1 -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src -Ifirmware/hal \
-        -DWZ_WIFI_SESSION="$wifi" tests/wz_session_midi.c -lm -o "build/host/midi$wifi"
-    "build/host/midi$wifi"
+    for t in wz_session_midi wz_sample_dependencies; do
+        "$CC" -O1 -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src -Ifirmware/hal \
+            -DWZ_WIFI_SESSION="$wifi" "tests/$t.c" -lm -o "build/host/$t-$wifi"
+        "build/host/$t-$wifi"
+    done
 done
 for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_live wz_bulk wz_sound wifi/save wifi/pair; do
     python3 -B "tests/$t.py"

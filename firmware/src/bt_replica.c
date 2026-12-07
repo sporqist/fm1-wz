@@ -500,7 +500,7 @@ static int rp_patch_value(unsigned k, const int16_t *patch, unsigned id)
 }
 
 static int rp_track_uses_set(unsigned k, unsigned set, const int16_t *patch,
-                             const lk_bank_t *bank, int row_model, const step_t *steps)
+                             const lk_bank_t *bank, int row_model)
 {
     int model = rp_patch_value(k, patch, P_MODEL);
     int layer = rp_patch_value(k, patch, P_LSET) == (int)set;
@@ -521,8 +521,9 @@ static int rp_track_uses_set(unsigned k, unsigned set, const int16_t *patch,
     }
     if (bank->count && bank->count <= LK_MAX) {
         for (unsigned i = lk_seek(bank, k, 0); i < bank->count && bank->key[i] >> 13 == k; ++i) {
-            unsigned id = bank->key[i] & 127u, step = (bank->key[i] >> 7) & 63u;
-            if (lk_is_lock(bank, i) ? !steps[step].on : !(bank->on & (1u << k))) continue;
+            /* A step edit, variation or motion toggle can wake a dormant
+             * selector while playing, when bank writes are no longer safe. */
+            unsigned id = bank->key[i] & 127u;
             int value = bank->val[i];
             if (layer && id == P_LLEVEL && value > 0) return 1;
             if (model != DM_SMPL) continue;
@@ -548,22 +549,19 @@ static int rp_uses_sample(unsigned slot)
 {
     unsigned set = SMP_NSETS + slot, rows = 0;
     for (unsigned k = 0; k < NTRK; ++k)
-        if (rp_track_uses_set(k, set, 0, &mo.b, -1, trk[k].step)) return 1;
+        if (rp_track_uses_set(k, set, 0, &mo.b, -1)) return 1;
     for (unsigned i = 0; i < chain.cfg.count; ++i) rows |= 1u << chain.cfg.row[i].slot;
     for (unsigned s = 0; s < 4; ++s) {
         if (!(rows & (1u << s)) || proj_slot[s].magic != PROJ_MAGIC || !lk_slot[s].count) continue;
         for (unsigned k = 0; k < NTRK; ++k) {
             const proj_trk_t *row = &proj_slot[s].t[k];
-            if (rp_track_uses_set(k, set, 0, &lk_slot[s], row->p[P_MODEL], row->step)) return 1;
+            if (rp_track_uses_set(k, set, 0, &lk_slot[s], row->p[P_MODEL])) return 1;
         }
     }
     if (cue.q_slot && cue.stg == STG_SLOT) {
         cue_stage_t *g = cue_stg();
         for (unsigned k = 0; k < NTRK; ++k)
-            if (rp_track_uses_set(k, set, g->p[k], &lk_slot[cue.stg_slot & 3], -1, g->st[k])) return 1;
-    } else if (cue.q_var && cue.stg == STG_VAR) {
-        for (unsigned k = 0; k < NTRK; ++k)
-            if (rp_track_uses_set(k, set, 0, &mo.b, -1, cue_stg()->st[k])) return 1;
+            if (rp_track_uses_set(k, set, g->p[k], &lk_slot[cue.stg_slot & 3], -1)) return 1;
     }
     return 0;
 }
