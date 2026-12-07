@@ -7,7 +7,7 @@
 #include "session_device.c"
 #include <assert.h>
 
-static hp_status_t radio = {HP_IDLE, 0, 0, -2, -1};
+static hp_status_t radio = {HP_IDLE, 0, 0, -2, -1, 0};
 static unsigned request, index_sent, forgets, restarts;
 static hp_device_t found[3] = {
     {{1, 2, 3, 4, 5, 6}, "Two headphones with the same name"},
@@ -65,6 +65,14 @@ int main(int argc, char **argv)
     phone_card.peer = found[1];
     phones_input(0);
     assert(ph.page == PH_LISTEN);
+    phones_draw();
+    unsigned off = ph.signature;
+    radio.input = 1;
+    phones_draw();
+    unsigned quiet = ph.signature;
+    radio.input = 2;
+    phones_draw();
+    assert(off != quiet && quiet != ph.signature && off != ph.signature);
     turn(EN_SELECT, 1);
     press_oct(B_OCTUP);
     assert(ph.page == PH_HELP);

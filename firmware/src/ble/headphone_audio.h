@@ -13,6 +13,17 @@ void headphone_audio_retry_wake(uint32_t now);
 unsigned headphone_audio_active(void);
 /* Nonempty SBC payloads pulled by the SDK in this encoder session. */
 unsigned headphone_audio_packets(void);
+#if WZ_WIFI_SESSION
+enum { HP_TAP = 32 }; /* frames per audio_block() */
+enum { HP_HZ, HP_BYTES, HP_PCM, HP_SBC, HP_PCM_MAX, HP_SBC_MAX, HP_DROP, HP_FULL,
+       HP_EMPTY, HP_SOURCE, HP_AGE, HP_PULL, HP_PEAK_PULL, HP_GAP, HP_ENCODE, HP_LAST_DROP,
+       HP_LAST_FULL, HP_LAST_PULL, HP_COUNT };
+void hp_audio_stats(unsigned out[HP_COUNT]);
+unsigned hp_audio_stuck(void);
+unsigned hp_audio_input(void);
+unsigned hp_radio_peak(void);
+unsigned hp_starts(void);
+#endif
 void ble_headphone_render_yield(void);
 
 #if defined(__PI32V2__) && FELUCCA_BLE

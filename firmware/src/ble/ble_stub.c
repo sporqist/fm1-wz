@@ -32,6 +32,11 @@ unsigned ble_watchdog_task(void) { return 0; }
 #include "headphone_radio.h"
 unsigned headphone_audio_active(void) { return 0; }
 unsigned headphone_audio_packets(void) { return 0; }
+#if WZ_WIFI_SESSION
+void hp_audio_stats(unsigned v[HP_COUNT]) { for (unsigned i = 0; i < HP_COUNT; i++) v[i] = 0; }
+unsigned hp_radio_peak(void) { return 0; }
+unsigned hp_starts(void) { return 0; }
+#endif
 void headphone_audio_tap(const int32_t *p, unsigned n) { (void)p; (void)n; }
 void ble_headphone_render_yield(void) {}
 void headphone_radio_stop(void) {}

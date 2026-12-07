@@ -2,8 +2,8 @@
 /* Local Classic headset flow. FM-Link, output policy and transport stay live. */
 enum { PH_HOME, PH_PREP, PH_FIND, PH_DETAILS, PH_LINK, PH_LISTEN, PH_HELP, PH_FORGET, PH_ERROR };
 static struct {
-    uint8_t page, sel, index, operation, active, source, live, linked;
-    uint32_t since, meter_at, signature;
+    uint8_t page, sel, index, operation, active, live, linked;
+    uint32_t since, signature;
     uint8_t confirm[6];
     const char *error;
 } ph;
@@ -25,9 +25,6 @@ static void phones_open(void)
     ph.active = 1;
     ph.operation = HP_SCAN;
     ph.live = ph_live(hp_status());
-    ph.source = 0;
-    ph.meter_at = fm1_ms;
-    (void)master_meter_take();
     ph_page(phone_db.has_last || ph.live ? PH_HOME : PH_PREP);
 }
 
@@ -85,13 +82,6 @@ static void phones_input(uint32_t pressed)
             ph_page(PH_HOME);
         }
         return;
-    }
-    if (fm1_ms - ph.meter_at >= 250u) {
-        master_meter_t m = master_meter_take();
-        unsigned peak = m.l > m.r ? m.l : m.r;
-        if (fx_usb_fixed) peak = peak * song.master_q12 >> 12;
-        ph.source = peak > 8u;
-        ph.meter_at = fm1_ms;
     }
     if (live != ph.live) {
         ph.live = live;
@@ -275,7 +265,7 @@ static void phones_draw(void)
             PH_ROW("PAIR AGAIN", 0);
             hint = "CHECK MASTER + OTHER BT";
         }
-        PH_ROW("SOURCE", ph.source ? "MUSIC" : "QUIET");
+        PH_ROW("BT INPUT", s.input == 2 ? "SIGNAL" : s.input ? "QUIET" : "OFF");
         PH_ROW("PACKETS", s.phase == HP_SENDING ? "MOVING" : "PAUSED");
         PH_ROW("OUTPUT", route);
         if (ph.page == PH_LISTEN) PH_ROW("HEADSET VOL", vol);

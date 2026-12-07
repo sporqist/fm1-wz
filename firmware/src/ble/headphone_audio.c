@@ -26,10 +26,86 @@ extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
 unsigned headphone_audio_packets(void) { return packets; }
 
+#if WZ_WIFI_SESSION
+extern uint32_t core_ms(void);
+#ifndef HP_TEST_TICKS
+#include "../../hal/fm1_time.h"
+#define HP_TEST_TICKS() fm1_ticks()
+#endif
+/* One producer, one cooperative consumer. Retain only the last failure
+ * summary after a restart. Queue timestamps follow accepted mix blocks,
+ * so a long stall cannot masquerade as a short queue. */
+static struct hp_trace {
+    volatile uint32_t tap[PCM_FRAMES / HP_TAP], signal, seen, pcm_max, lost_signal;
+    uint32_t stamp[32], produced, consumed, encoded_max, empty;
+    uint32_t pulled_signal, service, gap, ticks, pulled, peak_pull;
+} trace;
+static unsigned prior[3];
+
+static unsigned hp_source(uint32_t now)
+{
+    return trace.seen && now - trace.signal < 500u;
+}
+
+unsigned hp_audio_input(void) { return active ? 1u + hp_source(core_ms()) : 0; }
+
+static uint32_t hp_pull_gap(uint32_t now)
+{
+    uint32_t gap = now - trace.pulled;
+    return gap > trace.peak_pull ? gap : trace.peak_pull;
+}
+
+unsigned hp_audio_stuck(void)
+{
+    uint32_t now = core_ms();
+    return active && trace.lost_signal - trace.pulled_signal >= 64 && hp_source(now) &&
+           ENCODED_BYTES - (encoded_write - encoded_read) < frame_bytes &&
+           now - trace.pulled >= 4000u;
+}
+
+void hp_audio_stats(unsigned v[HP_COUNT])
+{
+    unsigned count = trace.produced - trace.consumed;
+    unsigned read = pcm_read, write = pcm_write;
+    uint32_t now = core_ms();
+    v[HP_HZ] = active ? rate : 0;
+    v[HP_BYTES] = active ? frame_bytes : 0;
+    v[HP_PCM] = write - read;
+    v[HP_SBC] = encoded_write - encoded_read;
+    v[HP_PCM_MAX] = trace.pcm_max;
+    v[HP_SBC_MAX] = trace.encoded_max;
+    v[HP_DROP] = pcm_dropped;
+    v[HP_FULL] = encoded_stalled;
+    v[HP_EMPTY] = trace.empty;
+    v[HP_SOURCE] = hp_audio_input() == 2;
+    v[HP_AGE] = count > 32 ? ~0u : count ? now - trace.stamp[trace.consumed % 32] :
+                write != read ? now - trace.tap[(read % PCM_FRAMES) / HP_TAP] : 0;
+    v[HP_PULL] = active ? now - trace.pulled : 0;
+    v[HP_PEAK_PULL] = active ? hp_pull_gap(now) : 0;
+    v[HP_GAP] = trace.gap;
+    v[HP_ENCODE] = trace.ticks / 24;
+    v[HP_LAST_DROP] = prior[0];
+    v[HP_LAST_FULL] = prior[1];
+    v[HP_LAST_PULL] = prior[2];
+}
+#endif
+
 int a2dp_sbc_encoder_init(void *setup)
 {
     const uint8_t *cfg = setup;
+#if WZ_WIFI_SESSION
+    unsigned was_active = active;
+#endif
     active = 0; /* The audio ISR only writes when active. The radio tasks run cooperatively. */
+#if WZ_WIFI_SESSION
+    if (was_active && (pcm_dropped || encoded_stalled || hp_pull_gap(core_ms()) >= 3000u)) {
+        prior[0] = pcm_dropped;
+        prior[1] = encoded_stalled;
+        prior[2] = hp_pull_gap(core_ms());
+    }
+    trace = (struct hp_trace){0};
+    trace.pulled = trace.service = core_ms();
+#endif
     pcm_read = pcm_write = phase = encoded_read = encoded_write = packets = 0;
     pcm_dropped = encoded_stalled = 0;
     wake.at = wake.pulled = wake.written = 0;
@@ -62,10 +138,33 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
     if (!active)
         return;
     unsigned write = pcm_write;
+#if WZ_WIFI_SESSION
+    /* Probe both channels at two rotating positions, including when the
+     * PCM ring is full. Positive evidence only. Never read past short taps. */
+    uint32_t now = core_ms();
+    unsigned signal = 0;
+    if (frames == HP_TAP) {
+        unsigned offset = (now % (HP_TAP / 2)) * 2;
+        for (unsigned i = offset; i < 2 * HP_TAP; i += HP_TAP)
+            signal |= ((unsigned)stereo[i] + 32u) | ((unsigned)stereo[i + 1] + 32u);
+        if (signal >= 64) {
+            trace.signal = now;
+            trace.seen = 1;
+        }
+    }
+#endif
     if (frames > PCM_FRAMES - (write - pcm_read)) {
+#if WZ_WIFI_SESSION
+        if (signal >= 64) ++trace.lost_signal;
+#endif
         pcm_dropped += frames;
         return; /* Never stall the DAC for a slow or suspended receiver. */
     }
+#if WZ_WIFI_SESSION
+    trace.tap[(write % PCM_FRAMES) / HP_TAP] = now;
+    unsigned depth = write + frames - pcm_read;
+    if (depth > trace.pcm_max) trace.pcm_max = depth;
+#endif
     for (unsigned i = 0; i < frames; i++) {
         int16_t *dst = buffers.pcm[(write + i) % PCM_FRAMES].ch;
         dst[0] = (int16_t)stereo[2 * i];
@@ -131,6 +230,9 @@ static int encode_one(unsigned write)
     /* A contiguous frame can be encoded in place. The packetizer cannot
      * see it until the write cursor advances. */
     uint8_t *dst = offset + bytes <= ENCODED_BYTES ? buffers.encoded + offset : frame;
+#if WZ_WIFI_SESSION
+    uint32_t stamp = trace.tap[(pcm_read % PCM_FRAMES) / HP_TAP];
+#endif
     read_pcm(pcm);
     if (sbc_encode(&buffers.encoder, &pcm[0].ch[0], 2, &pcm[0].ch[1], 2, &format, dst, bytes))
         return 0;
@@ -138,6 +240,11 @@ static int encode_one(unsigned write)
         for (unsigned i = 0; i < bytes; i++)
             buffers.encoded[(offset + i) % ENCODED_BYTES] = frame[i];
     encoded_write = encoded_at + bytes;
+#if WZ_WIFI_SESSION
+    trace.stamp[trace.produced++ % 32] = stamp;
+    if (encoded_write - encoded_read > trace.encoded_max)
+        trace.encoded_max = encoded_write - encoded_read;
+#endif
     return 1;
 }
 
@@ -149,8 +256,17 @@ void headphone_audio_service(void)
      * once so a busy DAC cannot keep the radio waiting indefinitely. */
     unsigned write = pcm_write;
     unsigned produced = 0;
+#if WZ_WIFI_SESSION
+    uint32_t now = core_ms(), start = HP_TEST_TICKS();
+    if (now - trace.service > trace.gap) trace.gap = now - trace.service;
+    trace.service = now;
+#endif
     while (encode_one(write))
         produced = 1;
+#if WZ_WIFI_SESSION
+    uint32_t ticks = HP_TEST_TICKS() - start;
+    if (produced && ticks > trace.ticks) trace.ticks = ticks;
+#endif
     if (produced)
         stack_run_loop_resume();
 }
@@ -190,11 +306,24 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
     if (bytes > 15 * frame_bytes)
         bytes = 15 * frame_bytes; /* Four bits for frame count in an SBC media payload. */
     bytes -= bytes % frame_bytes;
-    if (encoded_write - encoded_read < bytes)
+    if (encoded_write - encoded_read < bytes) {
+#if WZ_WIFI_SESSION
+        ++trace.empty; /* An early poll is not necessarily an underrun. */
+#endif
         return 0;
+    }
     for (unsigned i = 0; i < bytes; i++)
         packet[i] = buffers.encoded[(encoded_read + i) % ENCODED_BYTES];
     encoded_read += bytes;
+#if WZ_WIFI_SESSION
+    if (bytes) {
+        trace.consumed += bytes / frame_bytes;
+        uint32_t now = core_ms();
+        trace.peak_pull = hp_pull_gap(now);
+        trace.pulled = now;
+        trace.pulled_signal = trace.lost_signal;
+    }
+#endif
     if (bytes)
         packets++;
     return (int)bytes;

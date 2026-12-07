@@ -13,7 +13,7 @@ The radio saves the new receiver only after the SDK takes successive media paylo
 
 ## Scope of the measurements
 
-The source indicator samples master peaks every 250 ms and applies the monitor fader when USB uses a fixed level. A quiet block can be intentional. A stream with no fresh packet pull for three seconds shows **Paused**. Its source may still be active. An absolute-volume request expires after 1.8 seconds without a report. A rejected command retains the previous reading.
+**BT Input** samples the signal after the local monitor fader and before analogue muting. A quiet block can be intentional. A stream with no fresh packet pull for three seconds shows **Paused**. Its source may still be active. The [queue experiment](headphone-queues.md) describes the diagnostics and one-shot media recovery. An absolute-volume request expires after 1.8 seconds without a report. A rejected command retains the previous reading.
 
 Reviewed the pinned AC79 radio SDK at `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad` from the reference inputs. Its `btstack.a` member `avrcp.c.o` handles notification IDs 13, 1, 2 and 8 in the relevant response switch and calls `emitter_rx_vol_change`. There is no exposed receiver battery notification here. The phone-battery event in `include_lib/btstack/avctp_user.h` belongs to a different profile. The panel reports **Battery N/A** and leaves the FM-1 battery indicator alone. No estimate comes from RSSI. A future SDK exposing a reliable reading would need connection-scoped expiry.
 

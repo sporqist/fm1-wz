@@ -43,6 +43,8 @@ static struct {
 #if WZ_WIFI_SESSION
     hp_device_t devices[8];
     uint8_t queued, pairing;
+    uint8_t no_restart, recovering;
+    uint32_t starts;
     int8_t pending;
     uint32_t requested_at;
 #else
@@ -175,6 +177,20 @@ void headphone_radio_init(void)
 
 void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint32_t value)
 {
+#if WZ_WIFI_SESSION
+    /* No reliable pause opcode is provided by every sink. Treat even
+     * ambiguous remote transport controls as a veto for automatic repair. */
+    if (from == BT_EVENT_FROM_CON) {
+        if (phones.state == STREAMING &&
+            (event == BT_STATUS_AVRCP_INCOME_OPID || event == BT_STATUS_A2DP_MEDIA_STOP))
+            phones.no_restart = 1;
+        if (phones.state == OPENING && phones.recovering && event == BT_STATUS_AVRCP_INCOME_OPID) {
+            phones.recovering = 0;
+            transition(STREAMING);
+            phones.since -= 3000u;
+        }
+    }
+#endif
     if (from == BT_EVENT_FROM_CON && event == BT_STATUS_INIT_OK) {
         bredr_bulk_change(0);
         user_send_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
@@ -262,6 +278,7 @@ void headphone_radio_enable(void)
 static int connect_peer(const uint8_t addr[6])
 {
 #if WZ_WIFI_SESSION
+    phones.no_restart = phones.recovering = 0;
     phones.pending = -1;
     phones.pairing = 0;
 #endif
@@ -286,6 +303,10 @@ static void wait_for_controls(void)
 int headphone_radio_reconnect(void)
 {
     if (phones.state == STREAMING) {
+#if WZ_WIFI_SESSION
+        phones.no_restart = 1;
+        phones.recovering = 0;
+#endif
         /* Suspend only media. Keep the ACL, headset volume and speaker guard. */
         __emitter_send_media_toggle(phones.target, 0);
         wait_for_controls();
@@ -334,6 +355,8 @@ static int hp_valid(const uint8_t addr[6])
     return addr && memcmp(addr, zero, 6) && memcmp(addr, ones, 6);
 }
 
+unsigned hp_starts(void) { return phones.starts; }
+
 const hp_device_t *hp_device(unsigned index)
 {
     return phones.scan == SCAN && index < phones.n ? &phones.devices[index] : NULL;
@@ -344,7 +367,7 @@ hp_status_t hp_status(void)
     static const uint8_t phase[] = {HP_BOOT, HP_IDLE, HP_SEARCH, HP_RESULTS, HP_PAGE, HP_AUDIO,
         HP_SENDING, HP_CLOSING, HP_FAILED, HP_OFFLINE, HP_PAIRING, HP_PAIRING};
     hp_status_t s = {phase[phones.state], phones.scan == SCAN ? phones.n : 0, !!phones.retry_ms,
-                     headphone_radio_volume(0), phones.pending};
+                     headphone_radio_volume(0), phones.pending, hp_audio_input()};
     if (s.phase == HP_PAGE && phones.pairing) s.phase = HP_PAIRING;
     if (s.phase == HP_AUDIO && !phones.attempts && remote_volume < 0) s.phase = HP_VOLUME;
     if (s.phase == HP_SENDING && core_ms() - phones.since >= 3000u) s.phase = HP_PAUSED;
@@ -509,6 +532,9 @@ void headphone_radio_service(void)
         if (elapsed < 700u || (remote_volume < 0 && elapsed < 1500u))
             return;
         phones.packets = headphone_audio_packets();
+#if WZ_WIFI_SESSION
+        phones.starts++;
+#endif
         __emitter_send_media_toggle(phones.target, 1);
         phones.attempts = 1;
         transition(OPENING);
@@ -528,12 +554,32 @@ void headphone_radio_service(void)
                 phones.scan = RECALL;
             }
             phones.packets = packets;
+#if WZ_WIFI_SESSION
+            phones.recovering = 0;
+#endif
             transition(STREAMING);
+#if WZ_WIFI_SESSION
+        } else if (state == STREAMING && !phones.no_restart && elapsed >= 4000u &&
+                   hp_audio_stuck()) {
+            /* One media-only attempt per connection. Never escalate a
+             * telemetry-triggered restart to a page, unpair or volume write. */
+            headphone_radio_reconnect();
+            phones.recovering = 1;
+        } else if (state == OPENING && phones.recovering) {
+            if (elapsed >= 8000u) {
+                phones.recovering = 0;
+                transition(STREAMING);
+                phones.since -= 3000u; /* PAUSED, user can retry or stop */
+            }
+#endif
         } else if (state == OPENING && elapsed >= 2000u * phones.attempts &&
                    phones.attempts < 3 && !headphone_audio_active()) {
             /* Another toggle ignores a pending start. Requeue the targeted
              * SDK command that the first toggle issued. */
             user_emitter_cmd_prepare(USER_CTRL_A2DP_CMD_START, 6, phones.target);
+#if WZ_WIFI_SESSION
+            phones.starts++;
+#endif
             phones.attempts++;
         } else if (state == OPENING && elapsed >= 8000u) {
             stop_link();

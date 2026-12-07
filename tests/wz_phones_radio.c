@@ -5,6 +5,9 @@
 #include "headphone_radio_test.c"
 #undef main
 static hp_device_t saved;
+static unsigned blocked;
+unsigned hp_audio_stuck(void) { return blocked; }
+unsigned hp_audio_input(void) { return 2; }
 void core_headphone_name(const hp_device_t *device) { saved = *device; }
 
 int main(void)
@@ -37,7 +40,7 @@ int main(void)
     assert(hp_status().phase == HP_PAIRING);
     connect_b_media();
     assert(!memcmp(saved.addr, b, 6) && !strcmp(saved.label, name));
-    assert(hp_status().phase == HP_SENDING && hp_status().volume == -2 && !sends);
+    assert(hp_status().phase == HP_SENDING && hp_status().input == 2 && hp_status().volume == -2 && !sends);
     channel |= AVCTP_CH;
     assert(hp_status().volume == -1 && hp_status().pending == -1);
     emitter_rx_vol_change(51);
@@ -57,6 +60,22 @@ int main(void)
     assert(hp_status().pending == -1 && hp_status().volume == 58);
     now += 1200;
     assert(hp_status().phase == HP_PAUSED && !hp_forget(b));
+    now += 4000;
+    headphone_radio_service();
+    assert(media); /* silence and idle SDK polling cannot cause a restart */
+    unsigned starts = hp_starts();
+    blocked = 1;
+    headphone_radio_service();
+    assert(!media && !disconnects && hp_status().phase == HP_AUDIO);
+    now += 701;
+    headphone_radio_service();
+    assert(media && hp_starts() == starts + 1);
+    now += 8001;
+    headphone_radio_service();
+    assert(hp_status().phase == HP_PAUSED && media && !disconnects);
+    now += 10000;
+    headphone_radio_service();
+    assert(hp_starts() == starts + 1 && media && !cleared);
     assert(headphone_radio_reconnect() && !disconnects && !media);
     now += 701;
     headphone_radio_service();
@@ -64,6 +83,11 @@ int main(void)
     packets += 2;
     headphone_radio_service();
     assert(hp_status().phase == HP_SENDING);
+    phones.no_restart = 0;
+    headphone_radio_event(BT_EVENT_FROM_CON, BT_STATUS_AVRCP_INCOME_OPID, b, 0);
+    now += 5000;
+    headphone_radio_service();
+    assert(media && hp_status().phase == HP_PAUSED);
     headphone_radio_stop();
     assert(!hp_status().retry && !hp_forget(b));
     acl_b = 0;

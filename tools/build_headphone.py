@@ -67,6 +67,10 @@ def host_test(codec, sources, sanitize=False):
                     "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-I" + str(OUT), "-Ibuild/gen", "-Ifirmware/src", "-I" + str(codec / "include"), "tests/audio_isr_test.c",
                     *sources, "-lm", "-o", executable], check=True)
     subprocess.run([executable], env={**os.environ, "HEADPHONE_SBC_CAPTURE": str(OUT / "mix.sbc")}, check=True)
+    queue = OUT / "headphone-queue-test"
+    subprocess.run([*cc, "-I" + str(codec / "include"), "tests/wz_audio_queue.c",
+                    *sources[1:], "-o", queue], check=True)
+    subprocess.run([queue], check=True)
 
 
 def sdk_config(wifi=False):
@@ -156,7 +160,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
-        commands.append(("cc", "-" + codec_opt, "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
+        commands.append(("cc", "-" + codec_opt, *(["-DWZ_WIFI_SESSION=1"] if wifi and src == sources[0] else []),
+                 "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
                  "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c", str(src), "-o", dest))
         objects.append(dest)
     build.tc_all(*commands)
@@ -199,7 +204,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         return result.returncode
     stub = OUT / "ble_stub.o"
     build.tc("cc", "-Oz", "-fno-builtin", "-Ifirmware/src", "-DFELUCCA_HEADPHONE_AUDIO=1", "-DBLE_CONSOLE=0",
-             "-c", build.FW / "src/ble/ble_stub.c", "-o", stub)
+             *(["-DWZ_WIFI_SESSION=1"] if wifi else []), "-c", build.FW / "src/ble/ble_stub.c", "-o", stub)
     ref = OUT / "reference.elf"
     # Even the core-only reference contains the BLE core's .ram_bss. Use
     # its actual memory map so that bank stays in RAMTEXT in both links.

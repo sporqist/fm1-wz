@@ -16,6 +16,9 @@
 #endif
 #include "ble/headphone_audio.h"
 #include "ble/headphone_radio.h"
+#if WZ_WIFI_SESSION
+_Static_assert(CTL == HP_TAP, "match the headphone activity and timestamp quantum");
+#endif
 static void bt_st_load(void);
 static unsigned speaker_mode(void);
 static unsigned output_delay(void);
@@ -191,9 +194,9 @@ static void shed_voice(void)
 }
 
 #if FELUCCA_BLE
-#if BLE_CONSOLE
-static uint32_t audio_t0_prev, audio_gap_max;      /* the half interrupts' entries: the longest gap (ticks; nominal
-                                                    * HALF_FRAMES samples, 5.8 ms), for the console's `ble` */
+#if BLE_CONSOLE || WZ_WIFI_SESSION
+static uint32_t audio_t0_prev;
+static volatile uint32_t audio_gap_max;         /* longest gap between DMA halves in TIMER4 ticks */
 #endif
 #define BT_FML_HEARD_AUDIO 1
 static uint32_t bt_fml_heard;                      /* the tick the block being rendered is heard at (bt_fml.c: FM-Link) */
@@ -211,9 +214,9 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
 #endif
     p = fm1_audio_pending();
     t0 = fm1_ticks();
-#if FELUCCA_BLE && BLE_CONSOLE
+#if FELUCCA_BLE && (BLE_CONSOLE || WZ_WIFI_SESSION)
     if (p & FM1_AUDIO_HALF) {                   /* (held off: a gap longer than a half) */
-        if (t0 - audio_t0_prev > audio_gap_max)
+        if (audio_t0_prev && t0 - audio_t0_prev > audio_gap_max)
             audio_gap_max = t0 - audio_t0_prev;
         audio_t0_prev = t0;
     }

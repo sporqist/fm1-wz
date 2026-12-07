@@ -329,6 +329,9 @@ static void con_exec(const char *p)
 #if FELUCCA_HEADPHONE_AUDIO && FELUCCA_BLE
         con_puts(session_help);
         con_puts("phones [digital-only | signal | stop | reconnect | pair | sync MODE MS]\r\n");
+#if WZ_WIFI_SESSION
+        con_puts("phones stats: local delivery\r\n");
+#endif
 #endif
 #if !FELUCCA_COMPACT_DIAGNOSTICS
         con_puts("bench yes\r\n");
@@ -356,6 +359,23 @@ static void con_exec(const char *p)
             con_kv("delay_ms", ALIGN_TICKS * 5);
             con_kv("dac_frames", align_frames);
             con_kv("peer_media", align_peer & 1u);
+#if WZ_WIFI_SESSION
+        } else if (con_word(&p, "stats") && !*p) {
+            static const char *const key[] = {
+                "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "drops", "full",
+                "early", "source", "age_ms", "pull_ms", "pull_max_ms", "gap_ms", "encode_us", "prev_drops",
+                "prev_full", "prev_pull_ms"
+            };
+            _Static_assert(sizeof key / sizeof *key == HP_COUNT, "headphone counters");
+            unsigned v[HP_COUNT];
+            hp_audio_stats(v);
+            for (unsigned i = 0; i < HP_COUNT; i++) con_kv(key[i], v[i]);
+            con_kv("radio_ms", hp_radio_peak());
+            con_kv("starts", hp_starts());
+            con_kv("dma_late", felucca_dbg.late);
+            con_kv("dma_gap_us", audio_gap_max / FM1_TICKS_PER_US);
+            con_kv("mix_us", felucca_dbg.max_us);
+#endif
         } else if (con_word(&p, "sync")) {
             int a, b;
             unsigned mode = con_num(&p, &a);

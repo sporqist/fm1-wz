@@ -95,6 +95,9 @@ static uint32_t media_encoded_at __attribute__((section(".pool")));
 static uint8_t media_busy;
 static volatile uint32_t media_gap_max_ms __attribute__((section(".pool")));
 static volatile uint32_t media_radio_max_ms __attribute__((section(".pool")));
+#if WZ_WIFI_SESSION
+unsigned hp_radio_peak(void) { return media_radio_max_ms; }
+#endif
 unsigned ble_watchdog_task(void) { return ble_diag.task; }
 
 static void ble_media_encode(uint32_t now)

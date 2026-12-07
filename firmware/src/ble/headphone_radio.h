@@ -28,6 +28,7 @@ enum { HP_SCAN = 1, HP_CHOOSE, HP_CONNECT, HP_REPAIR };
 typedef struct {
     uint8_t phase, count, retry;
     int8_t volume, pending;
+    uint8_t input; /* 0 encoder closed, 1 quiet, 2 recent signal */
 } hp_status_t;
 hp_status_t hp_status(void);
 const hp_device_t *hp_device(unsigned index);
