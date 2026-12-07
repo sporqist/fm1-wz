@@ -11,6 +11,7 @@
 Functions compared: every function whose name matches PATTERNS, plus everything in .ram_text (the flash
 driver). Instructions are compared as text with addresses and encodings dropped and branch / load targets
 normalised to symbol names, so moving code around is fine and changing it is not."""
+import hashlib
 import re
 import sys
 
@@ -151,7 +152,13 @@ def selftest():
     h2 = "usb_k:\n  2000000:    00 49    \tr1 = 4096\n"
     assert compare(h2.replace("4096", "4097"), render(selected(functions(h2)))), "a changed small constant not caught"
     real = globals()["git"]          # gate 2a's rule for added files, with a fake git
+    read = globals()["worktree_text"]
     try:
+        globals()["git"] = lambda *a: "A\tfirmware/hal/fm1_random.h\n"
+        assert not source_errors("x"), "reviewed radio entropy helper rejected"
+        globals()["worktree_text"] = lambda path: read(path).replace("0x13b00u", "0x13b04u")
+        assert source_errors("x"), "changed radio register accepted"
+        globals()["worktree_text"] = read
         globals()["git"] = lambda *a: "A\tfirmware/hal/fm1_ble_hal.h\n"
         assert source_errors("x") == [], "an allowed new HAL file flagged"
         globals()["git"] = lambda *a: "M\tfirmware/hal/fm1_ble_hal.h\n"
@@ -166,6 +173,7 @@ def selftest():
         assert len(source_errors("x")) == 2, "a changed source / an unlisted new file not caught"
     finally:
         globals()["git"] = real
+        globals()["worktree_text"] = read
     # main.c: the recorded backlight hook (frozen-base-8) and nothing else, exactly once, in its place
     base = ("void fm1_timer5_irq(void)\n{\n    fm1_timer5_ack();\n" + HOOK_AFTER + "    {   /* ms */\n    }\n"
             "    if (felucca_dbg.in_audio)\n        return;\n}\n")
@@ -283,6 +291,10 @@ SOURCES = ["firmware/src/usb.c", "firmware/src/usb_app.c", "firmware/src/ota.c",
            # change here would otherwise reach a BLE device build unseen (review 1b, I3)
            "firmware/src/main.c", "firmware/crt0.S", "firmware/app.ld"]
 NEW_OK = {"firmware/hal/fm1_ble_hal.h", "firmware/hal/fm1_ctx.h", "firmware/hal/fm1_ctx.S", "firmware/hal/fm1_dsp.h"}
+# WZ26-WIFI adds one read of JL_RAND for panel pairing. Pin this exact
+# helper separately. Changes to its address, width or code require review.
+RADIO_RANDOM = "firmware/hal/fm1_random.h"
+RANDOM_PIN = "39ebb9d1f7694ddf0b4f28f91bf008f1911efbbb03f340504d2364152eda6642"
 # the one recorded change to main.c a release may not have yet (user decision 2026-10-12, frozen-base-8, spec
 # 2026-10-11-fixes §12): the key backlight's hook, this exact line right after fm1_timer5_irq's fm1_input_tick(), and
 # nothing else. Once a release has it, main.c must equal that release's again (a second hook line fails).
@@ -396,6 +408,9 @@ def source_errors(base):
         status, path = ln.split("\t", 1)
         if status in ("A", "M") and path in NEW_OK:
             continue
+        if status == "A" and path == RADIO_RANDOM and hashlib.sha256(
+                (worktree_text(path) or "").encode()).hexdigest() == RANDOM_PIN:
+            continue
         if status == "M" and path == MAIN_C and main_hook_only(git("show", f"{base}:{path}"), worktree_text(path) or ""):
             continue
         if status == "M" and path == USB_APP_C and usb_name_only(git("show", f"{base}:{path}"), worktree_text(path) or ""):
@@ -412,8 +427,9 @@ def source_errors(base):
 
 def source_note(base):
     """what gate 2a allowed beyond the release's sources ("" for nothing)"""
-    changed = git("diff", "--name-only", base, "--", MAIN_C, USB_APP_C, STORAGE_C).split()
-    return ((" + main.c's recorded backlight hook (frozen-base-8)" if MAIN_C in changed else "") +
+    changed = git("diff", "--name-only", base, "--", MAIN_C, USB_APP_C, STORAGE_C, RADIO_RANDOM).split()
+    return ((" + pinned radio entropy helper" if RADIO_RANDOM in changed else "") +
+            (" + main.c's recorded backlight hook (frozen-base-8)" if MAIN_C in changed else "") +
             (" + usb_app.c's recorded USB name Hortator (frozen-base-9)" if USB_APP_C in changed else "") +
             (" + storage.c's recorded lock-bank objects (frozen-base-10)" if STORAGE_C in changed and
              "OBJ_LOCKS0" not in git("show", f"{base}:{STORAGE_C}") else "") +
