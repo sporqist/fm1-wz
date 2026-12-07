@@ -124,6 +124,9 @@ static struct {
     uint8_t part, fetching, valid, ready, blocked, dest, song_start;
     uint32_t peer_seen, manifest, cue_serial, cue_scheduled, cue_armed;
     uint8_t cue_kind, cue_loaded;
+#if WZ_WIFI_SESSION
+    volatile uint32_t changed; /* published by the audio interrupt, consumed by the survey */
+#endif
     volatile uint8_t edited_while_receiving;
     volatile uint8_t want_start, release_start, resume, warming;
 } replica;
@@ -294,7 +297,11 @@ static void rp_next(void)
     ++replica.cookie;
     replica.part = (replica.part + 1u) % RP_PARTS;
     if (!replica.ready) replica.ready = rp_home.known == (1u << RP_PARTS) - 1u;
+#if WZ_WIFI_SESSION
+    if (rp_home.known == (1u << RP_PARTS) - 1u && replica.cue_loaded == 3)
+#else
     if (replica.ready && replica.cue_loaded == 3)
+#endif
         replica.manifest = proj_hash(rp_home.hash, sizeof rp_home.hash) ^ replica.cue_serial;
     /* A fast Wi-Fi transfer can complete before the final clock probe.
      * Reserve the position request now instead of missing a whole survey. */
@@ -318,6 +325,15 @@ static void rp_join_frame(void)
     if (replica.part == RP_PARTS && (!bt_fml.l_playing || song.playing || fm1_ms - replica.peer_seen > 2000u))
         rp_next();
 #if WZ_WIFI_SESSION
+    /* A cached A is no longer evidence of local state after hearing B.
+     * In particular the return B -> A may lose every live publication. */
+    if (replica.changed) {
+        fm1_irq_off();
+        rp_home.known &= ~replica.changed;
+        replica.changed = 0;
+        fm1_irq_on();
+        replica.manifest = 0;
+    }
     /* Only foreground code advances a cookie. A scheduled edit may have
      * overtaken either the initial query or the subsequent transfer. */
     if (replica.valid == RP_BULK_FORMAT && replica.edited_while_receiving) {
@@ -975,6 +991,9 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
 {
     if (ws.mode != WS_SHARE || n != 20 || !cookie || p[10] != RP_VERSION || !fml_rd32(p+11)) return;
 #if WZ_WIFI_SESSION
+    uint32_t epoch = fml_rd32(p+11);
+    if (epoch != live.epoch && (epoch == live_retired[0] || epoch == live_retired[1] ||
+        p[0] != RP_QUERY || part != RP_SAMPLE || cookie != epoch || p[15])) return;
     /* An old or reordered GET must never change the live edit epoch. */
     if (p[0] != RP_QUERY && (p[0] != RP_GET || cookie != replica.cookie || replica.part != part ||
                             !replica.valid || fml_rd32(p+11) != live.epoch)) return;
@@ -1111,6 +1130,9 @@ static int session_cue_wait(void)
 static int session_cue_apply(void)
 {
     if (ws.mode != WS_EDIT || !replica.cue_armed) return 0;
+#if WZ_WIFI_SESSION
+    replica.changed |= ((1u << NTRK) - 1u) | (1u << RP_LOCKS);
+#endif
     cue_stage_t *g = cue_stg();
     unsigned kind = replica.cue_kind & 7;
     for (unsigned k = 0; k < NTRK && kind != STG_COPY; ++k) {
@@ -1143,6 +1165,14 @@ static int session_cue_apply(void)
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record)
 {
 #if WZ_WIFI_SESSION
+    if (ws.mode == WS_EDIT) {
+        if (action == LIVE_STEP || action == LIVE_KNOB || action == LIVE_SOUND)
+            replica.changed |= 1u << track;
+        if (action == LIVE_GLOBAL || action == LIVE_FILL || action == LIVE_SOLO)
+            replica.changed |= 1u << RP_GLOBAL;
+        if (action == LIVE_MOTION || action == LIVE_LOCK || record)
+            replica.changed |= 1u << RP_LOCKS;
+    }
     if (action == LIVE_SOUND) {
         if (ws.mode == WS_EDIT && replica.part == track) replica.edited_while_receiving = 1;
         wz_sound_play(track, value);

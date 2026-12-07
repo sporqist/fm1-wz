@@ -20,9 +20,40 @@ static struct {
     uint8_t head, pending;
 } live __attribute__((section(".pool")));
 
+#if WZ_WIFI_SESSION
+/* The host must remember the old epoch even while a guest is away. A
+ * delayed first QUERY is otherwise indistinguishable from a new session. */
+static uint32_t live_retired[2];
+#endif
+
 static void live_reset(uint32_t epoch)
 {
     fm1_irq_off();
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_SHARE && live.epoch && epoch != live.epoch) {
+        live_retired[1] = live_retired[0];
+        live_retired[0] = live.epoch;
+        /* Retire the wire queue before releasing the IRQ. Keep accepted
+         * project changes in order, without replaying notes, cue requests
+         * or new performance presses. Honor releases. Process one change
+         * per critical section, never a whole backlog with audio masked. */
+        unsigned count = live.count, waiting = live.pending;
+        live.count = live.pending = live.active = 0;
+        fm1_irq_on();
+        for (unsigned i = 0; i < count + waiting; ++i) {
+            const session_note_t *e = i < count ? &live.note[i] :
+                &live.waiting[(live.head + i - count) % LIVE_WAIT];
+            if (e->mirror || e->action < LIVE_RELEASE || e->action == LIVE_CUE ||
+                e->action == LIVE_STEP || (e->action == LIVE_PERF && e->owner)) continue;
+            fm1_irq_off();
+            if (e->action == LIVE_RELEASE || e->action == LIVE_KEY_OFF)
+                live_voice(e->action, &trk[e->track], e->vel, e->nt, e->owner);
+            else session_event(e->action, e->track, e->vel, e->owner, e->nt);
+            fm1_irq_on();
+        }
+        fm1_irq_off();
+    }
+#endif
     memset(&live, 0, sizeof live);
     live.epoch = epoch;
     fm1_irq_on();

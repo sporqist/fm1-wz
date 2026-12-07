@@ -12,6 +12,6 @@ for t in wz_master_test wz_panel_test wz_phones_panel wz_mixer_test wz_timeline_
         "tests/$t.c" -lm -o "build/host/$t"
     "build/host/$t"
 done
-for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_live wz_bulk wz_sound wifi/save wifi/pair; do
+for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_live wz_bulk wz_sound wifi/save wifi/pair; do
     python3 -B "tests/$t.py"
 done
