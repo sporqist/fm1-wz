@@ -114,10 +114,11 @@ static int8_t slot_fx(uint32_t slot, uint32_t id)       /* user slot's stored FX
 }
 
 /* the banks (plan 2026-10-19-presets Task 5, tools/presets.json -> preset_bank.h): every voice's default = its first
- * preset (MATRX, CLTRX: none, their defaults kept); MACHINEDRUM 55, CLASSIC 56, MODERN 40; names unique, 1..8
+ * preset (MATRX, CLTRX: none, their defaults kept); MACHINEDRUM 55, CLASSIC 59, MODERN 40; names unique, 1..8
  * characters; every knob within its model's range; at most 4 per voice, each in its voice's bank */
 static uint32_t bank_of_model(uint32_t m)
 {
+    if (m == DM_LAYER) return PB_CLASSIC;
     return m >= DM_KTRX ? (uint32_t)PB_MD : m <= DM_CLAVE ? (uint32_t)PB_CLASSIC : (uint32_t)PB_MODERN;
 }
 
@@ -154,7 +155,7 @@ static void test_defaults_are_first_presets(void)
         }
     }
     check("every model's default knobs = its first preset's (MATRX, CLTRX: no preset)", ok);
-    ok = PRE_NFACT == 151u && PRE_BANK_START[PB_MD] == 0u && PRE_BANK_START[PB_MODERN] == 55u &&
+    ok = PRE_NFACT == 154u && PRE_BANK_START[PB_MD] == 0u && PRE_BANK_START[PB_MODERN] == 55u &&
          PRE_BANK_START[PB_CLASSIC] == 95u && PRE_BANK_START[PB_USER] == PRE_NFACT &&
          PRE_BANK_START[PB_N] == PRE_NFACT + PRE_NUSER;          /* (fix 8: MACHINEDRUM, MODERN, CLASSIC) */
     for (i = 0; i < PRE_NFACT; i++)
@@ -162,7 +163,7 @@ static void test_defaults_are_first_presets(void)
                                                                                               : (uint32_t)PB_CLASSIC);
     ok &= PRE_NUSER == 96u && preset_bank_of(user_id(0)) == PB_USER && preset_bank_of(user_id(95)) == PB_USER &&
           preset_bank_of(user_id(96)) == PB_N && !preset_get(user_id(96), &p) && !preset_get(PRE_NONE, &p);
-    check("banks: MACHINEDRUM 55, MODERN 40, CLASSIC 56, then USER 96; a bad id: none", ok);
+    check("banks: MACHINEDRUM 55, MODERN 40, CLASSIC 59, then USER 96; a bad id: none", ok);
     for (i = 0, ok = 1; i < PRE_NFACT; i++) {
         uint32_t len = (uint32_t)strnlen(PRE_FACTORY[i].name, sizeof PRE_FACTORY[i].name);
         p = PRE_FACTORY[i];
@@ -185,8 +186,8 @@ static void test_defaults_are_first_presets(void)
          preset_get(preset_first_of(DM_CPEFM), &p) && !strcmp(p.name, "BUZZCLAP") && p.k[0] == 24 &&
          preset_get(PRE_BANK_START[PB_CLASSIC], &p) && p.model == DM_K808 && !strcmp(p.name, "ROUNDBD") &&
          preset_get(PRE_BANK_START[PB_MODERN], &p) && p.model == DM_KBOOM && !strcmp(p.name, "BOOMBD") &&
-         preset_get(PRE_NFACT - 1u, &p) && p.model == DM_CLAVE && !strcmp(p.name, "BLIP");
-    check("SUBTHUMP first, BUZZCLAP CPEFM's default (TUNE +24), BOOMBD, ROUNDBD each bank's first, BLIP last", ok);
+         preset_get(PRE_NFACT - 1u, &p) && p.model == DM_LAYER && !strcmp(p.name, "LYRSNARE");
+    check("SUBTHUMP first, BUZZCLAP CPEFM's default (TUNE +24), BOOMBD, ROUNDBD each bank's first, LYRSNARE last", ok);
     check("bank names, in order", !strcmp(N_PBANK[PB_MD], "MACHINEDRUM") && !strcmp(N_PBANK[1], "MODERN") &&
           !strcmp(N_PBANK[2], "CLASSIC") && !strcmp(N_PBANK[PB_USER], "USER") && PB_MD == 0 && PB_MODERN == 1 &&
           PB_CLASSIC == 2 && PB_USER == 3);
@@ -680,7 +681,7 @@ static void test_bank_order_old_refs(void)
             break;
         }
     }
-    check("every 0.22.0 factory preset's uid: the same preset (name, voice) in the new banks", ok && PRE022_N == PRE_NFACT);
+    check("every 0.22.0 factory preset's uid: the same preset (name, voice) in the new banks", ok && PRE022_N <= PRE_NFACT);
     check("(the reorder moved MODERN's and CLASSIC's ids: 96 of them; MACHINEDRUM's 55 stay)", moved == 96u);
     fresh();
     for (k = 0; k < NTRK; k++)                       /* a 0.22.0 project: the presets of every bank, one edited */
@@ -998,8 +999,33 @@ static void test_migrate_overflow(void)
     check("one dropped: \"1 PRESET LOST\"", said("1 PRESET LOST", 200));
 }
 
+static void test_percussion_layers(void)
+{
+    ui_host_init();
+    drum_set_model(&trk[0], DM_LAYER);
+    uint32_t hash[4] = {0};
+    for (unsigned mask = 0; mask <= 7; ++mask) {
+        for (unsigned j = 0; j < 3; ++j)
+            trk[0].p[P_E1+j] = (mask & (1u << j)) ? 127 : 0;
+        vg_hit(&trk[0], 127);
+        uint32_t h = 0;
+        int32_t pcm[CTL];
+        for (unsigned block = 0; block < 64; ++block) {
+            vg_render(pcm, CTL);
+            for (unsigned i = 0; i < CTL; ++i) h = h*33u + (uint32_t)pcm[i];
+        }
+        if (mask == 0) hash[0] = h;
+        for (unsigned j = 0; j < 3; ++j)
+            if (mask == (1u << j)) hash[j+1] = h;
+    }
+    check("LAYER muted is silent; isolated body, click and noise produce distinct waveforms",
+          !hash[0] && hash[1] && hash[2] && hash[3] && hash[1] != hash[2] &&
+          hash[1] != hash[3] && hash[2] != hash[3]);
+}
+
 int main(void)
 {
+    test_percussion_layers();
     test_packed_factory_oracle();
     test_defaults_are_first_presets();
     test_load_sets_voice_only();

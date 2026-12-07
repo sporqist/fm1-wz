@@ -2,6 +2,10 @@
 /* A confirmed guest-destination save pulls an immutable host snapshot. The
  * guest alone selects its destination. Requests name a transfer, object and
  * byte offset so a lost reply can only repeat a read. */
+#if WZ_WIFI_SESSION
+#include "wifi/wz_wifi.h"
+_Static_assert((int)WS_FILE_DATA == (int)WZ_FILE_REPLY, "Wi-Fi file reply opcode");
+#endif
 enum { SF_META = 3, SF_DEPS, SF_CLOSE, SF_ERROR, SF_ZERO = 128 };
 enum { SF_ROWS = SMP_USER_SLOTS, SF_PRESETS = SF_ROWS + 4, SF_DEP_COUNT = SF_PRESETS + NTRK };
 enum { SF_RELOCATE = 128, SF_CONFLICT = 254, SF_UNUSED = 255 };
@@ -9,7 +13,7 @@ static struct {
     uint32_t cookie, serial, heard, sent, destination, hash[3], rolling;
     unsigned size[3];
     uint16_t at;
-    uint8_t part, slot, peer, importing, map[SMP_USER_SLOTS];
+    uint8_t wide, part, slot, peer, importing, map[SMP_USER_SLOTS];
 } sf __attribute__((section(".pool")));
 
 static int ws_file_active(void) { return sf.cookie != 0; }
@@ -34,6 +38,7 @@ static int ws_file_start(ws_peer_t *peer, unsigned slot, uint32_t stamp)
     if (ws.mode != WS_EDIT || sf.cookie || replica_editor_busy()) return WS_BUSY;
     if (!++sf.serial) ++sf.serial;
     sf.cookie = sf.serial;
+    sf.wide = 0;
     sf.part = SF_META;
     sf.slot = (uint8_t)slot;
     sf.peer = (uint8_t)(peer - ws.peer);
@@ -47,12 +52,16 @@ static int ws_file_start(ws_peer_t *peer, unsigned slot, uint32_t stamp)
 
 static void sf_ask(unsigned part)
 {
-    uint8_t q[9] = {WS_FILE_GET, (uint8_t)part};
+    uint8_t q[10] = {WS_FILE_GET, (uint8_t)part};
     fml_wr32(q+2, sf.cookie);
     q[6] = (uint8_t)sf.at;
     q[7] = (uint8_t)(sf.at >> 8);
     q[8] = sf.slot;
-    if (ble_fml_send(q, sizeof q)) sf.sent = fm1_ms;
+    unsigned len = 9;
+#if WZ_WIFI_SESSION
+    if (sf.wide && part < 3) q[len++] = WZ_FILE_BYTES;
+#endif
+    if (ble_fml_send(q, len)) sf.sent = fm1_ms;
 }
 
 static int ws_file_frame(void)
@@ -182,7 +191,7 @@ static int sf_match(unsigned key, uint32_t wanted)
     return key < SF_PRESETS+PRE_NUSER && sf_dep_hash(key, 1, &hash) && hash == wanted;
 }
 
-static void sf_host(const uint8_t *q)
+static void sf_host(const uint8_t *q, unsigned request_len)
 {
     unsigned part = q[1], at = q[6] | (unsigned)q[7] << 8;
     uint32_t cookie = fml_rd32(q+2);
@@ -208,6 +217,10 @@ static void sf_host(const uint8_t *q)
     if (part == SF_META) {
         out[6] = (uint8_t)sf.size[2]; out[7] = (uint8_t)(sf.size[2] >> 8);
         for (unsigned i = 0; i < 3; ++i) fml_wr32(out+8+i*4, sf.hash[i]);
+#if WZ_WIFI_SESSION
+        /* Legacy readers mask this flag on metadata. */
+        out[1] |= SF_ZERO;
+#endif
         len = 20;
     } else if (part == SF_CLOSE) {
         ws_file_end(WS_OK);
@@ -235,6 +248,14 @@ static void sf_host(const uint8_t *q)
             out[8] = (uint8_t)zeros; out[9] = (uint8_t)(zeros >> 8);
             len = 10;
         } else {
+#if WZ_WIFI_SESSION
+            if (request_len == 10 && q[9] == WZ_FILE_BYTES) {
+                wz_wifi_file_send(out, src, left < WZ_FILE_BYTES ? left : WZ_FILE_BYTES);
+                return;
+            }
+#else
+            (void)request_len;
+#endif
             unsigned bytes = left < 12 ? left : 12;
             memcpy(out+8, src, bytes);
             len += bytes;
@@ -256,6 +277,7 @@ static void sf_guest(const uint8_t *p, unsigned n)
     if (part == SF_ERROR) { sf_finish(WS_REFUSED); return; }
     if (part != sf.part || (part != SF_META && at != sf.at)) return;
     if (part == SF_META && n == 20) {
+        sf.wide = !!(p[1] & SF_ZERO);
         sf.size[0] = sizeof(project_t); sf.size[1] = sizeof(lk_bank_t); sf.size[2] = at;
         if (at > VAR_BYTES) { sf_finish(WS_REFUSED); return; }
         for (unsigned i = 0; i < 3; ++i) sf.hash[i] = fml_rd32(p+8+i*4);
@@ -281,7 +303,7 @@ static void sf_guest(const uint8_t *p, unsigned n)
         if (!count || count > sf.size[part]-at) return;
         while (count) {
             unsigned take = count < sizeof zero ? count : sizeof zero;
-            const uint8_t *src = blank ? zero : p+8;
+            const uint8_t *src = blank ? zero : p+8+(sf.at-at);
             if (!ss_import_write(part, sf.at, src, take)) { sf_finish(WS_REFUSED); return; }
             for (unsigned i = 0; i < take; ++i) sf.rolling = (sf.rolling ^ src[i]) * 16777619u;
             sf.at += (uint16_t)take;
@@ -304,8 +326,15 @@ static void sf_guest(const uint8_t *p, unsigned n)
 
 static void ws_file_rx(const uint8_t *p, unsigned n)
 {
-    if (!ws_live() || n < 8 || n > 20 || !fml_rd32(p+2)) return;
-    if (p[0] == WS_FILE_GET && ws.mode == WS_SHARE && n == 9 && p[8] < 4) sf_host(p);
+    if (!ws_live() || n < 8 || !fml_rd32(p+2)) return;
+    unsigned max_reply = 20;
+    int valid_request = n == 9;
+#if WZ_WIFI_SESSION
+    if (sf.wide && (p[1] < 3)) max_reply = 8 + WZ_FILE_BYTES;
+    valid_request |= n == 10 && p[1] < 3 && p[9] == WZ_FILE_BYTES;
+#endif
+    if (n > max_reply) return;
+    if (p[0] == WS_FILE_GET && ws.mode == WS_SHARE && valid_request && p[8] < 4) sf_host(p, n);
     if (p[0] == WS_FILE_DATA && ws.mode == WS_EDIT) sf_guest(p, n);
 }
 

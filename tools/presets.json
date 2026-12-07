@@ -2578,6 +2578,57 @@
     ],
     "source": "designed",
     "note": "a falling blip"
+   },
+   {
+    "uid": 152,
+    "name": "LYRKICK",
+    "model": "LAYER",
+    "k": [
+     -12,
+     120,
+     38,
+     2,
+     84,
+     26,
+     112,
+     0
+    ],
+    "source": "WZ percussion",
+    "note": ""
+   },
+   {
+    "uid": 153,
+    "name": "LYRTOM",
+    "model": "LAYER",
+    "k": [
+     3,
+     108,
+     20,
+     10,
+     90,
+     44,
+     40,
+     0
+    ],
+    "source": "WZ percussion",
+    "note": ""
+   },
+   {
+    "uid": 154,
+    "name": "LYRSNARE",
+    "model": "LAYER",
+    "k": [
+     9,
+     66,
+     54,
+     123,
+     62,
+     81,
+     18,
+     0
+    ],
+    "source": "WZ percussion",
+    "note": ""
    }
   ]
  }

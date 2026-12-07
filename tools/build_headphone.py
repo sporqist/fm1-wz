@@ -9,6 +9,7 @@ The host test also writes the local encoder's output to the build folder.
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -35,22 +36,25 @@ PINS = {
 }
 
 
-def host_test(codec, sources):
+def host_test(codec, sources, sanitize=False):
+    cc = [os.environ.get("CC", "cc"), "-O2"]
+    if sanitize:
+        cc += ["-fsanitize=address", "-fno-omit-frame-pointer"]
     lcd = OUT / "lcd-audio-yield-test"
-    subprocess.run([os.environ.get("CC", "cc"), "-O2", "tests/lcd_audio_yield_test.c", "-o", lcd], check=True)
+    subprocess.run([*cc, "tests/lcd_audio_yield_test.c", "-o", lcd], check=True)
     subprocess.run([lcd], check=True)
     sine = OUT / "sine-test"
-    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__PI32V2__", "-DFELUCCA_HEADPHONE_AUDIO=1",
+    subprocess.run([*cc, "-D__PI32V2__", "-DFELUCCA_HEADPHONE_AUDIO=1",
                     "-I" + str(OUT), "tests/sine_table_test.c", "-lm", "-o", sine], check=True)
     subprocess.run([sine], check=True)
     factory = OUT / "factory-test"
-    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-I" + str(OUT),
+    subprocess.run([*cc, "-Wno-int-to-pointer-cast", "-I" + str(OUT),
                     "-Ibuild/gen", "-Ifirmware/src", "tests/packed_factory_test.c", "-lm", "-o", factory], check=True)
     subprocess.run([factory], check=True)
     edit_outputs = []
     for packed in (0, 1):
         edits = OUT / f"model-edits-{packed}"
-        subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
+        subprocess.run([*cc, "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
                         f"-DFELUCCA_PACK_MODEL_EDITS={packed}", "-I" + str(OUT), "-Ibuild/gen", "-Ifirmware/src",
                         "tests/model_edits_test.c", "-lm", "-o", edits], check=True)
         edit_outputs.append(subprocess.check_output([edits]))
@@ -58,16 +62,19 @@ def host_test(codec, sources):
         raise SystemExit("packed model parameters differ from the original descriptors")
     print("Packed model parameters match the original descriptors")
     executable = OUT / "audio-isr-test"
-    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
+    subprocess.run([*cc, "-Wno-int-to-pointer-cast", "-DFELUCCA_HEADPHONE_AUDIO=1",
                     "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-I" + str(OUT), "-Ibuild/gen", "-Ifirmware/src", "-I" + str(codec / "include"), "tests/audio_isr_test.c",
                     *sources, "-lm", "-o", executable], check=True)
     subprocess.run([executable], env={**os.environ, "HEADPHONE_SBC_CAPTURE": str(OUT / "mix.sbc")}, check=True)
 
 
-def sdk_config():
+def sdk_config(wifi=False):
     header = (build.FW / "src/ble/sdkcfg/app_config.h").read_text()
-    for key, value in {"TCFG_USER_BT_CLASSIC_ENABLE": 1, "TCFG_USER_EMITTER_ENABLE": 1,
-                       "TRANS_MULTI_BLE_MASTER_NUMS": 1, "TRANS_MULTI_BLE_SLAVE_NUMS": 1}.items():
+    settings = {"TCFG_USER_BT_CLASSIC_ENABLE": 1, "TCFG_USER_EMITTER_ENABLE": 1,
+                       "TRANS_MULTI_BLE_MASTER_NUMS": 1, "TRANS_MULTI_BLE_SLAVE_NUMS": 1}
+    if wifi:
+        settings.update(TCFG_USER_BLE_ENABLE=0, TRANS_MULTI_BLE_EN=0)
+    for key, value in settings.items():
         header, n = re.subn(r"(#define " + key + r"\s+)\d+", r"\g<1>" + str(value), header)
         if n != 1:
             raise SystemExit(f"missing radio config {key}")
@@ -105,13 +112,13 @@ def sdk_config():
     return objects
 
 
-def measure(codec, sources, energy, package, audio_profile=False):
+def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz", wifi=False):
     if build.use_docker():
         raise SystemExit("the headphone fit experiment needs the native Linux JieLi toolchain")
     sdk_archives = ble_libs.libs()
     if hashlib.sha256(energy.read_bytes()).hexdigest() != "b17bb8872b47b1e1c68025b9a5308ddd9f4e9fd90a98ad5a2f5fdbdb49d29df3":
         raise SystemExit("lib_sbc_eng.a differs from the pinned SDK")
-    objects = sdk_config()
+    objects = sdk_config(wifi)
     flags = ["-Oz", "-flto", "-ffunction-sections", "-fdata-sections", "-fno-builtin",
              "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1",
              "-DBLE_CONSOLE=0", f'-DFELUCCA_ID="{build.PRODUCT}"',
@@ -119,6 +126,14 @@ def measure(codec, sources, energy, package, audio_profile=False):
              "-Ifirmware/src", "-Ifirmware/hal", "-I" + str(OUT), "-Ibuild/gen"]
     if audio_profile:
         flags.append("-DFELUCCA_AUDIO_PROFILE=1")
+    commands = []
+    if wifi:
+        flags.append("-DWZ_WIFI_SESSION=1")
+        dest = OUT / "wz_wifi.o"
+        commands.append(("cc", *[f for f in flags if f != "-flto"], "-mllvm", "-pi32v2-large-program=true", "-DFM1B_WIFI_AP=1", "-Ifirmware/third_party/fm1_wifi",
+                         "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c",
+                         build.FW / "src/wifi/wz_wifi.c", "-o", dest))
+        objects.append(dest)
     for src in ("felucca", "ble/ble"):
         dest = OUT / (Path(src).stem + ".o")
         extra = ["-mllvm", "-pi32v2-large-program=true"] if src == "ble/ble" else []
@@ -131,13 +146,14 @@ def measure(codec, sources, energy, package, audio_profile=False):
                            "-mllvm", "-tail-merge-size=1"]
         else:
             unit_flags += ["-mllvm", "-enable-global-merge=false"]
-        build.tc("cc", *unit_flags, *extra, "-c", build.FW / "src" / (src + ".c"), "-o", dest)
+        commands.append(("cc", *unit_flags, *extra, "-c", build.FW / "src" / (src + ".c"), "-o", dest))
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
-        build.tc("cc", "-Oz", "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
-                 "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c", str(src), "-o", dest)
+        commands.append(("cc", "-" + codec_opt, "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
+                 "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c", str(src), "-o", dest))
         objects.append(dest)
+    build.tc_all(*commands)
     # AC79 btctler_lib_bss.ld keeps both ACL pools in the 15-bit DMA window
     # based at bd_base. Emitter mode uses the nominal RX pool for transmit.
     script = (build.FW / "app_ble.ld").read_text()
@@ -155,6 +171,10 @@ def measure(codec, sources, energy, package, audio_profile=False):
         ASSERT(acl_rx_pool_end - _classic_dma_start <= 0x7fff, "Classic ACL buffers exceed 15-bit DMA window");
         *(.*_bulk)""")
     linker = OUT / "fit.ld"
+    if wifi:
+        for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
+            script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
+                       f'"{name} outside Wi-Fi DMA memory");\n')
     linker.write_text(script)
     tc = build.toolchain() / "pi32v2/bin"
     cmd = [tc / "ld", "--plugin", tc / "LLVMgold.so", "--plugin-opt=mcpu=r3", "--plugin-opt=-inline-threshold=-40",
@@ -200,18 +220,49 @@ def measure(codec, sources, energy, package, audio_profile=False):
     print(f"Update reference matched ({len(selected)} functions); Bluetooth boot and loader checks passed")
     if package:
         path = OUT / f"Wanderzirkus-FM1-{EDITION}.fwsc"
-        path.write_bytes(fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY), loader, build.PRODUCT))
-        print(path, hashlib.sha256(path.read_bytes()).hexdigest())
+        payload = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY), loader, build.PRODUCT)
+        temporary = path.with_suffix(".fwsc.tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
+        digest = hashlib.sha256(payload).hexdigest()
+        report = {
+            "package": path.name,
+            "sha256": digest,
+            "firmware_bytes": len(img),
+            "loader_sha256": hashlib.sha256(loader).hexdigest(),
+            "target_compiler_sha256": hashlib.sha256((tc / "clang").read_bytes()).hexdigest(),
+            "codec_optimization": codec_opt,
+            "audio_profile": audio_profile,
+            "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"])),
+        }
+        (OUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(path, digest)
     return 0
 
 
 def main():
+    global OUT, EDITION
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wifi", action="store_true", help="panel-paired WPA2 FM-Link with Classic headphones")
+    parser.add_argument("--sanitize", action="store_true", help="run host checks with AddressSanitizer")
+    parser.add_argument("--standalone", action="store_true", help="build loader and startup objects from source")
     parser.add_argument("--host-only", action="store_true")
     parser.add_argument("--package", action="store_true")
     parser.add_argument("--audio-profile", action="store_true", help="enable bounded DSP timing capture over USB")
+    parser.add_argument("--codec-opt", choices=("Oz", "Os", "O2"), default="Oz",
+                        help="optimization level for the SBC encoder translation units")
     parser.add_argument("--energy", type=Path, default=ble_libs.SDK / "cpu/wl82/liba/lib_sbc_eng.a")
     args = parser.parse_args()
+    if args.wifi:
+        EDITION = "WZ26-WIFI"
+        OUT = OUT.with_name(OUT.name + "-wifi")
+    if args.sanitize:
+        if not args.host_only:
+            parser.error("--sanitize requires --host-only")
+        OUT = OUT.with_name(OUT.name + "-asan")
+    if args.codec_opt != "Oz":
+        OUT = OUT.with_name(OUT.name + "-codec-" + args.codec_opt)
     codec, energy = build.FW / "third_party/libsbc", args.energy.resolve()
     os.chdir(build.SRC)
     for name, pin in PINS.items():
@@ -219,12 +270,24 @@ def main():
             raise SystemExit(f"unexpected SBC source: {name}")
     OUT.mkdir(exist_ok=True, parents=True)
     sources = [build.FW / "src/ble/headphone_audio.c", codec / "src/sbc.c", codec / "src/bits.c"]
+    if args.standalone:
+        for name, digest in build.SDK_SHA256.items():
+            if hashlib.sha256(fm1pkg_make.sdk_file(name)).hexdigest() != digest:
+                raise SystemExit(f"unexpected packaging SDK file: {name}")
+        build.generate()
+        build.build_loader()
+        stubs = build.OUT / "blecfg"
+        stubs.mkdir(exist_ok=True)
+        build.tc_all(*build.startup_commands(),
+                     ("cc", "-c", build.FW / "hal/fm1_ctx.S", "-o", build.OUT / "fm1_ctx.o"),
+                     ("cc", "-mcpu=r3", "-Os", "-flto", "-Wall", "-c", build.SRC / ble_libs.LTO_STUBS,
+                      "-o", stubs / "ble_lto_stubs.o"))
     gen_tables.main(OUT / "felucca_tables.h")
     gen_font.main(OUT / "felucca_font.h")
     pack_factory_samples.pack(build.OUT / "gen/felucca_samples.h", OUT / "felucca_samples.h")
     pack_model_edits.pack(build.FW / "src", OUT / "felucca_model_edits.h")
-    host_test(codec, sources)
-    return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile)
+    host_test(codec, sources, args.sanitize)
+    return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile, args.codec_opt, args.wifi)
 
 
 if __name__ == "__main__":

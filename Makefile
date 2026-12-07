@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-only
+PYTHON ?= python3
+WZ_DEPS ?= $(CURDIR)/build/wz-deps
+export WZ_DEPS
+export JIELI_TOOLCHAIN ?= $(WZ_DEPS)/jieli-linux-toolchains-20260730.1
+export AC79_SDK ?= $(WZ_DEPS)/package
+export AC79_BT_SDK ?= $(WZ_DEPS)/bt
+export CC
+export WZ_CCACHE ?= $(shell command -v ccache)
+
+.PHONY: check headers audio sessions headphones replica split firmware bootstrap release compare
+check: audio sessions headphones replica split
+.PHONY: sanitize
+sanitize: headers
+	$(PYTHON) tools/build_headphone.py --host-only --sanitize
+headers:
+	$(PYTHON) tools/build.py --gen-only
+audio: headers
+	$(PYTHON) tools/build_headphone.py --host-only
+sessions: headers
+	$(PYTHON) tests/session_pair.py --headphone-pair
+headphones:
+	$(PYTHON) tests/headphone_pair.py
+replica: headers
+	$(PYTHON) tests/session_replica_test.py
+split: headers
+	$(PYTHON) tests/session_split_test.py
+bootstrap:
+	sh tools/wz_bootstrap.sh
+firmware:
+	FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 $(PYTHON) tools/build.py
+	$(PYTHON) tools/build_headphone.py --package
+release: bootstrap check
+	$(MAKE) firmware
+compare: audio
+	$(PYTHON) tools/wz_dsp_compare.py
+
+.PHONY: candidate
+CODEC_OPT ?= Os
+candidate:
+	$(PYTHON) tools/build_headphone.py --standalone --codec-opt "$(CODEC_OPT)" --package
+
+.PHONY: wifi wifi-test
+wifi-test: headers
+	$(PYTHON) tests/wifi/pair.py
+	$(PYTHON) tests/wifi/save.py
+wifi: wifi-test
+	$(PYTHON) tools/build_headphone.py --standalone --wifi --package

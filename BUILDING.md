@@ -1,5 +1,7 @@
 # Building Felucca
 
+For the Wanderzirkus WZ26 installer, use `make -j2 release` on x86-64 Linux. The [WZ26 build guide](WANDERZIRKUS.md#build-from-source) covers the host checks, compiler comparisons, and package outputs.
+
 The build makes three files in `build/`:
 
 | File | What |

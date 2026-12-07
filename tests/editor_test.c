@@ -241,7 +241,7 @@ static void t_info(void)
           "sizes, the state block",
           rc_is(f, 0, 0) && ends_ok(f, &r) && !strcmp(magic, "HORTATOR") && !strcmp(fw, "DEV") && v[0] == 1u &&
               v[1] == ED_PROTO_MINOR && ED_PROTO_MINOR == 3u && v[2] == (ED_CAP_LIVE | ED_CAP_UPR2) && v[3] == 8u && v[4] == 64u && v[5] == P_COUNT && v[6] == G_COUNT &&
-              v[7] == NMODELS && v[8] == 151u && v[9] == 96u && v[10] == 3u && v[11] == 4u && v[12] == 8u &&
+              v[7] == NMODELS && v[8] == PRE_NFACT && v[9] == 96u && v[10] == 3u && v[11] == 4u && v[12] == 8u &&
               v[13] == 640u && v[14] == 0u && f->b[f->n - 1u - ED_STATE_N + 1u] == ED_NONE &&
               f->b[f->n - 1u - ED_STATE_N + 5u] == song.sel);
     rq_begin(ED_INFO, 3);
@@ -319,7 +319,7 @@ static void t_desc(void)
         rd_str(&r, nm, sizeof nm);
         ok &= !strcmp(nm, N_MODEL[i]);
     }
-    check("DESC MODEL: ENUM, ORDER, min 0 max 44, label MODEL, all 45 names in the model ids' order",
+    check("DESC MODEL: ENUM, ORDER, min 0 max 45, label MODEL, all 46 names in the model ids' order",
           ok && ends_ok(f, &r) && fmt == F_ENUM && (flags & ED_DF_ORDER) && mn == 0 && mx == NMODELS - 1 && df == 0 &&
               !strcmp(label, "MODEL") && nn == NMODELS && cnt == NMODELS);
     f = req_knob(ED_DESC, ED_SC_TRACK, 0x7F, P_MODEL, ED_DESC_ORDER);

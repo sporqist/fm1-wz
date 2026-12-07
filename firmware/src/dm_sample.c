@@ -212,7 +212,7 @@ static struct { int16_t p[SMP_USER_SLOTS][127]; uint8_t ix[SMP_USER_SLOTS][127];
 #else
 static struct { int16_t p[SMP_USER_SLOTS][127]; uint8_t ix[SMP_USER_SLOTS][127]; } usr_seek;
 #endif
-#if FELUCCA_HEADPHONE_AUDIO
+#if FELUCCA_HEADPHONE_AUDIO && !WZ_WIFI_SESSION
 /* The factory ADPCM bytes already encode these seek states. Generate them
  * once at startup, before audio starts, using the user-slot decoder. */
 static struct { int16_t p[SMP_SEEK_NROW][127]; uint8_t ix[SMP_SEEK_NROW][127]; } factory_seek

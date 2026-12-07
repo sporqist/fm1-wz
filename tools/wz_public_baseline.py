@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from wz_reference import ROOT, WZ26, UPDATE_REF, PACK, TC, git, verify
+from check_update_path import RADIO_RANDOM, RANDOM_PIN
 
 
 def main():
@@ -45,8 +46,10 @@ def main():
     check("git", "diff", "--exit-code", UPDATE_REF, app, "--", "firmware/hal",
           "firmware/loader", "firmware/crt0.S", "firmware/app.ld", "firmware/src/main.c",
           "firmware/src/usb.c", "firmware/src/usb_app.c", "firmware/src/ota.c", "firmware/src/storage.c",
-          ":(exclude)firmware/hal/fm1_ble_hal.h", ":(exclude)firmware/hal/fm1_dsp.h")
-    check("git", "diff", "--exit-code", WZ26, app, "--", "firmware/hal")
+          ":(exclude)firmware/hal/fm1_ble_hal.h", ":(exclude)firmware/hal/fm1_dsp.h",
+          ":(exclude)" + RADIO_RANDOM)
+    verify(src, {RADIO_RANDOM: RANDOM_PIN})
+    check("git", "diff", "--exit-code", WZ26, app, "--", "firmware/hal", ":(exclude)" + RADIO_RANDOM)
     pin = run / "wz26.txt"
     pin.write_text(f"FROZEN_BASE {WZ26} {WZ26}\n")
     env["FROZEN_BASE_FILE"] = str(pin)

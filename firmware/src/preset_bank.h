@@ -104,7 +104,7 @@ static const preset_t PRE_FACTORY[] = {
     {DM_SMPL, {0, 127, 127, 0, 0, -6, 0, 127}, "TAMBO"},
     {DM_SMPL, {0, 127, 110, 0, 0, -3, 0, 127}, "SHAKER"},
     {DM_SMPL, {-5, 127, 100, 60, 0, -4, 0, 127}, "LOFICONG"},
-    /* CLASSIC 808 / 909: 56 */
+    /* CLASSIC 808 / 909: 59 */
     {DM_K808, {0, 80, 40, 40, 30, 0, 0, 0}, "ROUNDBD"},
     {DM_K808, {-3, 120, 20, 20, 20, 0, 0, 0}, "SUBBOOM"},
     {DM_K808, {3, 40, 90, 70, 60, 0, 0, 0}, "PUNCHBD"},
@@ -161,6 +161,9 @@ static const preset_t PRE_FACTORY[] = {
     {DM_CLAVE, {-7, 70, 50, 10, 0, 0, 0, 0}, "WOODBLK"},
     {DM_CLAVE, {5, 30, 80, 0, 0, 0, 0, 0}, "PIP"},
     {DM_CLAVE, {-2, 60, 20, 100, 0, 0, 0, 0}, "BLIP"},
+    {DM_LAYER, {-12, 120, 38, 2, 84, 26, 112, 0}, "LYRKICK"},
+    {DM_LAYER, {3, 108, 20, 10, 90, 44, 40, 0}, "LYRTOM"},
+    {DM_LAYER, {9, 66, 54, 123, 62, 81, 18, 0}, "LYRSNARE"},
 };
 /* each factory preset's uid (the same order): a project's reference (append-only: never reused) */
 static const uint16_t PRE_UID[] = {
@@ -173,10 +176,10 @@ static const uint16_t PRE_UID[] = {
     57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
     73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88,
     89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104,
-    105, 106, 107, 108, 109, 110, 111,
+    105, 106, 107, 108, 109, 110, 111, 152, 153, 154,
 };
 #endif
-#define PRE_NFACT 151u
+#define PRE_NFACT 154u
 #if PRESET_PACKED
 #define PRE_NAME_BITS 5u
 /* One offset per four records. Each record holds the name length and knob count,
@@ -184,7 +187,7 @@ static const uint16_t PRE_UID[] = {
 static const uint16_t PRE_PACKED_OFFSET[] = {
     0, 33, 79, 116, 153, 190, 228, 274, 324, 367, 417, 465, 504, 553, 601, 641,
     679, 718, 757, 793, 828, 864, 906, 952, 985, 1027, 1070, 1113, 1154, 1192, 1231, 1268,
-    1305, 1341, 1379, 1415, 1453, 1489,
+    1305, 1341, 1379, 1415, 1453, 1489, 1524,
 };
 static const uint8_t PRE_PACKED_MODEL[] = {
     DM_KTRX, DM_SDTRX, DM_SDTRX, DM_XTTRX, DM_XTTRX, DM_XTTRX, DM_XTTRX, DM_XCTRX, DM_CPTRX, DM_CPTRX, DM_RSTRX, DM_RSTRX, DM_CBTRX, DM_CBTRX, DM_CHTRX, DM_CHTRX,
@@ -196,7 +199,7 @@ static const uint8_t PRE_PACKED_MODEL[] = {
     DM_K808, DM_K808, DM_K808, DM_K909, DM_K909, DM_K909, DM_K909, DM_S808, DM_S808, DM_S808, DM_S808, DM_S909, DM_S909, DM_S909, DM_S909, DM_C808,
     DM_C808, DM_C808, DM_C808, DM_C909, DM_C909, DM_C909, DM_C909, DM_HATC, DM_HATC, DM_HATC, DM_HATC, DM_HATO, DM_HATO, DM_HATO, DM_HATO, DM_CYMB,
     DM_CYMB, DM_CYMB, DM_CYMB, DM_COWB, DM_COWB, DM_COWB, DM_COWB, DM_TOM, DM_TOM, DM_TOM, DM_TOM, DM_CONGA, DM_CONGA, DM_CONGA, DM_CONGA, DM_RIM,
-    DM_RIM, DM_RIM, DM_RIM, DM_CLAVE, DM_CLAVE, DM_CLAVE, DM_CLAVE,
+    DM_RIM, DM_RIM, DM_RIM, DM_CLAVE, DM_CLAVE, DM_CLAVE, DM_CLAVE, DM_LAYER, DM_LAYER, DM_LAYER,
 };
 static const uint8_t PRE_PACKED_DATA[] = {
     128, 0, 146, 134, 121, 40, 123, 128, 0, 7, 196, 33, 27, 120, 133, 122,
@@ -293,13 +296,16 @@ static const uint8_t PRE_PACKED_DATA[] = {
     80, 10, 114, 34, 161, 0, 100, 15, 254, 70, 50, 110, 199, 205, 136, 24,
     116, 15, 250, 60, 30, 60, 214, 185, 17, 17, 3, 80, 0, 98, 129, 74,
     0, 116, 15, 249, 70, 50, 10, 214, 185, 17, 150, 2, 52, 15, 5, 30,
-    80, 0, 15, 61, 68, 15, 254, 60, 20, 100, 97, 161, 7,
+    80, 0, 15, 61, 68, 15, 254, 60, 20, 100, 97, 161, 7, 112, 0, 11,
+    71, 133, 132, 2, 103, 127, 3, 108, 20, 10, 90, 44, 40, 11, 199, 233,
+    24, 135, 127, 9, 66, 54, 123, 62, 81, 18, 11, 71, 217, 64, 36,
 };
 /* The first UID and exclusive preset index in each consecutive UID run. */
 static const uint16_t PRE_UID_RUNS[][2] = {
     {1, 55},
     {112, 95},
     {56, 151},
+    {152, 154},
 };
 #endif
 /* each bank's first id; PRE_BANK_START[PB_N]: the end of the user bank */
