@@ -54,7 +54,11 @@ These figures come from different target builds. Recheck them together and track
 
 ### 5. Finish the instrument
 
-Improve audio scheduling, stream recovery, volume feedback, per-headset calibration and routing fades. Give players faster preset audition, more expressive velocity and modulation, and improved filtering, dynamics and saturation. Preserve existing kit sounds. Use neon track colours, musical animation, clearer meters, a responsive scope and contextual Wanderzirkus artwork. Benchmark each addition against the full paired workload.
+Add an eight-track session overview, partner presence and single-track handover alongside a full-screen mixer. Make subdivisions, bar position and the source of each edit clear. Give each player local display settings, a remembered workspace and a readable device name. Add a project browser with preview and recovery after unexpected shutdown. See the [panel designs](WZ-PANEL-FLOWS.md#playing-together).
+
+Improve audio scheduling, stream recovery, volume feedback, headphone battery reporting where supported, guided latency calibration and sound transitions. Verify the existing master limiter and show clipping separately from gain reduction. Preserve existing kit sounds. Benchmark each addition against the full paired workload.
+
+Plan [Wi-Fi firmware updates](WZ-STAGE-1.md#wi-fi-firmware-updates) as a separate Stage 1 milestone. A working wireless session proves connectivity. A safe installer also needs authenticated packages, a viable flash layout and an interruption-tested recovery path.
 
 ### 6. Decide whether Wi-Fi is ready to ship
 

@@ -89,6 +89,45 @@ OCT- Back    OCT+ Open      OCT- Back    OCT+ Open
 5. **Time Sync** offers Host and Join with “Separate projects, shared tempo and transport” before connecting. Hide shared-project controls here.
 6. **Link lost** starts background recovery with a small indicator. Never take over the host's screen. Offer Retry, Leave and partner details. Explain when the guest will resume. An explicit Leave cancels auto-rejoin. Forget partner requires a separate confirmation and never erases a headset.
 
+## Playing together
+
+**Session overview** answers “Who is here and who can edit each track?” Show both device names and roles, link state, layout and all eight tracks. A compact two-column grid leaves room for owner marks, sound names and a small activity indicator. Keep the player legend visible even after a handover. For example, after lending track 5 to the host,
+
+```text
+SESSION   SPLIT    SYNCED
+A  Luna   Host     1–5
+B  Orbit  Guest    6–8
+
+1 A Kick     5 A Bass
+2 A Snare    6 B Hats
+3 A Clap     7 B Keys
+4 A Tom      8 B Noise
+
+Orbit   T6  Decay
+OCT- Back   OCT+ Track
+```
+
+Select a track for **Offer**, **Request** or **Return** as appropriate. Show the track, sound and both names before acceptance. Notify the other player discreetly without stealing their controls. They open the offer to accept or decline. Show **Pending** until both sides have the confirmed assignment. Handle arbitrary track groups with explicit track numbers. In Shared, show joint access. In Time Sync, show each player's transport status without implying ownership of the other project.
+
+**Partner presence.** Keep the owner badge separate from the partner's current activity. Mark local focus with a solid outline, partner activity with a labelled corner and automation with a moving dotted trace. Let marks coexist on the same control. A small legend explains the shapes. A moving automated parameter must not look like the partner grabbing a knob. Clear stale presence when the link drops.
+
+**Full-screen mixer.** Give all eight channels a visible strip with a numbered track colour, level, peak hold, mute state and overload flag. Keep a separate stereo master meter with its own clip hold and limiter gain reduction. SELECT chooses a strip, K1 controls level and K2 pan. Show the selected sound and exact values in a fixed detail area. In Split the other player's levels remain visible and read-only. Keep shared master behaviour consistent with the project. Check that loud drums, intentional distortion and master limiting give distinguishable readings.
+
+**Sequencer.** Show bar and beat alongside the current subdivision, for example **BAR 12 · 3/4 · 1/16** for beat three of four at sixteenth-note resolution. Emphasize beat boundaries and the downbeat on the grid. Derive the global bar from transport time. Show the selected track's own division, length and cursor independently so a three-step loop does not reset the bar display. Test swing, triplets, tempo changes, song repeats and a next-bar rejoin.
+
+## Project browser
+
+Show A–D with project names, BPM and used-track counts. Add an eight-position strip for the selected project, with separate marks for programmed and muted tracks. Count tracks containing musical events, including variations or generator parts, even when muted. Label empty slots, missing dependencies and the recovery copy explicitly.
+
+**Preview** plays a short local excerpt only on request. Keep the loaded project, unsaved edits, session clock and partner's mix intact. Stop the excerpt on exit. If playback cannot safely coexist with the live mix, offer preview while stopped and explain why. **Load** is a separate confirmed action that identifies the destination and protects unsaved work. Validate that preview from either panel never changes A–D or the recovery checkpoint.
+
+## Personal preferences
+
+- **Device name.** Let each player give their FM-1 a readable name shown in discovery, the session overview, handovers, remote saves and update confirmation. Use the existing name editor. Keep the authenticated identity stable across renames. Disambiguate duplicate names with a short suffix.
+- **Resume view.** Remember the last stable workspace and selected track on each device. After recovering a project or rejoining, validate that track against the new assignment. Fall back to TRACKS when unavailable. Never reopen a confirmation, pairing attempt, test signal, preview or updater on boot.
+- **Motion.** Offer Off, Reduced and Full for decorative animation. Preserve timing cues, meters, state changes and warnings at every setting. Store the choice locally.
+- **Screen brightness.** Keep LCD brightness separate from [BACKLIGHT](../firmware/src/panel.c), which adjusts key LEDs. Verify the panel's physical dimming range and flicker. If only colour scaling is possible, call it display dimming and test dark details, contrast and legibility. Prevent a setting from making the menu unreadable.
+
 ## Sound browser
 
 **Turn PRESETS on a track to open a dedicated sound view immediately.** Reuse the bank navigation and list renderer behind the existing EDIT hold. Bring that context to the first turn on both panels, including the guest. A single name disappearing over TRACKS gives too little information to choose the next sound.
@@ -147,7 +186,15 @@ Show the active route in words. **Digital Only** keeps speaker and jack silent, 
 
 Put **Monitor alignment** on its own page with Off, Manual and Auto. Display whose headset the offset belongs to, the applied analogue delay, the calibration click's destination and any echo-memory tradeoff. Starting a click is always deliberate. Exiting stops it. Distinguish a personal listening test from a shared calibration click.
 
+**Calibration assistant.** Choose the outputs to compare, check the route and MASTER, then start a quiet repeating click on request. Ask which arrives first. Offer coarse and fine adjustment, instant comparison with the original offset, then **Save for this headset** or **Cancel**. If the earlier path cannot be delayed, explain the limit. Never silently enable the speaker. Show when a different headset or format needs a new check.
+
+**Headphone battery.** Show a current reported level beside the headphone icon when space permits and in the device details. Label the headset separately from the FM-1 battery. Preserve the receiver's actual precision. Clear the reading on disconnection or expiry. A missing report must never appear as an empty battery.
+
+**System → Wi-Fi update.** Show the device name, installed and proposed versions, compatibility, power and recovery instructions. Separate receiving, verifying, confirming, installing and post-boot verification. A partner cannot initiate an unattended update. Follow the [OTA qualification plan](WZ-STAGE-1.md#wi-fi-firmware-updates) before exposing this action.
+
 ## Panel acceptance tests
+
+- Verify all eight strips and owner marks in 4+4, 5+3 and Shared. Simultaneously move a local control, a remote control and an automated lane. Check that they remain distinguishable in monochrome and Reduced motion. Test a name collision, a missing battery report, a cold boot after handover and a failed project preview.
 
 - From both panels, turn PRESETS once in either direction, reverse quickly, cross a bank boundary and browse samples with different local slot mappings. Verify the first turn is counted once, focus survives exit, and the host's final accepted sound matches both labels. Compare Live with Preview, including a rejected edit and a concurrent partner change.
 - Test 99 → 100 BPM and back, rapid sweeps, simultaneous turns, duplicate replies and reconnects in both directions. Keep the sound browser open during a peer tempo sweep. Verify the large popup appears only on the initiating unit and the compact window leaves no stale pixels or displaced icons.

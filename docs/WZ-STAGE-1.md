@@ -9,7 +9,8 @@ The goal is to play one existing Hortator set on two FM-1s with the freedom to e
 | Foundation | Recover the cloud Wi-Fi snapshot, tests, build instructions, emulator and research. Reproduce WZ26 and WZ26-WIFI from identified revisions. | Two clean builds, linked memory maps, loader checks, a restorable backup and a repeatable paired test set. Record the BLE baseline before changing the protocol. |
 | P0 | One shared project, direct Wi-Fi sessions and reliable local audio. | Both role orders pass the state, outage, save and listening checks below. Keep the BLE release usable during qualification. |
 | P1 | Redesign Session, Bluetooth and Audio Output. Add a dedicated sound browser and compact peer tempo feedback. Improve input, screen and LED timing. Reclaim memory. | Both players can browse, pair, diagnose and reconnect from the panel while playing. Record actual frame times, audio deadlines and memory use. |
-| P2 | Extend sound design, performance controls, visual feedback, testing tools and release automation. | Compare old projects and new sounds. Repeat the paired workload with every new feature enabled. |
+| P1 | Add the session overview, single-track handover, mixer, project browser and recovery. | Both panels agree on ownership, project and levels. Cold boots preserve personal settings and recover the last valid work. |
+| P2 | Qualify sound transitions, display preferences, visual feedback and release automation. Investigate Wi-Fi installation early, then qualify it separately. | Compare old projects and new sounds. Repeat the paired workload and interrupt updates in controlled tests. |
 
 Build the measurement tools alongside the first change. Use the emulator for repeatable panel and audio tests. Keep physical radio timing, headset listening and LCD measurements in the hardware checklist.
 
@@ -40,7 +41,21 @@ WZ26 already synchronizes projects, live edits, saves and transport. Stage 1 mak
 - Distinguish transient loss, deliberate Leave and Forget. Preserve the guest's own working copy. Never silently merge offline edits, replace a dirty project or accept a different host. Show the reason and a recovery action when storage is full, a sample is missing or the peer is incompatible.
 - Save a complete accepted revision from either panel to A–D on either unit. Show the destination, slot and overwrite confirmation. Keep automatic recovery separate. Reopen on a unit with different personal banks and check musical equivalence. Exercise lost replies, partial writes, near-full storage and rollback. Preserve WZ26's safe stopped-write behaviour until live writes pass timing and power-loss tests.
 
+### Partner presence and track handover
+
+Send lightweight, expiring hints for the partner's active track and parameter. Coalesce them behind musical traffic. Presence never locks a parameter, changes the sound or enters a save. A stale indicator clears on timeout.
+
+In Split, start with four tracks each. Either player can offer a track they own or request one from the other player. The other player must accept. The host publishes one new ownership revision with an effective time. Allow a 5+3 split without changing the other seven tracks. Keep the original group layout available for **Return track**. A temporary handover lasts until returned, the layout changes or the session ends. Shared retains access for both players.
+
+Keep the current owner until agreement. Resolve already accepted edits in order, then reject stale ownership requests and duplicate transfers. Cancel pending offers on loss or timeout. On rejoin fetch the host's current assignment before enabling edits. Test a lost acceptance, simultaneous requests, a late knob turn, an owner browsing presets and a peer leaving midway. Neither timing nor audio should change just because ownership changed.
+
 **Regression fixture.** One player changes snare decay while the other edits a bass pattern. Lock a single hit, record a sweep, audition and cancel a preset, drop the link during a variation change, then return. Compare the accepted project, sample content, row, step counters, probability sequence and the next rendered events. Save in both directions and cold-reload. Repeat with deliberately conflicting edits and both role orders.
+
+### Unexpected shutdown and local resume
+
+Extend the existing stopped host recovery copy to cover solo work and unexpected power loss. Keep named slots and the guest's personal project intact. Track dirty revisions, coalesce writes, verify a new checkpoint before retiring the previous one and measure flash wear. Investigate a bounded edit journal for changes made during playback. If flash writes disrupt audio, retain safe write points and report how much work can be lost. Do not promise recovery of an edit still held only in RAM.
+
+After an interrupted write, select the newest complete verified revision automatically. Offer **Resume recovered project** with its saved position and **Keep named version** without overwriting either. A returning guest must still follow the current host. Never start standalone playback on boot. Test power loss throughout checkpoint rotation, a full store, corrupt records, a guest takeover of one track and a subsequent cold rejoin. Restore only valid local navigation after resolving the project.
 
 ## Audio and connectivity
 
@@ -57,7 +72,11 @@ Open the [sound browser](WZ-PANEL-FLOWS.md#sound-browser) from the first PRESETS
 
 The [panel flow specification](WZ-PANEL-FLOWS.md) covers discovery, pairing, errors and recovery. Keep track colours consistent across panels. Distinguish partner activity, local focus, pending edits and locks with shapes as well as colour. Use the WZ glyph at small sizes and the seal where it remains readable. Synchronize LEDs and playheads to musical time. Skip decorative frames before delaying an input or audio block.
 
-Preserve sampler, slicer and current kits. Qualify LAYER and its presets first. Audition velocity-sensitive attacks, richer modulation, per-track filtering or EQ, saturation, dynamics and quicker performance gestures with level-matched comparisons. Use neutral defaults for old projects. Test preview responsiveness while the other musician keeps editing. Independent delay and reverb engines per track belong to Stage 2.
+Preserve sampler, slicer and current kits. Qualify LAYER and its presets first. Keep the previously planned sound-engine experiments separate from the new panel work. Independent delay and reverb engines per track belong to Stage 2.
+
+- **Master protection.** [WZ26 already links the stereo channels through a peak limiter before soft clipping](../firmware/src/fx.c). Check transient overshoot, release, pumping and stereo image with full kits. Meter gain reduction and actual overload separately. Test overdriven tracks, summed peaks and clean material. Do not count intentional distortion or every limiter action as clipping.
+- **Sound changes.** Compare short, bounded crossfades against the current transition on sustained notes, drums and sampler patches. Preserve the new attack and the shared switch time. Limit overlapping voices under rapid browsing. When CPU or voices run short, use a brief de-click ramp without a second full voice. Neither side may miss a sequencer event. Compare worst block time, unwanted transients and audible gaps.
+- **Monitoring.** Add a guided latency assistant and battery indication for headsets that provide a reliable report. Check the pinned SDK and test both headset models. Hide unsupported or stale readings. Never estimate battery from signal strength.
 
 Profile fixed-point DSP, table and asset compression, incremental drawing, link-time optimization and shared scratch space. Document buffer ownership and prove lifetimes do not overlap across interrupts, transfers and saves. Compare flash, static RAM, pool, stack margin and worst render time for every candidate. Verify factory sample bytes and update safety on every release.
 
@@ -75,3 +94,16 @@ These are engineering goals to validate on hardware. Publish failures and measur
 | Zero audible dropouts in a 30-minute stress run | Listen on both headsets, including while walking, turning and transferring edits. Record source activity, queue gaps, late blocks, forced reconnects and listener reports. Count planned outage tests separately. |
 
 Swap roles independently of headsets. Include the WH-1000XM5 and Pixel Buds Pro, one headset, no headsets, speaker, wired and USB paths. Compare the same fixture on BLE and Wi-Fi. Keep logs and backups private. Publish reproducible test conditions and aggregate results in the release notes.
+
+## Wi-Fi firmware updates
+
+**Goal.** With playback stopped, let a player send a release from a phone or computer over a direct local Wi-Fi connection, review the device name and version on the FM-1, confirm installation and see the verified result after restart. A router and internet connection should be unnecessary once the release is downloaded. Update one unit at a time. Show compatibility before updating a pair and explain how to update the second unit if session protocols differ.
+
+**First prove the write path.** The [current installer](../tools/fm1_install.py) serves package reads over USB-MIDI both to the running app and to a separate loader. The app's Wi-Fi connection cannot be assumed to survive that handoff. [Jieli's update guide](https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/update.html) describes SDK-specific storage and loader arrangements. Verify the FM-1's actual flash map, boot support, pinned SDK and package format before choosing one. Application headroom alone proves nothing about staging capacity.
+
+1. Map protected boot, firmware, settings, project, recovery and sample regions on a fully populated device. Prove space for a complete verified candidate and a recoverable installation path. Compare an inactive image bank with a protected staging area and resumable loader. Never borrow a user's supposedly empty slot. Retain the existing USB installer, boot checks and [rescue path](RECOVERY.md).
+2. Use an explicit, time-limited update mode with local authorization. Verify a signed release manifest against a trusted key on the device, including model, image size, version, compatibility and content hash. Reject incomplete, tampered, wrong-target and unauthorized downgrade packages. Authenticate the image again before activation. Keep credentials and signing keys out of the repository.
+3. Check power, saved work, transfer integrity and available space before starting. Allow cancellation during transfer. Once writing starts, show progress and recovery instructions. Require a healthy first boot and version check. Prove rollback or resumable recovery before enabling wireless installation.
+4. Exercise disconnects, low power, bad signatures, duplicate chunks, interrupted erase or write, failed boot and incompatible peers in simulation before controlled hardware tests. Verify that a known-good system can boot or recover and all user data remains intact. Compare project and sample hashes before and after.
+
+If a recoverable wireless write cannot fit, keep USB installation available and document the blocker. A Wi-Fi upload followed by a required USB flash does not meet the OTA goal.
