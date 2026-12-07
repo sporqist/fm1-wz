@@ -96,6 +96,17 @@ static __attribute__((noinline)) void ml_set(track_t *t, uint32_t id, uint32_t v
     if (id == P_SRC && chain_busy())
         return;
     nv = ml_value(d, v);
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (midi_session_role()) {
+        if (!midi_track_ok(k)) return;
+        if (!session_asset_ok(k, id, nv)) { midi_refused = MIDI_ASSET; return; }
+        /* Already in the DAC IRQ. Do not use the panel's IRQ wrapper.
+         * Queue before testing equality: a pending turn may be undone. */
+        int queued = session_enqueue(LIVE_KNOB, k, id, 0, (uint32_t)nv);
+        if (queued < 0) { midi_refused = MIDI_FULL; return; }
+        if (queued && song.playing) return; /* stopped edits mirror the immediate write */
+    }
+#endif
     if ((mo.base_ok >> k) & 1u)
         mo.base[k][id] = (int16_t)nv;
     if (lock_held(k, id))
@@ -141,6 +152,9 @@ static __attribute__((noinline)) void ml_press(uint32_t i, uint32_t down, uint32
         }
         return;
     }
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (down && midi_session_role()) { midi_refused = MIDI_FX; return; }
+#endif
     if (down && perf_kill)
         return;
     ml_down = down ? ml_down | bit : ml_down & ~bit;
@@ -189,6 +203,9 @@ static __attribute__((noinline)) void learn_cc(uint32_t cc, uint32_t v)
             if (e->trk < NTRK && ml_param_ok(c - 1u))
                 ml_set(&trk[e->trk], c - 1u, v);
         } else if (c >= ML_A_MAC && c < ML_A_MAC + 4u) {
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+            if (midi_session_role()) { midi_refused = MIDI_FX; continue; }
+#endif
             perf_k[c - ML_A_MAC] = (int8_t)ml_lin(c == ML_A_MAC ? -100 : 0, 100, v);   /* FILTER: 0 at 64 */
         } else if (ml_btn(c)) {
             ml_press(i, v >= 64u, 0);

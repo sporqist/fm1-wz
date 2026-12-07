@@ -97,6 +97,13 @@ typedef struct {
     ws_menu_t menu;
 } ws_session_t;
 static ws_session_t ws;
+#if FELUCCA_HEADPHONE_AUDIO
+static volatile uint8_t midi_changing;
+static int midi_session_role(void)
+{
+    return midi_changing || ws.mode == WS_EDIT ? -1 : ws.mode == WS_SHARE;
+}
+#endif
 #if WZ_WIFI_SESSION
 enum { WZ_SOUND_REQ = 0xbc, WZ_SOUND_LIST = 0xbd, WZ_SOUND_ID = 0x4000 };
 static void wz_sound_rx(const uint8_t *p, unsigned n);
@@ -161,11 +168,24 @@ static void ws_mode(uint8_t mode)
 #if FELUCCA_HEADPHONE_AUDIO
     ws_knobs.active = ws_knobs.count = 0;
     ++ws_knobs.request;
+    int guest_boundary = mode == WS_EDIT || ws.mode == WS_EDIT;
+    midi_changing = mode != ws.mode || guest_boundary;
     replica_mode(mode);
 #endif
     ws.mode = mode;
 #if FELUCCA_HEADPHONE_AUDIO
     ws_split_reset();
+    /* Do not let a learned press, held MIDI effect or a guest's raw
+     * channel queue leak across projects. Keep the host's external clock. */
+    if (midi_changing) {
+        fm1_irq_off();
+        if (guest_boundary) midi_drop();
+        ml_qr = ml_qw;
+        ml_down = perf_mh = 0;
+        perf_held = perf_kh;
+        midi_refused = midi_changing = 0;
+        fm1_irq_on();
+    }
 #endif
     ws_refresh();
 }

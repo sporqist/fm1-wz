@@ -179,6 +179,19 @@ static int edp_names(uint32_t cmd, const uint8_t *a)
     return 1;
 }
 
+#if WZ_WIFI_SESSION
+/* Multi-field writes cannot be scheduled atomically by protocol 1.
+ * Commit only stopped revisions, which the replica can verify in full. */
+static int edp_track_busy(unsigned cmd, unsigned k)
+{
+    if (ws.mode != WS_SHARE) return 0;
+    if (!ws_owned(k, 0)) return edp_fail(cmd, ED_E_REFUSED, ED_D_NONE, "PARTNER TRACK");
+    if (transport_busy() || live.count || live.pending || ws_file_active())
+        return edp_fail(cmd, ED_E_BUSY, ED_D_NONE, "STOP AND RETRY");
+    return 0;
+}
+#endif
+
 /* PRESET_LOAD: track (7F: selected), id u14 — as the PRESETS list's load */
 static int edp_preset_load(uint32_t cmd, const uint8_t *a)
 {
@@ -188,6 +201,9 @@ static int edp_preset_load(uint32_t cmd, const uint8_t *a)
         return 1;
     if (k >= NTRK || id >= PRE_NID)
         return edp_fail(cmd, ED_E_BAD, ED_D_RANGE, "OUT OF RANGE");
+#if WZ_WIFI_SESSION
+    if (edp_track_busy(cmd, k)) return 1;
+#endif
     if (!preset_get(id, &p))
         return edp_fail(cmd, ED_E_REFUSED, ED_D_PRESET_EMPTY, "EMPTY SLOT");
     if (preset_load(&trk[k], id) < 0)
@@ -291,6 +307,9 @@ static int edp_steps_set(uint32_t cmd, const uint8_t *a, uint32_t n)
         return 1;
     if (v >= VAR_N || k >= NTRK || !cnt || first + cnt > NSTEP || (a[0] != ED_NONE && a[0] > 3u))
         return edp_fail(cmd, ED_E_BAD, ED_D_RANGE, "OUT OF RANGE");
+#if WZ_WIFI_SESSION
+    if (edp_track_busy(cmd, k)) return 1;
+#endif
     if (chain_busy())                            /* (ui.c song_lock: a song's patterns stay as they are) */
         return edp_fail(cmd, ED_E_REFUSED, ED_D_CUE_SONG, "STOP TO EDIT");
     if (ld < 0 && v != var_cur)
@@ -389,6 +408,9 @@ static int edp_lock_edit(uint32_t cmd, const uint8_t *a)
         return 1;
     if (op > ED_LK_CLEAR_TRACK || k >= NTRK || st >= NSTEP || id >= P_COUNT)
         return edp_fail(cmd, ED_E_BAD, ED_D_RANGE, "OUT OF RANGE");
+#if WZ_WIFI_SESSION
+    if (edp_track_busy(cmd, k)) return 1;
+#endif
     if (op == ED_LK_SET) {
         const param_desc_t *d = track_desc(&trk[k], id);
         if (!motion_param(id))

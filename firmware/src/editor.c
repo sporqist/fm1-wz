@@ -295,11 +295,32 @@ static int ed_set(uint32_t cmd, const ed_knob_t *x, uint32_t scope, uint32_t id,
     if (scope == ED_SC_GLOBAL) {
         if (id == G_BPM && song.g[G_CLOCK])
             return 0;                      /* following a clock: its tempo (the knob says CLK) */
+#if WZ_WIFI_SESSION
+        if (ws.mode == WS_SHARE && id == G_CLOCK) {
+            ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "SESSION CLOCK");
+            return 1;
+        }
+        int queued = session_control(LIVE_GLOBAL, 0, id, v, 0);
+        if (queued < 0) ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "SESSION BUSY");
+        if (queued) return queued < 0;
+#endif
         song.g[id] = (int16_t)v;
         return 0;
     }
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_SHARE && !ws_owned(x->k, 0)) {
+        ed_fail(cmd, ED_E_REFUSED, ED_D_NONE, "PARTNER TRACK");
+        return 1;
+    }
+#endif
+    if (!panel_asset_ok(x->k, id, v)) {
+        ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "STOP TO SYNC SAMPLE");
+        return 1;
+    }
     const char *why = remote_track_set(x->k, id, v);
-    if (why)
+    if (why == remote_busy)
+        ed_fail(cmd, ED_E_BUSY, ED_D_NONE, why);
+    else if (why)
         ed_fail(cmd, ED_E_REFUSED, id == P_MODEL ? ED_D_ACID_CAP : ED_D_NONE, why);
     return why != 0;
 }
@@ -500,8 +521,14 @@ static void ed_set_cmd(uint32_t cmd, const uint8_t *a)   /* SET, TEXT */
         if (scope == ED_SC_TRACK)
             x.d = track_desc(x.t, id);     /* (a MODEL change: the knob's new context) */
         v = ed_value(&x, scope, id);
-        if (scope == ED_SC_GLOBAL)         /* no CHANGED echoes the editor's own write */
-            ed.v[P_COUNT + id] = (int16_t)v;
+#if WZ_WIFI_SESSION
+        /* A SET acknowledges the accepted target, even before its audio block. */
+        if (ws.mode == WS_SHARE && song.playing && live.active)
+            v = scope == ED_SC_GLOBAL ? session_value(LIVE_GLOBAL, 0, id, v) :
+                                        session_value(LIVE_KNOB, x.k, id, v);
+#endif
+        if (scope == ED_SC_GLOBAL)         /* WATCH follows the engine until the queued target applies. */
+            ed.v[P_COUNT + id] = song.g[id];
         else if (x.k == song.sel)
             ed_shadow_track();             /* (a MODEL moves the 8 SOUND knobs too) */
     }
@@ -628,6 +655,15 @@ static void ed_handle(const uint8_t *f, uint32_t n, uint32_t now)
     ed.rx_ms = now;                        /* any request keeps WATCH on */
     ed.seq = (uint8_t)seq;
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_WIFI_SESSION
+    /* Restore and sample transactions have no session commit protocol.
+     * The READ commands remain available for non-destructive backups. */
+    if (ws.mode == WS_SHARE && (cmd == ED_RESTORE || cmd == ED_SMP_BEGIN ||
+        cmd == ED_SMP_DATA || cmd == ED_SMP_END || cmd == ED_SMP_CLEAR || cmd == ED_SMP_RENAME)) {
+        ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "LEAVE SESSION");
+        return;
+    }
+#endif
     if (ws.mode == WS_EDIT && ed_is_write(cmd)) {
         ed_fail(cmd, ED_E_BUSY, ED_D_NONE, "LEAVE SESSION");
         return;

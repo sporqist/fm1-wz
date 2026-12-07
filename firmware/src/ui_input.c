@@ -434,7 +434,7 @@ static void tracks_edit(uint32_t slot, int32_t steps)
         return;
     }
     if (slot == 1u && t->p[P_MUTE]) {
-        t->p[P_MUTE] = 0;
+        if (!session_control(LIVE_KNOB, song.sel, P_MUTE, 0, 0)) t->p[P_MUTE] = 0;
         ml_knob(song.sel, P_LEVEL);                 /* (MIDI LEARN: picked) */
         return;
     }
@@ -583,7 +583,21 @@ static void song_rec_hold(void)                     /* REC held on SONG: delete 
     ui.force = 1;
 }
 
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static int panel_asset_ok(unsigned k, unsigned id, int value)
+{
+    fm1_irq_off();
+    int ok = session_asset_ok(k, id, value);
+    fm1_irq_on();
+    if (!ok) ui_message("STOP TO SYNC SAMPLE");
+    return ok;
+}
+#else
+#define panel_asset_ok(k, id, value) 1
+#endif
+
 /* Apply a track-addressed editor value without changing either panel selection. */
+static const char remote_busy[] = "SESSION BUSY";
 static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
 {
     track_t *t = &trk[k];
@@ -593,7 +607,8 @@ static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
         if (v == DM_ACID && acid_tracks(t) >= ACID_MAXTRK) {
             return "ACID ON 2 TRACKS";
         }
-        if (session_control(LIVE_KNOB, k, id, v, 0)) return 0;
+        int queued = session_control(LIVE_KNOB, k, id, v, 0);
+        if (queued) return queued < 0 ? remote_busy : 0;
         fm1_irq_off();
         drum_set_model(t, (uint32_t)v);
         motion_rebase(k);
@@ -611,7 +626,8 @@ static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
         if (chain_busy())
             return 0;                      /* PATTERN while a song plays: its rows' */
     }
-    if (session_control(LIVE_KNOB, k, id, v, 0)) return 0;
+    int queued = session_control(LIVE_KNOB, k, id, v, 0);
+    if (queued) return queued < 0 ? remote_busy : 0;
     fm1_irq_off();
     if (preset_marks(t, id) && motion_rest(k, id) != v)
         preset_touch(t);                   /* presets.c: the preset edited (a SOUND knob; its FX: a user one) */
@@ -721,6 +737,8 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
         }
     }
 
+    if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT &&
+        !panel_asset_ok(song.sel, (unsigned)(vp - TSEL->p), v)) return;
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT && preset_marks(TSEL, (uint32_t)(vp - TSEL->p)) &&
         v != *vp)
         preset_touch(TSEL);                           /* presets.c: the preset edited (not a turn at its limit) */
@@ -1434,6 +1452,15 @@ static void ui_input(void)
     int32_t s, dt;
     if (safe_start)                                     /* safe start: no pages, no edits */
         return;
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (midi_refused && !ui.msg_t) {
+        static const char *const why[] = {"", "MIDI USE HOST", "MIDI PEER TRACK",
+                                          "MIDI FX BLOCKED", "MIDI QUEUE FULL", "STOP FOR SAMPLE"};
+        unsigned reason = midi_refused;
+        midi_refused = 0;
+        ui_message(why[reason]);
+    }
+#endif
 #if WZ_WIFI_SESSION
     if (wz_resume_prompt(pressed)) { enc_drop(); return; }
     if (nm.kind == NK_DEVICE) {
@@ -1824,6 +1851,7 @@ static void ui_input(void)
             if (d->max > d->min) {
                 unsigned id = (unsigned)(vp - TSEL->p);
                 int32_t v = knob_turn(EN_K1 + k, d, session_value(LIVE_KNOB, song.sel, id, *vp), s);
+                if (!panel_asset_ok(song.sel, id, v)) continue;
                 if (session_control(LIVE_KNOB, song.sel, id, v, (song.rec >> song.sel) & 1u)) {
                     ml_knob(song.sel, id);
                     continue;

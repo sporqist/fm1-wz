@@ -11,6 +11,16 @@ static volatile uint8_t transport_req;   /* 1 start, 2 stop (from the UI) */
 #if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
 static volatile uint8_t session_quiet;
 static int ws_owned(unsigned track, int guest);
+/* Audio IRQ only reports an input rejection. The foreground shows it. */
+enum { MIDI_GUEST = 1, MIDI_PEER, MIDI_FX, MIDI_FULL, MIDI_ASSET };
+static volatile uint8_t midi_refused;
+static int midi_session_role(void); /* -1 guest/transition, 0 local, 1 host */
+static int midi_track_ok(unsigned k)
+{
+    if (ws_owned(k, 0)) return 1;
+    midi_refused = MIDI_PEER;
+    return 0;
+}
 #endif
 static volatile uint8_t fill_on;         /* REC held off SEQ (ui_input.c rec_fill): FILL steps play, !FILL ones not */
 static volatile uint8_t panic_req;       /* bit per track: cut its voices */
@@ -740,12 +750,23 @@ static void learn_block(void);
 
 /* ROUT SEL / TRACK: a hit of t at velocity vel, note nt from C4 (as the KEYS play a drum); an armed track keeps the
  * note on the step it records. A gated model's (ACID) gate closes after GATE, as drum_hit's */
-static __attribute__((noinline)) void midi_play(track_t *t, uint32_t vel, int32_t nt, uint32_t owner)
+static __attribute__((noinline)) void midi_play(track_t *t, uint32_t vel, int32_t nt, uint32_t owner, int pitched)
 {
     nt = clamp(nt, NT_MIN, NT_MAX);
-    if (((song.rec >> trk_index(t)) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED())
-        t->step[rec_hit(t, vel) % NSTEP].nt = (int8_t)nt;
-    live_input(LIVE_PITCH, t, vel, nt, owner);
+    unsigned action = pitched ? LIVE_PITCH : LIVE_HIT;
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (!midi_track_ok(trk_index(t))) return;
+    /* Reserve the performance event before modifying an armed track. */
+    int queued = session_enqueue(action, trk_index(t), vel, nt, owner);
+    if (queued < 0) { midi_refused = MIDI_FULL; return; }
+#else
+    int queued = 0;
+#endif
+    if (((song.rec >> trk_index(t)) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED()) {
+        unsigned step = rec_hit(t, vel);
+        if (pitched) t->step[step % NSTEP].nt = (int8_t)nt;
+    }
+    if (!queued) live_voice(action, t, vel, nt, owner);
 }
 
 static void midi_block(void)
@@ -760,6 +781,14 @@ static void midi_block(void)
         uint32_t at = mi_r % MQ, pkt = midi_in_q[at], st = (pkt >> 8) & 0xF0u, ch = (pkt >> 8) & 0x0Fu;
         uint32_t d1 = (pkt >> 16) & 0x7Fu, d2 = (pkt >> 24) & 0x7Fu, i, status = (pkt >> 8) & 0xFFu;
         mi_r++;
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+        /* Guest notes cannot use the host's clock/recording path. Reject
+         * before MIDI learn, so PLAY/REC cannot replay after leaving. */
+        if (midi_session_role() < 0) {
+            if ((st == 0x90u && d2) || st == 0xB0u) midi_refused = MIDI_GUEST;
+            continue;
+        }
+#endif
         if (status >= 0xF8u) {                      /* realtime: the chosen clock source's (CLK USB / TRS) */
             uint32_t src = midi_in_source[at] ? midi_in_source[at] : 1u;
             if (song.g[G_CLOCK] && (uint32_t)song.g[G_CLOCK] == src) {
@@ -783,19 +812,19 @@ static void midi_block(void)
         }
         if (song.g[G_ROUTE] == RT_TRACK) {          /* channel 1..8: track 1..8, pitched */
             if (ch < NTRK) {
-                midi_play(&trk[ch], d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1);
+                midi_play(&trk[ch], d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1, 1);
             }
             continue;
         }
         if (ch != drum_ch())
             continue;
         if (song.g[G_ROUTE] == RT_SEL) {            /* the selected track, pitched */
-            midi_play(TSEL, d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1);
+            midi_play(TSEL, d2, (int32_t)d1 - 60, SH_MIDI | ch << 8 | d1, 1);
             continue;
         }
         for (i = 0; i < NTRK; i++)
             if ((uint32_t)trk[i].p[P_NOTE] == d1) {
-                input_hit_held(&trk[i], d2, SH_MIDI | ch << 8 | d1);
+                midi_play(&trk[i], d2, 0, SH_MIDI | ch << 8 | d1, 0);
             }
     }
 }
@@ -803,6 +832,32 @@ static void midi_block(void)
 #include "lockbank.c"               /* the lock bank: motion events and parameter locks, sorted (spec 2026-10-24) */
 #include "varpack.c"                /* the variations 2..8 of a slot, packed (spec 2026-10-26 cue / variations) */
 #include "motion.c"                 /* knob moves per step (upstream 1.0's motion recording) */
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+static uint32_t session_pending(unsigned action, unsigned track, unsigned id, uint32_t current);
+/* Full slot imports require stopped transport. A raw value carries no
+ * receipt proving the peer has a newly selected user bank. Check the
+ * resting patch, not a transient lock/LFO. Also account for a model change
+ * already in the timed queue. Foreground callers must hold the audio IRQ
+ * guard. The MIDI caller is already in the ISR. Never unmask it here. */
+static int session_asset_ok(unsigned k, unsigned id, int value)
+{
+    if ((!song.playing && transport_req != 1) || !midi_session_role()) return 1;
+    if (k >= NTRK) return 0;
+    if (id == P_LLEVEL && value > 0)
+        return motion_rest(k, P_LSET) < SMP_NSETS || motion_rest(k, P_LLEVEL) > 0;
+    if (id == P_LSET)
+        return value < SMP_NSETS || motion_rest(k, P_LSET) == value;
+    if (id != P_E4 || value < SMP_NSETS) return 1;
+    unsigned engine = (unsigned)motion_rest(k, P_MODEL);
+    if (engine == DM_SMPL) return motion_rest(k, P_E4) == value;
+#if WZ_WIFI_SESSION
+    if (session_pending(LIVE_SOUND, k, 0, 0)) return 0;
+#endif
+    return session_pending(LIVE_KNOB, k, P_MODEL, engine) != DM_SMPL;
+}
+#else
+#define session_asset_ok(k, id, value) 1
+#endif
 static void seq_stop(void);
 #include "song.c"                   /* SONG: rows of the four slots (upstream 1.0's song chain) */
 #include "cue.c"                    /* the live cue of slots and variations (spec 2026-10-26) */

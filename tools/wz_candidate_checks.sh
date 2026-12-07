@@ -7,7 +7,7 @@ export CC="${CC:-cc}" PYTHONUNBUFFERED=1
 python3 -c 'import sys; sys.exit(0 if __debug__ else "Enable test assertions")'
 python3 tools/build.py --gen-only
 mkdir -p build/host
-for t in wz_master_test wz_panel_test wz_phones_panel wz_mixer_test wz_timeline_test wz_projects_audio; do
+for t in wz_master_test wz_panel_test wz_phones_panel wz_mixer_test wz_timeline_test wz_projects_audio wz_editor_test; do
     "$CC" -O1 -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src -Ifirmware/hal \
         "tests/$t.c" -lm -o "build/host/$t"
     "build/host/$t"
@@ -16,6 +16,11 @@ done
     tests/wz_frames.c -lm -o build/host/wz_frames
 build/host/wz_frames
 build/host/wz_frames --check dim
+for wifi in 0 1; do
+    "$CC" -O1 -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src -Ifirmware/hal \
+        -DWZ_WIFI_SESSION="$wifi" tests/wz_session_midi.c -lm -o "build/host/midi$wifi"
+    "build/host/midi$wifi"
+done
 for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_live wz_bulk wz_sound wifi/save wifi/pair; do
     python3 -B "tests/$t.py"
 done
