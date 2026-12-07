@@ -29,6 +29,14 @@ enum {
 enum { WS_LABEL, WS_VALUE, WS_TURN, WS_APPLY, WS_CLEAR };
 enum { WS_OK, WS_CHANGED, WS_BUSY, WS_REFUSED, WS_FULL, WS_TIMEOUT };
 #if FELUCCA_HEADPHONE_AUDIO
+#ifndef WZ_HANDOVER
+#define WZ_HANDOVER WZ_WIFI_SESSION
+#endif
+#if WZ_HANDOVER
+static void wh_receive(const uint8_t *p);
+static void wh_frame(void);
+static int wh_waiting(void);
+#endif
 enum { WS_SAVING = WS_TIMEOUT + 1, WS_DEPENDENCY };
 enum { WS_SAVE_HOST, WS_LOAD_SLOT, WS_CUE_SLOT, WS_SAVE_GUEST, WS_RECOVER_HOST };
 enum { WS_FILE_GET = 0xb5, WS_FILE_DATA };
@@ -238,6 +246,12 @@ static void ws_grid_result(const uint8_t *p)
 
 static void ws_receive(const uint8_t *p, uint32_t n)
 {
+#if FELUCCA_HEADPHONE_AUDIO && WZ_HANDOVER
+    if (n == 20 && p[0] == WS_READ && p[1] == 255) {
+        wh_receive(p);
+        return;
+    }
+#endif
     if (!ws.mode || n < 3 || p[1] >= NTRK || p[2] >= NSTEP / 16 || !ws_live())
         return;
     if (ws.mode == WS_SHARE && song.g[G_CLOCK] != CLK_LINK) {
@@ -288,6 +302,14 @@ static void ws_editor_frame(void)
         return;
     }
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_HANDOVER
+    if (wh_waiting()) {
+        /* A gesture made before the host snapshot is not a queued edit. */
+        ws_knobs.active = ws_knobs.count = 0;
+        if (ws.pending || ws.menu.op >= WS_TURN || ws.menu.queued) ws_menu_reset();
+        return;
+    }
+#endif
     if (ws.mode == WS_EDIT && ws_knob_frame()) return;
     int menu_work = ws.menu.op >= WS_TURN || ws.menu.queued;
     if (ws.mode == WS_SHARE && ui.menu != 4u && !ws.pending && !menu_work) return;
@@ -333,6 +355,9 @@ static void ws_frame(void)
     ws_editor_frame();
 #if FELUCCA_HEADPHONE_AUDIO
     if (ws.mode && ws_live() && !ws_file_frame() && ws.mode == WS_EDIT) rp_join_frame();
+#if WZ_HANDOVER
+    wh_frame();
+#endif
     ss_recovery_tick();
 #endif
 }

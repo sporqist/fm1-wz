@@ -1386,6 +1386,15 @@ static void mix_row(uint32_t c, uint32_t ph, uint32_t count)
                 cv_frame(12, 5, 4, 4, pen);
         }
         md_label(18, 2, mn, pen);
+#if WZ_HANDOVER
+        unsigned badge = mx.label[c] >> 13;
+        if (badge & 3u)
+            md_text(12, arm ? 0 : 4, &MD_F3, 1, badge & 1u ? "A" : "B", pen);
+        if (badge & 4u) {
+            cv_rect(2, 0, 8, 1, pen);
+            cv_rect(2, 0, 1, 6, pen);
+        }
+#endif
         cv_oy = 0;
     }
     if (cv_wx < MX_LX) {
@@ -1490,6 +1499,9 @@ static void draw_mix_group(int group)
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;
         uint32_t cells = mix_cells(t, bank, count, gates);
         uint16_t label = (uint16_t)((unsigned)t->p[P_MODEL] << 3 | (arm && song.playing) << 2 | arm << 1 | sel);
+#if WZ_HANDOVER
+        label |= (uint16_t)(ws_badge(c) << 13);
+#endif
         unsigned y = MX_ROW_Y(0) + (c - first) * h;
         rg_region(0, y, 240, h);
         if (fresh || !!lv != !!mx.lvl[c]) {

@@ -218,6 +218,21 @@ static int comp_mode(void) { return !ui.home && !ui.menu && cur_page()->graph ==
 #if FELUCCA_HEADPHONE_AUDIO
 static int ws_guest_active(void);
 static int ws_split_base(void);
+#ifndef WZ_HANDOVER
+#define WZ_HANDOVER WZ_WIFI_SESSION
+#endif
+#if WZ_HANDOVER
+static unsigned ws_track_turn(unsigned from, int delta);
+static unsigned ws_first_track(void);
+static void ws_presence_note(unsigned track, unsigned param);
+static int ws_partner_track(void);
+static unsigned ws_partner_param(void);
+static unsigned ws_badge(unsigned c)
+{
+    return (!ws_owned(c, 1) ? 1u : !ws_owned(c, 0) ? 2u : 0u) |
+           ((int)c == ws_partner_track() ? 4u : 0u);
+}
+#endif
 static int ws_local_track(unsigned track) { return ws_owned(track, ws_guest_active()); }
 static uint8_t ws_peek;
 /* Only accepted panel turns originate gestures. Clock correction, loads and
@@ -678,12 +693,16 @@ static void track_duck_toggle(uint32_t k)
 /* --------------------------------------------------- track, model --- */
 static unsigned track_turn(int delta)
 {
+#if WZ_HANDOVER
+    return ws_track_turn(song.sel, delta);
+#else
     int base = 0, end = NTRK - 1;
 #if FELUCCA_HEADPHONE_AUDIO
     int group = ws_split_base();
     if (group >= 0) base = group, end = group + 3;
 #endif
     return (unsigned)clamp((int)song.sel + delta, base, end);
+#endif
 }
 
 static void track_select(uint32_t i)
@@ -695,6 +714,9 @@ static void track_select(uint32_t i)
         return;
     ui.srec = 0;                                       /* step record ends (leaving the page, another track) */
     song.sel = (uint8_t)i;
+#if WZ_HANDOVER
+    ws_presence_note(i, 255);
+#endif
     grid_drop_holds();
     ui.bank = 0;
     /* TRACKS tracks the selected row, header and strip in its own redraw signatures. */

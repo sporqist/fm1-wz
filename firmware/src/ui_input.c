@@ -724,6 +724,10 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT && preset_marks(TSEL, (uint32_t)(vp - TSEL->p)) &&
         v != *vp)
         preset_touch(TSEL);                           /* presets.c: the preset edited (not a turn at its limit) */
+#if WZ_HANDOVER
+    if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT && v != current)
+        ws_presence_note(song.sel, (unsigned)(vp-TSEL->p));
+#endif
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT &&
         session_control(LIVE_KNOB, song.sel, (unsigned)(vp-TSEL->p), v, (song.rec >> song.sel) & 1u)) {
         ml_knob(song.sel, (unsigned)(vp-TSEL->p));
@@ -1434,7 +1438,11 @@ static void ui_input(void)
     usb_mode_service();                                 /* MENU > USB AUDIO: the reconnect, once the menu closed */
 #endif
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_HANDOVER
+    if (!ws_local_track(song.sel)) track_select(ws_first_track());
+#else
     if (!ws_local_track(song.sel)) track_select(song.sel ^ 4u);
+#endif
     if (ws_peek) {
         if (!(fm1_in.buttons & (1u << panel.btn[B_OCTUP]))) {
             ws_peek = 0;

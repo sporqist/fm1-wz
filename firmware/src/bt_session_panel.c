@@ -115,10 +115,14 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
         track += value;
         bank = clamp(bank + target, 0, NSTEP / 16 - 1);
     }
+#if FELUCCA_HEADPHONE_AUDIO && WZ_HANDOVER
+    picked.track = (uint8_t)ws_track_turn(picked.track, track);
+#else
     picked.track = (uint8_t)clamp((int)picked.track + track, 0, NTRK - 1);
 #if FELUCCA_HEADPHONE_AUDIO
     int base = ws_split_base();
     if (base >= 0) picked.track = (uint8_t)clamp(picked.track, base, base + 3);
+#endif
 #endif
     int next = clamp((int)picked.target + target, 0, ws_targets(section) - 1);
     if (section == WS_STEP || section == WS_LOCK)
@@ -133,6 +137,13 @@ static void ws_panel_input(uint32_t pressed, uint32_t notes, uint32_t home)
     }
     picked.field = (uint8_t)f;
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_HANDOVER
+    if (ws.mode && (field || page || track || value || target || notes || ok || section != c->section)) {
+        unsigned id = (section >= WS_SOUND && section <= WS_PATTERN) || section == WS_LOCK ?
+                      ws_param(picked) : WH_NONE;
+        ws_presence_note(picked.track, id);
+    }
+#endif
     if (ws.recovery_local)
         picked = (ws_cursor_t){0, WS_PROJECT, WS_RECOVER_HOST, (uint8_t)clamp((int)c->target+target, 0, 3)};
 #endif
