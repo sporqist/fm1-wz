@@ -1,0 +1,27 @@
+name: WZ host regressions
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.5'
+      - name: Install pinned Linux x86-64 build dependency
+        run: |
+          echo 'Pillow==11.1.0 --hash=sha256:3764d53e09cdedd91bee65c2527815d315c6b90d7b8b79759cc48d7bf5d4f114' | python3 -m pip install --only-binary=:all: --require-hashes -r /dev/stdin
+      - name: Run audio and two-device simulations
+        env:
+          CC: ${{ matrix.cc }}
+          SANITIZE: ${{ matrix.cc == 'clang' && '1' || '0' }}
+        run: sh tools/wz_host_checks.sh
