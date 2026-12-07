@@ -339,7 +339,7 @@ static __attribute__((noinline)) uint32_t reson_block(track_t *t, int32_t *b, ui
             {                                         /* damping: the step's remainder carried (error feedback):
                                                          * lp follows d exactly, no dead band to hold a value */
                 int32_t e = (d - lp) * k + lr, st = e >> 15;   /* |d - lp| <= 65534: e fits 32 bits */
-                lr = e - (st << 15);
+                lr = e - st * 32768;
                 lp += st;
             }
             if (a) {                                  /* STRCT: the all-pass (exact product: dropping bits before

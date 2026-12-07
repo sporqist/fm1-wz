@@ -146,6 +146,31 @@ static void track_dist(track_t *t, int32_t *b, uint32_t n)
  * get quieter instead of crushed. */
 #define LIM_T 18000
 static int32_t lim_env = LIM_T;
+#if FELUCCA_HEADPHONE_AUDIO
+/* Classic (0) keeps the existing attack. Guard additionally caps the first
+ * samples of an attack, without changing the envelope or release time. */
+static volatile uint8_t fx_peak_guard;
+static inline void master_guard_set(unsigned enabled) { fx_peak_guard = !!enabled; }
+
+typedef struct {
+    uint16_t l, r;                    /* Q15 absolute peaks at the stereo master, after soft clipping */
+    uint16_t reduction;               /* greatest linear gain loss since read, Q15 (0 = unity gain) */
+    uint16_t clip;                    /* saturation at the end of the soft-clip table, L bit 0, R bit 1 */
+} master_meter_t;
+static volatile master_meter_t master_meter;
+
+/* Foreground only. Discard one reading when entering the mixer, then
+ * maintain display decay and hold times independently of the audio ISR. */
+static inline master_meter_t master_meter_take(void)
+{
+    fm1_irq_off();
+    master_meter_t m = master_meter;
+    master_meter.l = master_meter.r = master_meter.reduction = 0;
+    fm1_irq_on();
+    m.clip = (m.l == TANH_Q15[256]) | ((m.r == TANH_Q15[256]) << 1);
+    return m;
+}
+#endif
 /* MENU > USB LEVEL FIXED (upstream 1.0.2, #42: record over USB with the speaker turned down): the mix goes to
  * master_out at the full MASTER level, USB audio takes that (audio.c uac_tap), and only then does MASTER scale what
  * the DAC gets (usb_fixed_dac). MASTER (0, the default): MASTER before master_out, as always (USB follows the knob) */
@@ -217,7 +242,7 @@ static inline int32_t spk_bass(int32_t m)
     return fx.sb_hl * 3;
 }
 
-static inline void master_out(int32_t *l, int32_t *r)
+static inline int32_t master_out(int32_t *l, int32_t *r)
 {
     int32_t al, ar, a;
     *l = dc_block(*l, &dc_l, &dce_l);
@@ -237,13 +262,25 @@ static inline void master_out(int32_t *l, int32_t *r)
         lim_env += (a - lim_env) >> 2;
     else if (lim_env > LIM_T)
         lim_env -= ((lim_env - LIM_T) >> 12) + 1;
-    if (lim_env > LIM_T) {
-        int32_t g = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)lim_env);   /* < 32768 */
+    int32_t env = lim_env, reduction = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (fx_peak_guard) {
+        /* Both channels use the same gain. Round the shifted magnitude up
+         * to cover negative samples. LIM_T * 16 / 9 = 32000, before tanh.
+         * Reuse the existing division and leave Classic's detector running. */
+        int32_t floor_env = ((a + 15) >> 4) * 9;
+        if (floor_env > env) env = floor_env;
+    }
+#endif
+    if (env > LIM_T) {
+        int32_t g = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)env);   /* < 32768 */
+        reduction = 32768 - g;
         *l = ((*l >> 4) * g) >> 11;                      /* >> 4 first: |l| may be far above Q15 */
         *r = ((*r >> 4) * g) >> 11;
     }
     *l = softclip(*l);
     *r = softclip(*r);
+    return reduction;
 }
 
 static uint32_t midi_beat_samples;                    /* zero until an external clock has a measured tempo */
@@ -975,6 +1012,33 @@ static __attribute__((noinline)) void dly_side_add(int32_t *l, uint32_t n)
         l[i] += dly_side[i];
 }
 
+static inline void master_block(int32_t *out, uint32_t n)
+{
+    uint32_t i;
+#if FELUCCA_HEADPHONE_AUDIO
+    int32_t left = master_meter.l, right = master_meter.r, reduction = master_meter.reduction;
+#endif
+    for (i = 0; i < n; i++) {
+        int32_t l = mix_l[i], r = mix_r[i];
+#if FELUCCA_HEADPHONE_AUDIO
+        int32_t gr = master_out(&l, &r);
+        int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+        if (al > left) left = al;
+        if (ar > right) right = ar;
+        if (gr > reduction) reduction = gr;
+#else
+        master_out(&l, &r);
+#endif
+        out[2u * i] = l;
+        out[2u * i + 1u] = r;
+    }
+#if FELUCCA_HEADPHONE_AUDIO
+    master_meter.l = (uint16_t)left;
+    master_meter.r = (uint16_t)right;
+    master_meter.reduction = (uint16_t)reduction;
+#endif
+}
+
 static uint32_t comp_was = NTRK;                 /* the COMP source of the last block (NTRK = off) */
 static void mix_block(int32_t *out, uint32_t n)
 {
@@ -1035,11 +1099,6 @@ static void mix_block(int32_t *out, uint32_t n)
         perf_block(mix_l, mix_r, n);                    /* the FX layer's effects (perform.c) */
     if (metro.due | metro.env)
         metro_block(mix_l, mix_r, n, mg);               /* METRO: after the FX layer, at the MASTER level */
-    for (i = 0; i < n; i++) {
-        int32_t l = mix_l[i], r = mix_r[i];
-        master_out(&l, &r);
-        out[2u * i] = l;
-        out[2u * i + 1u] = r;
-    }
+    master_block(out, n);
     AP_MARK(AP_MASTER);
 }
