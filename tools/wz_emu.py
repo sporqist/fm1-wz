@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run the packaged WZ26 panel and SAFE START checks with pinned fm1-emu."""
+"""Check packaged WZ26 or Wi-Fi panel workflows and SAFE START with pinned fm1-emu."""
 import argparse
 import array
 from hashlib import sha256
@@ -45,6 +45,34 @@ NORMAL = (
     },
     "4e14c0b504bc21853a028ae4efa154623e825382050604191cb8b549fd33eaca",
 )
+# Session is the first item on the Wi-Fi panel. Use single detents to
+# separate navigation from the emulator's burst-input timing experiment.
+WIFI_REFERENCE = "a99d9fb84e0ecf09581bb703cc0eb47631499fb058a860c389ed406307e12851"
+WIFI_NORMAL = (
+    11962,
+    "500:pot:512,1400:C4@110,1570:C4^,1700:PLAY,1820:PLAY^,2300:PLAY,2420:PLAY^,2750:HOME,3500:HOME^,"
+    "3700:e0:+1,3840:e0:+1,3980:e0:+1,4120:e0:+1,4450:e2:-1,4850:e0:-1,4990:e0:-1,5130:e0:-1,"
+    "5270:e0:-1,5700:OCTUP,5820:OCTUP^,6200:e0:+1,6340:e0:+1,6480:e0:+1,6620:e0:+1,7060:OCTUP,"
+    "7180:OCTUP^,7720:HOME,7880:HOME^,8280:e6:+1,8800:HOME,8960:HOME^,9420:HOME,10200:HOME^,"
+    "10500:e0:+1,10640:e0:+1,10780:e0:+1,11200:OCTUP,11330:OCTUP^",
+    {
+        "splash": (8, "37e6ca815fd2066d6e19cde235b018d59907235e936fd08ef104d583bae95e82"),
+        "tracks": (80, "200e3197cd156a47be55a4491439178f94a76e94e899e8def6affb5eb80f1585"),
+        "play": (118, "41d8c1306d32efe6023d0535c7783ed775e04e629a72cb2f99dfdf8b593053a4"),
+        "advance": (136, "8364bd7ce4d224b3e1603ad2b790fa6cbc9c093f70364cb98d5fff8b9864a98c"),
+        "menu": (225, "50c357717dbc05316843f3a4ad9f0e6bb7d975af4b08e7a7603873161c2f1052"),
+        "color": (294, "f409bc45d9de2b37095fe61c6816f079dd950122b8979d14a86cbad9e58942e2"),
+        "session": (381, "b14623ff1c8ca3cd4ddde3aff108fc54c4fb61f1a0c3d7e11a6d43d73e6fb68e"),
+        "recovery": (435, "516fb02f23d097506d6c24fd68dca3546a47807978ea167a754429dea9e46eed"),
+        "empty": (465, "19911534aee6ffcd0318a5b23539abf7305e488c2e043566073759819cb17a92"),
+        "back": (506, "bb3e4340eb3f1d48c382ac439e92e810886ecdb0ed0bb5502f130a5e1b8b0ae5"),
+        "sounds": (541, "541cd8881d24dfb994146bc0ade0566aaef2c36b76f116ad4e5160cd4c2d8d85"),
+        "deskmenu": (689, "8bd9b0a0c344b4797c0d859dd1265b9c30c92df2febcd47b2ad180da3e83bd4f"),
+        "mixer": (732, "80a3d497865525a308fea14409ade52d12da735ae1c430482f2967aaef4974e0"),
+    },
+    "84a846ae5186b735cbb3fe64c2e2a46445a4784375cae79790722e8a131751d9",
+)
+
 SAFE = (
     2300, "0:SEQ,1300:SEQ^,1400:PLAY,1500:PLAY^,1600:C4@100,1850:C4^",
     {"safe": (136, "e699947255a51217c72eaa818d6a8d81df0f0e5b5ddd97625355c61a6a695382")},
@@ -137,21 +165,24 @@ def safe_identity(exe, package, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="download pinned emulator if missing")
-    parser.add_argument("--package", type=Path, default=PACKAGE)
+    parser.add_argument("--package", type=Path)
+    parser.add_argument("--wifi", action="store_true", help="exercise the Wi-Fi Session, Recovery, Sounds and Mixer pages")
     parser.add_argument("--observe", action="store_true", help="allow another image and record differences only")
     args = parser.parse_args()
-    package = args.package.resolve(strict=True)
+    default = ROOT / "build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc" if args.wifi else PACKAGE
+    package = (args.package or default).resolve(strict=True)
+    expected = WIFI_REFERENCE if args.wifi else REFERENCE
     digest = sha256(package.read_bytes()).hexdigest()
-    if digest != REFERENCE and not args.observe:
-        sys.exit("Wrong WZ26 reference hash. Use --observe to capture a candidate without certifying it.")
+    if digest != expected and not args.observe:
+        sys.exit("Wrong reference hash. Use --observe to capture another build without certifying it.")
     OUT.mkdir(parents=True, exist_ok=True)
     exe = build(args.fetch)
     folder = Path(tempfile.mkdtemp(dir=OUT, prefix="capture-"))
     print(folder, flush=True)
     runs = {name: capture(exe, package, folder / name, case)
-            for name, case in (("normal", NORMAL), ("safe", SAFE))}
+            for name, case in (("normal", WIFI_NORMAL if args.wifi else NORMAL), ("safe", SAFE))}
     usb = safe_identity(exe, package, folder / "usb")
-    passed = digest == REFERENCE and usb["matches"] and not any(r["differences"] for r in runs.values())
+    passed = digest == expected and usb["matches"] and not any(r["differences"] for r in runs.values())
     status = "observation" if args.observe else ("pass" if passed else "fail")
     report = dict(package_sha256=digest, emulator=REV, mhz=240, status=status, runs=runs, usb=usb)
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
