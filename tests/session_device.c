@@ -226,6 +226,9 @@ void fail_flash(void) { host_fail_at = 0; }
 void cut_flash_after(unsigned calls) { host_fail_at = (int)calls; }
 void allow_flash(void) { host_fail_at = -1; }
 int tempo(void) { return song.g[G_BPM]; }
+#if FELUCCA_HEADPHONE_AUDIO
+int peer_turn(void) { return tempo_delta(&tempo_peer); }
+#endif
 int grids_x(void) { return song.g[G_GX]; }
 int lfo_depth(unsigned k) { return trk[k].p[P_LFO1 + LF_DEPTH]; }
 int pattern_length(unsigned k) { return trk[k].p[P_SLEN]; }

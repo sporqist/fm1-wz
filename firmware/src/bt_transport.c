@@ -8,6 +8,52 @@ static struct {
     uint8_t play, target, sent, serial, ack;
 } ctl;
 
+static void link_control_reset(void)
+{
+    memset(&ctl, 0, sizeof ctl);
+    tempo_out = tempo_peer = (tempo_sweep_t){0};
+}
+
+static void tempo_note(int delta, int remote)
+{
+    if (!delta || bt_fml.role != FML_LEADER || !ws_live() ||
+        (!bt_time_only() && !(ws.mode == WS_SHARE && live.active))) return;
+    tempo_sweep_t *s = remote ? &tempo_peer : &tempo_out;
+    s->delta = (int16_t)clamp(tempo_delta(s) + delta, -999, 999);
+    if (remote && !tempo_visible()) s->delta = 0;
+    s->at = fm1_ms;
+    if (!++s->serial) ++s->serial;
+    if (!remote) bt_fml.next_ping = fm1_ticks();
+}
+
+/* The optional TIME suffix repeats an absolute gesture total. Repeated
+ * beacons repair loss without extending the gesture's lifetime. */
+static unsigned tempo_beacon(uint8_t *p)
+{
+    int d = tempo_delta(&tempo_out);
+    if (!tempo_out.serial || fm1_ms - tempo_out.at >= 1200u) return 5;
+    p[5] = (uint8_t)tempo_out.serial;
+    p[6] = tempo_out.serial >> 8;
+    p[7] = (uint8_t)d;
+    p[8] = (uint16_t)d >> 8;
+    p[9] = (uint8_t)((fm1_ms - tempo_out.at) / 5u);
+    return 10;
+}
+
+static void tempo_receive(const uint8_t *p, uint32_t t)
+{
+    unsigned serial = p[5] | p[6] << 8;
+    int total = (int16_t)(p[7] | p[8] << 8);
+    if (!serial || p[9] >= 240 || total < -999 || total > 999 ||
+        (tempo_peer.serial && (int16_t)(serial - tempo_peer.serial) <= 0) ||
+        (bt_fml.down_n && t - bt_fml.time_rx < FML_PEER_TICKS &&
+         (int32_t)(fml_rd32(p+1) - bt_fml.time_sent) <= 0)) return;
+    tempo_peer.serial = (uint16_t)serial;
+    tempo_peer.at = fm1_ms - p[9] * 5u;
+    tempo_peer.delta = bt_fml.off_ok && tempo_visible() &&
+        (bt_time_only() || (ws.mode == WS_EDIT && replica.ready)) ? (int16_t)total : 0;
+}
+
 static int link_control(int delta)
 {
     if (song.g[G_CLOCK] != CLK_LINK) {
@@ -63,7 +109,7 @@ static void link_receive(const uint8_t *p)
         (!bt_time_only() && !(ws.mode == WS_SHARE && live.active))) return;
     int delta = (int16_t)(p[8] | p[9] << 8);
     if (p[7] > 2 || delta < -200 || delta > 200) return;
-    if (delta && tempo_turn(delta) < 0) return;
+    if (delta && tempo_turn(delta, 1) < 0) return;
     if (p[7] == 2 || (p[7] == 1 && !transport_busy() && !chain_busy() && !bt_fml.pending && !replica.want_start))
         transport_req = p[7];
     ctl.ack = p[6];

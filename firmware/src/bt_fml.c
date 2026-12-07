@@ -187,6 +187,9 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         return;
     }
     fm1_irq_off();
+#if FELUCCA_HEADPHONE_AUDIO
+    if (len == 10 && p[0] == 'T' && bt_fml.role == FML_FOLLOWER) tempo_receive(p, t);
+#endif
     int accepted_state = fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
     if (len >= 3 && p[0] == 'H' && p[1] == 1) {
@@ -223,7 +226,7 @@ static void bt_fml_frame(void)
     if (role != bt_fml.role || ext != bt_fml.ext) {
 #if FELUCCA_HEADPHONE_AUDIO
         bt_offer = BT_NO_OFFER;
-        memset(&ctl, 0, sizeof ctl);
+        link_control_reset();
 #endif
         fm1_irq_off();
         fml_init(&bt_fml, role);
@@ -250,7 +253,7 @@ static void bt_fml_frame(void)
                 bt_fml.announce = 1;
             }
             fm1_irq_on();
-            memset(&ctl, 0, sizeof ctl);
+            link_control_reset();
             bt_offer = bt_fo.len = bt_fo.said = 0;
             if (ws.mode) ui_message("RELINKING");
         }
@@ -259,7 +262,7 @@ static void bt_fml_frame(void)
     if (!ble_fml_ready()) {                          /* (FM-Link's own link, or the device's) */
 #if FELUCCA_HEADPHONE_AUDIO
         align_peer = bt_time_peer = bt_offer = BT_NO_OFFER;
-        memset(&ctl, 0, sizeof ctl);
+        link_control_reset();
 #endif
         bt_fo.len = 0;
         return;
@@ -272,6 +275,7 @@ static void bt_fml_frame(void)
             len = fml_poll(&bt_fml, fm1_ticks(), bt_fo.b);
 #if FELUCCA_HEADPHONE_AUDIO
             if (len == 6 && bt_fo.b[0] == 'P') len = link_ping(bt_fo.b);
+            if (len == 5 && bt_fo.b[0] == 'T') len = tempo_beacon(bt_fo.b);
             if (len == 10 && bt_fo.b[0] == 'Q' && ctl.ack) bt_fo.b[len++] = ctl.ack;
             if (len == 3 && bt_fo.b[0] == 'H') {
                 unsigned flags = (bt_st.r.set & BT_TIME_ONLY) | headphone_radio_has_media() | (align_click << 1);

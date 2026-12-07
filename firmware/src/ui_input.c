@@ -628,12 +628,17 @@ static const char *remote_track_set(uint32_t k, uint32_t id, int32_t v)
 #if FELUCCA_HEADPHONE_AUDIO
 static int link_control(int delta);
 #endif
-static int tempo_turn(int delta)
+static int tempo_turn(int delta, int remote)
 {
-    int bpm = clamp(session_value(LIVE_GLOBAL, 0, G_BPM, song.g[G_BPM]) + delta,
-                    GP[G_BPM].min, GP[G_BPM].max);
+    int previous = session_value(LIVE_GLOBAL, 0, G_BPM, song.g[G_BPM]);
+    int bpm = clamp(previous + delta, GP[G_BPM].min, GP[G_BPM].max);
     int queued = session_control(LIVE_GLOBAL, 0, G_BPM, bpm, 0);
     if (!queued) song.g[G_BPM] = (int16_t)bpm;
+#if FELUCCA_HEADPHONE_AUDIO
+    if (queued >= 0) tempo_note(bpm - previous, remote);
+#else
+    (void)remote;
+#endif
     return queued;
 }
 
@@ -724,7 +729,13 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
         ml_knob(song.sel, (unsigned)(vp-TSEL->p));
         return;
     }
-    if (pg->scope == SC_GLOBAL && id < G_COUNT && session_control(LIVE_GLOBAL, 0, id, v, 0)) return;
+    if (pg->scope == SC_GLOBAL && id < G_COUNT) {
+        int queued = session_control(LIVE_GLOBAL, 0, id, v, 0);
+#if FELUCCA_HEADPHONE_AUDIO
+        if (id == G_BPM && queued >= 0) tempo_note(v - current, 0);
+#endif
+        if (queued) return;
+    }
     *vp = (int16_t)v;
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT) {
         fm1_irq_off();
@@ -1751,7 +1762,7 @@ static void ui_input(void)
         else if (song.g[G_CLOCK])                       /* external clock */
             ui_say("CLK ", N_CLOCK[song.g[G_CLOCK]]);
         else {
-            tempo_turn(accel(EN_SELECT, s, 200));
+            tempo_turn(accel(EN_SELECT, s, 200), 0);
             ui.bpm_t = 40;
         }
     }

@@ -9,6 +9,10 @@ python3 -c 'import PIL, sys; print(sys.version, "Pillow", PIL.__version__); sys.
 "$CC" --version
 python3 tools/build.py --gen-only
 mkdir -p build/host
+"$CC" -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/wz_clock_test.c -o build/host/clock
+build/host/clock
+"$CC" -O2 -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src tests/wz_clock_glue.c -lm -o build/host/clock-glue
+build/host/clock-glue
 "$CC" -O2 -fsanitize=integer-divide-by-zero -fno-sanitize-recover=all \
     -Wno-int-to-pointer-cast -Ibuild/gen -Ifirmware/src \
     tests/usb8_test.c tests/usb8_ref.c -lm -o build/host/usb8

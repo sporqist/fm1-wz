@@ -307,8 +307,11 @@ static void draw_head(void)
 #if FELUCCA_HEADPHONE_AUDIO
     unsigned phones = headphone_radio_has_media();
     sig ^= phones << 31;
+    int sweep = tempo_delta(&tempo_peer);
+    sig ^= (uint32_t)sweep * 2246822519u;
 #else
     unsigned phones = 0;
+    const int sweep = 0;
 #endif
 #if FELUCCA_BLE
     uint32_t link_icon = bt_head_icon();
@@ -323,17 +326,30 @@ static void draw_head(void)
     md_text(4, 3, &MD_ICON, 2, rec == 2u ? "r" : rec ? "a" : song.playing ? "p" : "s", C_BG);
     fmt_int(b, song.g[G_BPM]);
     x = md_bg(18, 3, b);
+    if (sweep) {
+        x += 3;
+        cv_bg(x, 0, 23, 16);
+        uint16_t ink = multicolour ? accents->ok : C_INK;
+        cv_frame(x, 0, 23, 16, ink);
+        md_text(x + 3, 2, &MD_F3, 1, "PEER", ink);
+        b[0] = sweep > 0 ? '+' : '-';
+        fmt_int(b + 1, sweep > 0 ? sweep : -sweep);
+        md_text(x + 3, 9, &MD_F3, 1, b, C_INK);
+        x += 23;
+    }
     if (pfx) {                                        /* FX: an inverted tag after the BPM */
         cv_bg(x + 3, 1, 19, 14);
         md_ink(x + 6, 3, "FX");
         x += 22;
     }
-    if (head_mode(m)) {
-        x = md_bg(x + 6, 3, m);    /* KEYS / STEP REC: before the song's row */
-    } else if (chain.running) {                       /* a song: its row */
-        str_cpy(b, "SONG ", sizeof b);
-        fmt_int(b + 5, (int32_t)chain.row + 1);
-        x = md_bg(x + 6, 3, b);
+    int mode = head_mode(m);
+    if (!mode && chain.running) {
+        str_cpy(m, "SONG ", sizeof m);
+        fmt_int(m + 5, (int32_t)chain.row + 1);
+    }
+    if (mode || chain.running) {
+        x = sweep && x + 6 + md_width(m) > 142
+            ? md_text(x + 4, 5, &MD_F3, 1, m, C_BG) : md_bg(x + 6, 3, m);
     }
     b[0] = 'T';
     b[1] = (char)('1' + song.sel);
@@ -3280,6 +3296,9 @@ static void draw_columns(void)
  * with upstream (the boot sequence up to the fm1_main call) */
 __attribute__((always_inline)) static inline void ui_draw(void)
 {
+#if FELUCCA_HEADPHONE_AUDIO
+    if (!tempo_visible()) tempo_peer.delta = 0;
+#endif
     if (safe_start) {                                 /* safe start: one static screen, drawn again after */
         static uint8_t drawn;                         /* an update session cleared it (main.c sets ui.force) */
         if (!drawn || ui.force) {

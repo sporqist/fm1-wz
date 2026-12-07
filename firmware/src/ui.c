@@ -220,6 +220,20 @@ static int ws_guest_active(void);
 static int ws_split_base(void);
 static int ws_local_track(unsigned track) { return ws_owned(track, ws_guest_active()); }
 static uint8_t ws_peek;
+/* Only accepted panel turns originate gestures. Clock correction, loads and
+ * snapshots can update BPM without implying that a partner turned SELECT. */
+typedef struct { uint32_t at; int16_t delta; uint16_t serial; } tempo_sweep_t;
+static tempo_sweep_t tempo_out, tempo_peer;
+static int tempo_visible(void)
+{
+    return !(safe_start || ui.menu || ui.confirm || ui.mute || ui.tools || name_on() || pl_on());
+}
+static int tempo_delta(tempo_sweep_t *s)
+{
+    if (fm1_ms - s->at >= 1200u) s->delta = 0;
+    return s->delta;
+}
+static void tempo_note(int delta, int remote);
 #endif
 /* KEYS (spec §5): the keys a chromatic keyboard of the selected track on every page but TRACKS and COMP (their step /
  * duck keys); NAME and the menu keep theirs, and FX held takes its keys first (seq.c keyboard_block) */
