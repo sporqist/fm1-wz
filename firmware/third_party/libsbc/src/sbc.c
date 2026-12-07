@@ -1,6 +1,7 @@
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
+ *  Modified by Wanderzirkus: scale signed subband sums by multiplication.
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -612,7 +613,7 @@ static inline void dct4(const int16_t *in, int scale,
     int16_t s12 = (in[1] + in[2]) >> 1, d12 = (in[1] - in[2]) >> 1;
 
     int a0 = ( (s03 - s12 ) * cos8[2] );
-    int b1 = (-(s03 + s12 ) ) << 13;
+    int b1 = (-(s03 + s12 ) ) * 8192;
     int a1 = ( d03*cos8[3] - d12 * cos8[1] );
     int b0 = (-d03*cos8[1] - d12 * cos8[3] );
 
@@ -669,7 +670,7 @@ static inline void dct8(const int16_t *in, int scale,
     int16_t s34 = (in[3] + in[4]) >> 1, d34 = (in[3] - in[4]) >> 1;
 
     int a0 = ( (s07 + s34) - (s25 + s16) ) * cos16[4];
-    int b3 = (-(s07 + s34) - (s25 + s16) ) << 13;
+    int b3 = (-(s07 + s34) - (s25 + s16) ) * 8192;
     int a2 = ( (s07 - s34) * cos16[6] + (s25 - s16) * cos16[2] );
     int b1 = ( (s34 - s07) * cos16[2] + (s25 - s16) * cos16[6] );
     int a1 = ( d07*cos16[5] - d16*cos16[1] + d25*cos16[7] + d34*cos16[3] );

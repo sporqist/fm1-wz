@@ -242,6 +242,6 @@ python3 tests/session_replica_test.py
 python3 tests/session_split_test.py
 ```
 
-The stereo encoder uses Google’s Apache-2.0 SBC implementation at commit `6e505650145c9973d08a0bdd5e5f5e1914305e40`. Its source and licence are included under `firmware/third_party/libsbc`. [Google SBC](https://github.com/google/libsbc)
+The stereo encoder uses Google’s Apache-2.0 SBC implementation at commit `6e505650145c9973d08a0bdd5e5f5e1914305e40`. The local encoder scales signed subband sums by multiplication to avoid undefined shifts. Its source and licence are included under `firmware/third_party/libsbc`. [Google SBC](https://github.com/google/libsbc)
 
 The sequencer and FM-Link are from DEADACTIVE’s Hortator, derived from Hügelton Instruments’ Felucca. The seal comes from Wanderzirkus’s published 192-pixel artwork. The 32 × 18 pixel WZ mark uses the W and Z from the official Palapa Linear specimen, identified with Wanderzirkus’s alphabet key. The firmware embeds both marks as bitmaps. [Hortator](https://github.com/DeadActive/Hortator) · [Original seal](https://assets.wanderzirkus.net/a/2026-12-02_Signatur/wanderzirkus-logo-192px.png) · [Palapa Linear specimen](https://shop.wanderzirkus.net/wp-content/uploads/sites/2/2020/03/palapalinear_01-684x684.jpg) · [Palapa alphabet](https://wanderzirkus.net/portfolio/palapa-fusion/)

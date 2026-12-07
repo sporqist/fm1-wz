@@ -19,7 +19,7 @@ def compile_pair(folder):
     lib = folder / "local.so"
     subprocess.run(["python3", "tools/pack_factory_samples.py", "build/gen/felucca_samples.h",
                     folder / "felucca_samples.h"], check=True, cwd=ROOT)
-    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic", "-Wno-int-to-pointer-cast",
+    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic", "-Wno-int-to-pointer-cast",
                     "-DSESSION_WIRE_CLOCK", "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1",
                     "-I" + str(folder), "-Ibuild/gen", "-Ifirmware/src", "tests/session_device.c", "-o", lib,
                     "-lm"], check=True, cwd=ROOT)

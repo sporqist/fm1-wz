@@ -2,7 +2,7 @@
 
 **Goal.** Make WZ26 and its Wi-Fi successor reproducible, then find out which open tools and radio components can improve the FM-1. Stage 0 owns the experiments. [Stage 1](WZ-STAGE-1.md) ships the instrument. See the [full roadmap](WZ-ROADMAP.md).
 
-**Status on 7 December 2026.** Planned. The inventory below records the initial audit. All experiments are in scope, including the ones that may turn out to be impractical. Keep the vendor build working alongside every candidate. A smaller binary alone cannot justify a change that makes a drum hit late or makes recovery unreliable.
+**Status on 7 December 2026.** In progress. See the [living checklist and results](WZ-PROGRESS.md). The inventory below records the initial audit. All experiments are in scope, including the ones that may turn out to be impractical. Keep the vendor build working alongside every candidate. A smaller binary alone cannot justify a change that makes a drum hit late or makes recovery unreliable.
 
 ## 1. Recover and lock the inputs
 

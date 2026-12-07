@@ -3,7 +3,8 @@
 """Build the common eight-track FM-1 firmware with FM-Link and local A2DP.
 
 Run on Linux after a normal FELUCCA_BLE build. The included Google SBC
-sources are pinned to 6e505650145c9973d08a0bdd5e5f5e1914305e40.
+sources are based on 6e505650145c9973d08a0bdd5e5f5e1914305e40
+with the local signed subband scaling fix included in the pins.
 The host test also writes the local encoder's output to the build folder.
 """
 import argparse
@@ -30,7 +31,7 @@ PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
     "src/bits.h": "8786c84e45c8eb61ec2ee8982fb3b3c4b73f6337ff95e5e3690c6bdadb7815ce",
     "src/bits.c": "ae160429162aa0db88700380da030b943da48259b3ee31057abf9840fbc12b24",
-    "src/sbc.c": "1e105f5d9366256a93225342a013b64bfc886067902ccf7ff852ec9bb42433ae",
+    "src/sbc.c": "09492a320a6ad230e2584834710dcaf86a2b7cd4b30b3390f66be00f3dc3d460",
 }
 
 

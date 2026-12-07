@@ -1,0 +1,34 @@
+# Wanderzirkus delivery checklist
+
+The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a computer from physical FM-1 results. Stage 2 is outside the current work.
+
+## Stage 0 · 7 December 2026
+
+- [ ] Import the cloud Wi-Fi source, research and Firmware Room. Review provenance and credentials before integration.
+- [ ] Reproduce WZ26 twice from clean checkouts. Verify application, loader and installer hashes. Resolve the separate upstream source and stack checks.
+- [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
+- [ ] Verify the hosted CI run, native Windows tools, incremental builds, package emulator and signed build reports.
+- [ ] C1–C4. Compare target LLVM, AC79 SDK 1.2.14, open binary tools and deterministic output.
+- [ ] O1–O3. Measure selective LTO, profile-guided optimization and DSP kernels.
+- [ ] R1–R3. Compare independent radios, scheduling and Ableton Link.
+- [ ] M1–M3. Model RAM, alternative flash layouts and recovery after interrupted wireless updates.
+- [ ] Qualify candidates on a physical pair after consent. Record fallback choices and the [Stage 1 handoff](WZ-STAGE-0.md#handoff-to-stage-1).
+
+### Host evidence
+
+Run from a clean Linux checkout with Python 3, Pillow and the chosen host compiler. No SDK, private recordings or connected device is needed.
+
+```sh
+CC=gcc sh tools/wz_host_checks.sh
+CC=clang SANITIZE=1 sh tools/wz_host_checks.sh
+```
+
+GCC 14.2 and Clang 19.1.7 passed audio, paired playback, recovery, Split, Shared and Time Sync tests on WSL. The initial Clang UndefinedBehaviorSanitizer run caught signed left shifts of negative samples in the DC blocker and SBC encoder. The corrected audio fixture passed AddressSanitizer and UndefinedBehaviorSanitizer. Both compilers produced the same 44,544-byte SBC capture before and after the fix, including the sanitized run. The script checks its SHA-256. This covers the test mix, not every possible input or real headset delivery.
+
+## Stage 1 · Pending engineering handoff
+
+- [ ] Shared project semantics, Wi-Fi sessions, clock, recovery and dual-headset playback.
+- [ ] Session, pairing, monitoring and sound browser flows, tempo feedback, mixer and track handover.
+- [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
+- [ ] Wireless installation subject to demonstrated recovery. Preserve USB rescue.
+- [ ] Two-player hardware qualification, listening tests and release documentation.

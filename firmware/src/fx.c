@@ -177,8 +177,8 @@ static struct { uint32_t ph, inc, due, adv; int32_t env; uint8_t bar; } metro;
  * constant offset of up to +-31 stayed at the output after silence.) */
 static inline int32_t dc_block(int32_t x, int32_t *dc, int32_t *err)
 {
-    int32_t e = (x << 6) - *dc + *err, d = e >> 12;
-    *err = e - (d << 12);
+    int32_t e = (int32_t)((uint32_t)x << 6) - *dc + *err, d = e >> 12;
+    *err = e & 4095;
     *dc += d;
     return x - ((*dc + 32) >> 6);
 }
@@ -187,7 +187,7 @@ static int32_t lce[4];
 static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)   /* x minus its one-pole low-pass */
 {
     int32_t e = x - *lc + *err, d = e >> sh;
-    *err = e - (d << sh);
+    *err = e & ((1 << sh) - 1);
     *lc += d;
     return x - *lc;
 }
