@@ -142,7 +142,10 @@ def run(folder, library, follower_library=None, neon=False, transfer=None):
     lost_ack = take(leader)
     assert lost_ack and leader.knob(3) == 35
     pump(12)
-    assert leader.knob(3) == 35 and guest.knob(3) == guest_original
+    # On Wi-Fi the checked track has arrived during these retry frames.
+    # The Classic link is still transferring the earlier parts.
+    wide = hasattr(leader, "core_wifi_code") and hasattr(guest, "core_wifi_code")
+    assert leader.knob(3) == 35 and guest.knob(3) == (35 if wide else guest_original)
     assert (leader.track(), leader.page()) == leader_cursor
     print("ok  Independent sound menu on track 4; lost acknowledgement applies one turn")
 

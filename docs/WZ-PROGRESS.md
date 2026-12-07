@@ -45,7 +45,10 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] [Share drawing helpers and optimize constant bounds](experiments/ui-space.md). Recover 4,192 bytes in the Wi-Fi build. All 898 integrated LCD fixtures matched.
 - [x] [Reject stale transport and duplicate clock samples](experiments/clock.md). The simulated counter boundary case now holds within 1.007 ms. Physical output skew remains unmeasured.
 - [x] Add the signed PEER tempo badge. Verify guest requests, lost receipts, host changes, menu suppression, expiry and rollover on the host computer. The optional TIME extension leaves the five-byte clock prefix intact.
-- [ ] Accelerate project and position transfer. Verify accepted revisions, conflict handling, clock, recovery and dual-headset playback.
+- [x] [Accelerate project and position transfer](experiments/bulk.md). The integrated simulation with loss joined in 875 ms and revalidated in 963 ms. A missing 66,049-byte sample with damage took 9.98 s to join.
+- [x] [Negotiate track handover and presence](experiments/handover.md). Test delayed and duplicate operations, competing offers and return after link loss with both software peers.
+- [x] [Measure the stereo bus and add optional peak protection](experiments/master.md). The default Classic render remains bit-exact. Test the mixer and routing controls separately.
+- [ ] Verify accepted revisions, conflict handling, clock, recovery and dual-headset playback together on real instruments.
 - [ ] Session, pairing, monitoring and sound browser flows, tempo feedback, mixer and track handover.
 - [ ] Project browser, power-loss recovery, display settings, sound transitions and release packaging.
 - [ ] Wireless installation subject to demonstrated recovery. Preserve USB rescue.

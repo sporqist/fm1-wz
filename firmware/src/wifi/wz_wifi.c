@@ -66,7 +66,8 @@ static void receive_udp(void *ctx, int64_t at, uint32_t src, uint16_t sport, uin
     if (src != peer_ip() || dst != net.ip || sport != PORT || dport != PORT || !n) return;
     if (p[0] == 0 && n == 1) last_rx = core_ms();
     if ((p[0] == 1 && n > 1 && n <= 21) ||
-        (p[0] == 3 && n > 9 && n <= 9 + WZ_FILE_BYTES && p[1] == WZ_FILE_REPLY)) {
+        (p[0] == 3 && n > 9 && n <= 9 + WZ_FILE_BYTES &&
+         (p[1] == WZ_FILE_REPLY || (p[1] == WZ_REPLICA_REPLY && (p[2] & WZ_BULK))))) {
         last_rx = core_ms();
         core_fml_rx(p + 1, n - 1, fm1_ticks());
     }

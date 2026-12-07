@@ -8,6 +8,85 @@ enum { RP_BYTES = 8, RP_VERSION = 3 };
 enum { RP_WIDE = 0x80, RP_SPARSE = 0x40, RP_WIDE_BYTES = 11, RP_SPARSE_BYTES = 16 };
 /* A legacy host ignores the offset in a QUERY. GET offsets stay unchanged. */
 #define RP_WIDE_QUERY 0x31575052u
+#if WZ_WIFI_SESSION
+#include "wifi/wz_wifi.h"
+/* A QUERY proposes a wider format. Only a matching INFO opts this part in.
+ * An older Host ignores the magic and responds with its normal INFO. */
+#define RP_BULK_QUERY 0x32575052u
+enum { RP_BULK_FORMAT = 3, RP_PART_MASK = 0x1f, RP_PACKED = 0x20, RP_EXPAND = 2048 };
+_Static_assert((int)RP_DATA == (int)WZ_REPLICA_REPLY && RP_PARTS <= (int)RP_PART_MASK, "bulk header");
+
+static unsigned rp_bulk_size(unsigned part, unsigned at, unsigned left)
+{
+    /* A single service turn can commit at most one sample flash page. */
+    unsigned n = left < WZ_FILE_BYTES ? left : WZ_FILE_BYTES;
+    unsigned page = 256u - (at & 255u);
+    return part >= RP_SAMPLE && part < RP_PROJECT && n > page ? page : n;
+}
+
+/* One presence mask and up to eight nonzero bytes per group. Zero masks
+ * carry a run of 1..256 empty groups. Keep samples raw and never walk
+ * more than 2 KiB per service pass, even on an empty lock bank. */
+static __attribute__((noinline)) void rp_bulk_send(uint8_t *header, unsigned part, unsigned at,
+                                                   const uint8_t *src, unsigned left)
+{
+    unsigned raw = rp_bulk_size(part, at, left);
+    if ((part < RP_SAMPLE || part >= RP_PROJECT) && left > WZ_FILE_BYTES) {
+        uint8_t packed[WZ_FILE_BYTES];
+        unsigned len = 2, used = 0, run = 0;
+        while (used < left && used < RP_EXPAND && len + 9 <= WZ_FILE_BYTES) {
+            unsigned mask = 0, pos = len++;
+            for (unsigned i = 0; i < 8 && used < left; ++i, ++used) {
+                if (!src[used]) continue;
+                mask |= 1u << i;
+                packed[len++] = src[used];
+            }
+            if (!mask && run) {
+                ++packed[run];
+                --len;
+            } else {
+                packed[pos] = (uint8_t)mask;
+                run = mask ? 0 : len;
+                if (!mask) packed[len++] = 0;
+            }
+        }
+        if (used > raw) {
+            header[1] |= RP_PACKED;
+            packed[0] = (uint8_t)used;
+            packed[1] = (uint8_t)(used >> 8);
+            wz_wifi_file_send(header, packed, len);
+            return;
+        }
+    }
+    wz_wifi_file_send(header, src, raw);
+}
+
+static unsigned rp_bulk_unpack(const uint8_t *p, unsigned n, uint8_t *dst, unsigned left)
+{
+    if (n < 3 || n > WZ_FILE_BYTES) return 0;
+    unsigned count = p[0] | (unsigned)p[1] << 8, i = 2, used = 0;
+    if (count <= WZ_FILE_BYTES || count > RP_EXPAND || count > left) return 0;
+    while (used < count) {
+        if (i >= n) return 0;
+        unsigned mask = p[i++];
+        if (!mask) {
+            if (i >= n) return 0;
+            unsigned zeros = 8u * (1u + p[i++]);
+            if (zeros > count - used + 7u) return 0;
+            if (zeros > count - used) zeros = count - used;
+            memset(dst + used, 0, zeros);
+            used += zeros;
+            continue;
+        }
+        for (unsigned bit = 0; bit < 8 && used < count; ++bit, ++used, mask >>= 1) {
+            if ((mask & 1) && i >= n) return 0;
+            dst[used] = mask & 1 ? p[i++] : 0;
+        }
+        if (mask) return 0;
+    }
+    return i == n ? count : 0;
+}
+#endif
 typedef struct {
     int16_t p[P_COUNT];
     step_t step[NSTEP];
@@ -216,7 +295,13 @@ static void rp_next(void)
     if (!replica.ready) replica.ready = rp_home.known == (1u << RP_PARTS) - 1u;
     if (replica.ready && replica.cue_loaded == 3)
         replica.manifest = proj_hash(rp_home.hash, sizeof rp_home.hash) ^ replica.cue_serial;
-    if (replica.part == RP_SAMPLE && replica.ready && bt_fml.off_ok && bt_fml.l_playing &&
+    /* A fast Wi-Fi transfer can complete before the final clock probe.
+     * Reserve the position request now instead of missing a whole survey. */
+    int clock_ready = bt_fml.off_ok;
+#if WZ_WIFI_SESSION
+    clock_ready |= replica.valid == RP_BULK_FORMAT;
+#endif
+    if (replica.part == RP_SAMPLE && replica.ready && clock_ready && bt_fml.l_playing &&
         !song.playing && !bt_fml.l_fresh && !replica.cue_serial)
         replica.part = RP_PARTS;
     replica.fetching = replica.blocked = 0;
@@ -231,6 +316,9 @@ static void rp_join_frame(void)
     if (replica.resume) return; /* the audio IRQ owns rp_buf until it consumes the snapshot */
     if (replica.part == RP_PARTS && (!bt_fml.l_playing || song.playing || fm1_ms - replica.peer_seen > 2000u))
         rp_next();
+#if WZ_WIFI_SESSION
+    if (replica.part == RP_PARTS && !bt_fml.off_ok) return;
+#endif
     if (replica.peer_seen && fm1_ms - replica.peer_seen > 4500u) {
         ws_mode(WS_OFF);
         return;
@@ -240,10 +328,16 @@ static void rp_join_frame(void)
         replica.offset = 0;
         ++replica.cookie;
     }
-    if (ws.mode != WS_EDIT || fm1_ms - replica.sent < (replica.blocked ? 1000u : 100u)) return;
+    unsigned retry = 100u;
+    uint32_t query = RP_WIDE_QUERY;
+#if WZ_WIFI_SESSION
+    if (replica.valid != 1) query = RP_BULK_QUERY;
+    if (replica.valid != 1 && (replica.fetching || !replica.ready || replica.part == RP_PARTS)) retry = 24u;
+#endif
+    if (ws.mode != WS_EDIT || fm1_ms - replica.sent < (replica.blocked ? 1000u : retry)) return;
     uint8_t q[20] = {replica.fetching ? RP_GET : RP_QUERY, replica.part};
     fml_wr32(q + 2, replica.cookie);
-    fml_wr32(q + 6, replica.fetching ? replica.offset : RP_WIDE_QUERY);
+    fml_wr32(q + 6, replica.fetching ? replica.offset : query);
     q[10] = RP_VERSION;
     fml_wr32(q+11, live.epoch);
     q[15] = replica.ready && bt_fml.off_ok;
@@ -657,12 +751,17 @@ static unsigned rp_wide_write(uint8_t *out, const uint8_t *src, unsigned limit)
 static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t cookie)
 {
     if (ws.mode != WS_EDIT || part != replica.part || cookie != replica.cookie) return;
-    if (p[0] == RP_INFO || p[0] == RP_DATA) replica.peer_seen = fm1_ms;
     if (p[0] == RP_INFO && n == 20 && p[14] == RP_VERSION && !replica.fetching) {
+        unsigned kind = p[19];
+#if WZ_WIFI_SESSION
+        replica.valid = kind & WZ_BULK ? RP_BULK_FORMAT : 1;
+        kind &= ~WZ_BULK;
+#endif
+        replica.peer_seen = fm1_ms;
         uint32_t serial = fml_rd32(p+15);
-        if (serial != replica.cue_serial || p[19] != replica.cue_kind) {
+        if (serial != replica.cue_serial || kind != replica.cue_kind) {
             replica.cue_serial = serial;
-            replica.cue_kind = p[19];
+            replica.cue_kind = (uint8_t)kind;
             replica.cue_loaded = 0;
             replica.cue_armed = 0;
             cue.q_slot = cue.q_var = cue.now = 0;
@@ -706,11 +805,29 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         replica.heard = fm1_ms;
         replica.fetching = 1;
         replica.sent = fm1_ms - 100u;
-    } else if (p[0] == RP_DATA && n >= 10 && n <= 20 && replica.fetching) {
+    } else if (p[0] == RP_DATA && replica.fetching) {
         uint8_t unpacked[RP_SPARSE_BYTES];
         unsigned count;
         const uint8_t *src = 0;
-        if (p[8] & RP_WIDE) {
+#if WZ_WIFI_SESSION
+        if (replica.valid == RP_BULK_FORMAT) {
+            if (!(p[1] & WZ_BULK) || n < 9 || n > 8 + WZ_FILE_BYTES) return;
+            unsigned at = p[6] | (unsigned)p[7] << 8 | (unsigned)(p[1] & 0x40) << 10;
+            if (at != replica.offset) return;
+            unsigned left = replica.length - at;
+            if (p[1] & RP_PACKED) {
+                if (part >= RP_SAMPLE && part < RP_PROJECT) return;
+                count = rp_bulk_unpack(p + 8, n - 8, (uint8_t *)&rp_buf + at, left);
+            } else {
+                src = p + 8;
+                count = n - 8;
+                if (count != rp_bulk_size(part, at, left)) return;
+            }
+        } else if (p[1] & WZ_BULK) return;
+        else
+#endif
+        if (n < 10 || n > 20) return;
+        else if (p[8] & RP_WIDE) {
             unsigned at = p[6] | (unsigned)p[7] << 8 | (unsigned)(p[8] & 0x3f) << 16;
             if (at != replica.offset) return;
             if (p[8] & RP_SPARSE) {
@@ -728,7 +845,7 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
             else if (n != 12 || p[11]) return;
         }
         if (!count || count > replica.length - replica.offset) return;
-        replica.heard = fm1_ms;
+        replica.peer_seen = replica.heard = fm1_ms;
         if (part >= RP_SAMPLE && part < RP_PROJECT) {
             if (!rp_sample_piece(replica.dest, src, count)) {
                 replica.blocked = 3;
@@ -737,7 +854,13 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
                 replica.offset = 0;
                 return;
             }
-        } else {
+        }
+#if WZ_WIFI_SESSION
+        else if (!(p[1] & RP_PACKED))
+#else
+        else
+#endif
+        {
             uint8_t *dst = (uint8_t *)&rp_buf + replica.offset;
             if (src) memcpy(dst, src, count);
             else memset(dst, 0, count);
@@ -832,6 +955,13 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
 static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t cookie)
 {
     if (ws.mode != WS_SHARE || n != 20 || !cookie || p[10] != RP_VERSION || !fml_rd32(p+11)) return;
+#if WZ_WIFI_SESSION
+    /* An old or reordered GET must never change the live edit epoch. */
+    if (p[0] != RP_QUERY && (p[0] != RP_GET || cookie != replica.cookie || replica.part != part ||
+                            !replica.valid || fml_rd32(p+11) != live.epoch)) return;
+    if (p[0] == RP_QUERY && live.epoch == fml_rd32(p+11) && replica.cookie &&
+        (int32_t)(cookie - replica.cookie) < 0) return;
+#endif
     if (fml_rd32(p+11) != live.epoch) live_reset(fml_rd32(p+11));
     live.heard = fm1_ms;
     live.active = p[15] == 1;
@@ -868,6 +998,12 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         uint32_t serial = song.playing && (cue.q_slot || cue.q_var) ? session_cue_stamp : 0;
         fml_wr32(out+15, serial);
         out[19] = serial ? cue.stg | (cue.now ? 8 : 0) | (cue.q_slot ? 16 : 0) : 0;
+#if WZ_WIFI_SESSION
+        if (fml_rd32(p+6) == RP_BULK_QUERY) {
+            replica.valid = RP_BULK_FORMAT;
+            out[19] |= WZ_BULK;
+        }
+#endif
         ble_fml_send(out, sizeof out);
     } else if (p[0] == RP_GET && replica.valid && cookie == replica.cookie && replica.part == part) {
         unsigned at = fml_rd32(p+6);
@@ -875,6 +1011,18 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         if ((part >= RP_SAMPLE && part < RP_PROJECT) && smp_user_gen != replica.sample_gen) return;
         const uint8_t *src = ((part >= RP_SAMPLE && part < RP_PROJECT) ? smp_user_xip(part-RP_SAMPLE) : (const uint8_t *)&rp_buf) + at;
         unsigned limit = replica.length - at, zeros = 0;
+#if WZ_WIFI_SESSION
+        if (replica.valid == RP_BULK_FORMAT) {
+            /* Marker, high offset bit for the 80 KiB sample slot, packing flag and part. */
+            if (at >= 1u << 17) return;
+            out[0] = RP_DATA;
+            out[1] |= WZ_BULK | (at >> 16 << 6);
+            out[6] = (uint8_t)at;
+            out[7] = (uint8_t)(at >> 8);
+            rp_bulk_send(out, part, at, src, limit);
+            return;
+        }
+#endif
         while (zeros < 255 && zeros < limit && !src[zeros]) ++zeros;
         out[0] = RP_DATA;
         fml_wr32(out+6, at);
@@ -900,8 +1048,12 @@ static void replica_rx(const uint8_t *p, unsigned n)
         live_receive(p, n);
         return;
     }
-    if (n < 6 || !ws_live() || p[1] > RP_PARTS) return;
+    if (n < 6 || !ws_live()) return;
     unsigned part = p[1];
+#if WZ_WIFI_SESSION
+    if (p[0] == RP_DATA && (part & WZ_BULK)) part &= RP_PART_MASK;
+#endif
+    if (part > RP_PARTS) return;
     uint32_t cookie = fml_rd32(p + 2);
     if (ws.mode == WS_EDIT) rp_join_rx(p, n, part, cookie);
     else if (ws.mode == WS_SHARE) rp_host_rx(p, n, part, cookie);
