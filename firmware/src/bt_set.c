@@ -52,6 +52,11 @@ static struct {
 /* SDK remote database: two sets of ten 32-byte records and one global
  * record. The original settings record and its CRC keep their exact layout.
  * The extension fits in each settings sector and shares its magic-last commit. */
+#if WZ_WIFI_SESSION
+/* Separate CRC and offset preserve existing headphone bonds and settings. */
+static struct { uint8_t code[8]; uint32_t crc; } wifi_bond;
+_Static_assert(sizeof(bt_st_rec_t) <= 320 && 320 + sizeof wifi_bond <= 512, "Wi-Fi bond offset");
+#endif
 #define PHONE_DB_OFFSET 512u
 static struct {
     uint8_t record[21][32];
@@ -62,6 +67,11 @@ _Static_assert(PHONE_DB_OFFSET + sizeof phone_db <= 4096u, "Bluetooth settings s
 #if FELUCCA_FLASH
 static void phone_db_load(uint32_t base)
 {
+#if WZ_WIFI_SESSION
+    if (st_read(base + 320, &wifi_bond, sizeof wifi_bond) ||
+        wifi_bond.crc != st_crc32(wifi_bond.code, sizeof wifi_bond.code))
+        memset(&wifi_bond, 0, sizeof wifi_bond);
+#endif
     if (st_read(base + PHONE_DB_OFFSET, &phone_db, sizeof phone_db) ||
         phone_db.crc != st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc))
         memset(&phone_db, 0, sizeof phone_db);
@@ -70,6 +80,12 @@ static int phone_db_save(uint32_t base)
 {
     uint8_t check[256];
     const uint8_t *p = (const uint8_t *)&phone_db;
+#if WZ_WIFI_SESSION
+    wifi_bond.crc = st_crc32(wifi_bond.code, sizeof wifi_bond.code);
+    if (st_prog(base + 320, &wifi_bond, sizeof wifi_bond) ||
+        st_read(base + 320, check, sizeof wifi_bond) || memcmp(check, &wifi_bond, sizeof wifi_bond))
+        return -1;
+#endif
     phone_db.crc = st_crc32(&phone_db, sizeof phone_db - sizeof phone_db.crc);
     for (unsigned i = 0; i < sizeof phone_db; i += sizeof check) {
         unsigned n = sizeof phone_db - i < sizeof check ? sizeof phone_db - i : sizeof check;

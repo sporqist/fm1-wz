@@ -80,6 +80,8 @@ def tc(tool, *args):
                "-v", f"{toolchain()}:/opt/jieli:ro", "-w", "/work", DOCKER_IMAGE, f"/opt/jieli/{tool}", *rel]
     else:
         cmd = [str(toolchain() / tool), *rel]
+        if tool == "pi32v2/bin/clang" and "-c" in rel and os.environ.get("WZ_CCACHE"):
+            cmd = [os.environ["WZ_CCACHE"], "compiler_check=content", *cmd]
     for _ in range(5):              # Docker's amd64 emulation now and then refuses to start a tool: again
         r = subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
         if not (r.returncode and use_docker() and "exec format error" in r.stdout + r.stderr):
@@ -195,6 +197,12 @@ def loader_pin():
 
 # ---- app
 
+def startup_commands():
+    return [("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
+           ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
+           ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o")]
+
+
 def build_app():
     # the app without global merging (user decision 2026-10-06): which small statics the compiler merges depends on
     # the whole program, so the same frozen code would address its data differently here and in the frozen
@@ -215,9 +223,7 @@ def build_app():
         flags.append(f"-DBLE_CONSOLE={os.environ['BLE_CONSOLE']}")         # unit and the BLE unit agree; default 1)
     flags.append(f'-DFELUCCA_ID="{PRODUCT}"')
     flags.append(f'-DFELUCCA_VERSION="{VERSION or drum_version.firmware_string(drum_version.read())}"')
-    asm = [("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
-           ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
-           ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o")]
+    asm = startup_commands()
     cfg_objs = []
     if ble:
         global SDK_MOUNT

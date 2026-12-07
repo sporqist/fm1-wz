@@ -16,8 +16,20 @@ int ble_midi_send(const uint8_t *m, uint32_t n)
     return 0;
 }
 uint32_t ble_midi_room(void) { return 0; }
-static uint8_t outgoing[20];
 static unsigned length;
+#if WZ_WIFI_SESSION
+static uint8_t outgoing[200];
+int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
+{
+    if (length || !size || size > 192) return 0;
+    memcpy(outgoing, header, 8);
+    memcpy(outgoing + 8, data, size);
+    length = size + 8;
+    return 1;
+}
+#else
+static uint8_t outgoing[20];
+#endif
 int ble_fml_send(const uint8_t *p, uint32_t n)
 {
     if (length || n > sizeof outgoing)

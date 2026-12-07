@@ -45,3 +45,7 @@ void headphone_radio_select(int direction, int press) { (void)direction; (void)p
 const char *headphone_radio_label(void) { return "OFF"; }
 int headphone_radio_volume(int direction) { (void)direction; return -2; }
 #endif
+
+/* Target image comparison links the Wi-Fi core against an empty radio. */
+int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
+{ (void)header; (void)data; (void)size; return 0; }

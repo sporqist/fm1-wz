@@ -1,0 +1,1 @@
+The WPA2 and IPv4 sources come from charlesvestal/fm1-base at 12f0a0d5aed45fa0a80f8c748b81db2cfa79279c. The MAC and coexistence headers come from its bsp at 7a9d4da25e966b7635b6282f6da87025a4568e7e. Per-file SPDX identifiers describe the licenses. Local changes support the simulated MAC and validate IPv4 and UDP packet lengths.

@@ -35,7 +35,11 @@ typedef union {
     lk_bank_t locks;
     struct { smp_user_hdr_t header; uint8_t page[256]; } sample;
 } rp_object_t;
+#if WZ_WIFI_SESSION
+static rp_object_t rp_buf __attribute__((section(".pool.replica")));
+#else
 static rp_object_t rp_buf __attribute__((section(".bss.replica")));
+#endif
 static struct {
     uint32_t cookie, hash, length, offset, sent, heard, sample_gen;
     uint8_t part, fetching, valid, ready, blocked, dest, song_start;

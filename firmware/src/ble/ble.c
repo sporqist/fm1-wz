@@ -85,6 +85,9 @@ int ble_started(void) { return ble_on; }
  * priority 2, attached at 2 (ble_port.c request_irq) */
 
 #include "ble/ble_gatt.c"                      /* the device role's GATT table and advertising data */
+#if WZ_WIFI_SESSION
+#include "wifi/wz_wifi.h"
+#endif
 #include "ble/ble_central.c"
 #if FELUCCA_HEADPHONE_AUDIO
 static uint32_t media_serviced;
@@ -181,6 +184,10 @@ void ble_service(void)                             /* the main loop (ed_service)
     ble_diag.alloc_fails = ble_os_alloc_fails();
 #endif
     ble_tick();                                    /* the start's deadline */
+#if WZ_WIFI_SESSION
+    role_now = role_want;
+    wz_wifi_service(st == BLE_IDLE && want, role_now);
+#else
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the
                                                     * MIDI link up / down to the core */
 #if !FELUCCA_HEADPHONE_AUDIO
@@ -192,6 +199,7 @@ void ble_service(void)                             /* the main loop (ed_service)
     for (; fq_t != fq_h; fq_t++)                   /* FM-Link in, with the tick each came at (the same while linked) */
         if (ble_fml_ready())
             core_fml_rx(fq[fq_t & 15u].b, fq[fq_t & 15u].len, fq[fq_t & 15u].t);
+#endif /* WZ_WIFI_SESSION */
 #if FELUCCA_HEADPHONE_AUDIO
     WZ_BT_MARK(WZ_BT_CORE);
 #endif

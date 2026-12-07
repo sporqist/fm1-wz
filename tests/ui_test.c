@@ -9127,7 +9127,7 @@ static void test_model_list_order(void)
         "BDTRX", "SDTRX", "TMTRX", "CGTRX", "CPTRX", "RSTRX", "CBTRX", "CHTRX", "OHTRX", "CYTRX", "SHTRX", "CLTRX",
         "B2TRX", "BDEFM", "SDEFM", "TMEFM", "CPEFM", "RSEFM", "CBEFM", "HHEFM", "CYEFM",
         "BOOM", "PUNCH", "SNAP", "CRACK", "METAL", "HISS", "SKIN", "FM", "ACID", "SAMPL",
-        "K808", "K909", "S808", "S909", "C808", "C909", "HATC", "HATO", "CYMB", "COWB", "TOM", "CONGA", "RIM", "CLAVE"};
+        "K808", "K909", "S808", "S909", "C808", "C909", "HATC", "HATO", "CYMB", "COWB", "TOM", "CONGA", "RIM", "CLAVE", "LAYER"};
     uint32_t i, ok = 1, okb = 1, okp = 1;
     ui_host_init();
     song.sel = 0;
@@ -9143,11 +9143,11 @@ static void test_model_list_order(void)
         model_step(-1);
         okb &= str_eq(N_MODEL[TSEL->p[P_MODEL]], WANT[i]);
     }
-    check("MODEL list: MD (BDTRX .. CYEFM), MODERN (BOOM .. SAMPL), CLASSIC (K808 .. CLAVE), CLAVE wraps to BDTRX", ok);
-    check("MODEL list: the same order backwards (BDTRX back to CLAVE)", okb);
+    check("MODEL list: MD (BDTRX .. CYEFM), MODERN (BOOM .. SAMPL), CLASSIC (K808 .. CLAVE), LAYER wraps to BDTRX", ok);
+    check("MODEL list: the same order backwards (BDTRX back to LAYER)", okb);
     check("MODEL list: each voice on its first preset, not edited", okp);
     check("models keep their numbers (projects store them): K808 0, ACID 23, BDTRX 24, CYEFM 44",
-          DM_K808 == 0 && DM_ACID == 23 && DM_KTRX == 24 && DM_CYEFM == 44 && NMODELS == 45);
+          DM_K808 == 0 && DM_ACID == 23 && DM_KTRX == 24 && DM_CYEFM == 44 && DM_LAYER == 45 && NMODELS == 46);
 }
 
 /* the renamed engines (owner, fixes 9): the MODEL message, the engine view's title (DMODELS' name) and N_MODEL agree,
@@ -9200,12 +9200,12 @@ static int graph_has_text(const char *s)
 }
 
 /* owner 2026-10-22: the engine view shows the model's place in the MODEL knob's list (MD -> MODERN -> CLASSIC),
- * "#NN/45" (the list's length), not its number in the enum; every model, CHOKE and LAYER on, ACID's ENVMD line at
+ * "#NN/46" (the list's length), not its number in the enum; every model, CHOKE and LAYER on, ACID's ENVMD line at
  * its leftmost: the number whole, nothing over it */
 static void test_engine_number(void)
 {
     static const struct { uint8_t m; const char *s; } C[] = {
-        {DM_KTRX, "#01/45"}, {DM_FM, "#29/45"}, {DM_ACID, "#30/45"}, {DM_K808, "#32/45"}, {DM_CLAVE, "#45/45"}};
+        {DM_KTRX, "#01/46"}, {DM_FM, "#29/46"}, {DM_ACID, "#30/46"}, {DM_K808, "#32/46"}, {DM_CLAVE, "#45/46"}, {DM_LAYER, "#46/46"}};
     uint32_t i, ok = 1, okall = 1;
     char want[12];
     ui_host_init();
@@ -9225,8 +9225,8 @@ static void test_engine_number(void)
     ui.force = 1;
     ui_frame();
     check("engine view: K808 (enum 0) is not #01 (the list's place, not the model's number)",
-          !graph_has_text("#01/45"));
-    check("engine view: the total is the MODEL list's length", sizeof MODEL_LIST / sizeof MODEL_LIST[0] == 45u);
+          !graph_has_text("#01/46"));
+    check("engine view: the total is the MODEL list's length", sizeof MODEL_LIST / sizeof MODEL_LIST[0] == NMODELS);
     for (i = 0; i < NMODELS; i++) {
         old_set_model(TSEL, MODEL_LIST[i]);
         TSEL->p[P_CHOKE] = 2;
@@ -9248,7 +9248,7 @@ static void test_engine_number(void)
 }
 
 /* ------------------------------------------------------------------ voicegraph (owner 2026-10-22) --- */
-/* every engine view as FM's / ACID's / BDTRX's: the name left (F3 4x), "#NN/45" under it, VOICES / CHOKE / LAYER under
+/* every engine view as FM's / ACID's / BDTRX's: the name left (F3 4x), "#NN/46" under it, VOICES / CHOKE / LAYER under
  * that, the graph right (x 100..235); a model with no graph of its own draws its rendered hit (ui_draw.c vg_step): the
  * voice's real sound, offline, on a scratch track, as min / max columns */
 

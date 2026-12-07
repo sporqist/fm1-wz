@@ -15,13 +15,14 @@ from PIL import Image
 from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, K2, OK, PLAY,
                           PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, device, select_shared, take)
 
-def compile_pair(folder):
+def compile_pair(folder, wifi=False):
     lib = folder / "local.so"
     subprocess.run(["python3", "tools/pack_factory_samples.py", "build/gen/felucca_samples.h",
                     folder / "felucca_samples.h"], check=True, cwd=ROOT)
-    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic", "-Wno-int-to-pointer-cast",
+    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic", "-Wno-int-to-pointer-cast",
                     "-DSESSION_WIRE_CLOCK", "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1",
-                    "-I" + str(folder), "-Ibuild/gen", "-Ifirmware/src", "tests/session_device.c", "-o", lib,
+                    "-I" + str(folder), "-Ibuild/gen", "-Ifirmware/src",
+                    *(["-DWZ_WIFI_SESSION=1", "tests/wifi/panel.c"] if wifi else ["tests/session_device.c"]), "-o", lib,
                     "-lm"], check=True, cwd=ROOT)
     return [lib, lib]
 
@@ -31,6 +32,9 @@ def choose(dev, join):
     for _ in range(3):
         dev.device_turn(SELECT, -1)
     dev.device_turn(K1, 1 if join else -1)
+    if join and hasattr(dev, "core_wifi_code"):
+        for _ in range(16):
+            dev.device_button(OK)
     assert bool(dev.device_joins()) == join
     assert dev.device_radio_role() == int(not join)
     for _ in range(3):
@@ -574,7 +578,7 @@ def automatic_session_restore(folder, libs):
         print(f'Explicit {"guest leave" if cancelled else "host close"} stayed off after reboot and clock-only reconnect.', flush=True)
 
 
-def shared_save_routes(folder, libs):
+def shared_save_routes(folder, libs, measurements=None):
     # Each panel chooses both destinations. The selected destination covers A–D,
     # including a confirmed overwrite of the guest's own currently loaded slot.
     for writer_index, target_index, target_slot, fixture in (
@@ -589,10 +593,12 @@ def shared_save_routes(folder, libs):
         host_seed, guest_seed, live_knob = 47, 22, 59
         stamp = 24000000
         file_data = 0
+        widest = 0
+        delayed = None
         drop_first_data = False
 
         def pump(frames=1):
-            nonlocal stamp, file_data, drop_first_data
+            nonlocal stamp, file_data, drop_first_data, widest, delayed
             for _ in range(frames):
                 stamp += 120000
                 for i, unit in enumerate(units):
@@ -603,6 +609,15 @@ def shared_save_routes(folder, libs):
                     if packet:
                         if packet[0] == 0xb6:  # a verified-save file data packet
                             file_data += 1
+                            widest = max(widest, len(packet))
+                            if measurements is not None and packet[1] < 3 and delayed is None:
+                                delayed = packet
+                                continue
+                            if delayed and packet != delayed:
+                                dst.device_rx(delayed, len(delayed))
+                                delayed = b""
+                            if measurements is not None and packet[1] < 3:
+                                dst.device_rx(packet, len(packet))
                             if drop_first_data:
                                 drop_first_data = False
                                 continue
@@ -715,6 +730,8 @@ def shared_save_routes(folder, libs):
         until(writer.device_save_done, "save acknowledgement")
         assert not drop_first_data
         after = projects()
+        if measurements is not None and target_index:
+            measurements.append((case, file_data, widest, after[target_index][target_slot]))
         for i in range(2):
             for slot in range(4):
                 if (i, slot) == (target_index, target_slot):

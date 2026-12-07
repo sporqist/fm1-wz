@@ -55,12 +55,14 @@ def assert_mix(pcm, rate, tones):
                 assert magnitude(hz) < wanted * .08, (ch, tones, hz)
 
 
-def run(leader, follower):
+def run(leader, follower, service=None):
     rates = (44100, 48000)
     devices = (leader, follower)
     def render(active):
         result = [[], []]
         for tick in range(120):
+            if service:
+                service()
             for i, (device, tones) in enumerate(zip(devices, (LEADER, FOLLOWER))):
                 samples = (C.c_int32 * 294)(*(round(12000 * math.sin(2 * math.pi * hz *
                           (tick * 147 + j) / 44100)) for j in range(147) for hz in tones))

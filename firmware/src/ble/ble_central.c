@@ -578,6 +578,9 @@ static int att_write_cb(uint16_t con, uint16_t handle, uint16_t mode, uint16_t o
 static void sm_cb(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size);
 void ble_profile_init(void)
 {
+#if WZ_WIFI_SESSION
+    ble_stage(6);
+#else
     ble_stage(6);
     le_device_db_init();
     ble_stack_gatt_role(2);
@@ -596,6 +599,7 @@ void ble_profile_init(void)
     le_l2cap_register_packet_handler(cbk_packet_handler);
     ble_vendor_set_default_att_mtu(ATT_MTU);
     ble_op_multi_att_send_init(att_ram, sizeof att_ram, ATT_MTU);
+#endif
 }
 
 static void ble_on_event(int from, struct bt_event *e)  /* bt_event_notify (ble_port.c) */
@@ -656,6 +660,9 @@ static void sm_cb(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size
 /* the stack's GATT client reports (client_user.c weak defaults): le_net_central.c 386-415 and 453-480 */
 void user_client_report_search_result(search_result_t *r)
 {
+#if WZ_WIFI_SESSION
+    (void)r;
+#else
     uint32_t i = disc_slot;
     if (role_now || hs.s[i].st != HS_DISCOVERING)
         return;
@@ -684,10 +691,14 @@ void user_client_report_search_result(search_result_t *r)
         sl[i].midi = r->characteristic.value_handle;
     else if (!r->characteristic.uuid16 && ble_is_fml_char(r->characteristic.uuid128))
         sl[i].fml = r->characteristic.value_handle;
+#endif
 }
 
 void user_client_report_data_callback(att_data_report_t *d)
 {
+#if WZ_WIFI_SESSION
+    (void)d;
+#else
     int i = ble_slot_of(d->conn_handle);
     if (d->packet_type != BLE_SDK_GATT_EVENT_NOTIFICATION || i < 0 || hs.s[i].st != HS_UP)
         return;
@@ -695,6 +706,7 @@ void user_client_report_data_callback(att_data_report_t *d)
         ble_midi_parse(&bm, d->blob, d->blob_length, ring_put, 0);
     else if (i == 1 && d->value_handle == sl[1].fml)
         fml_put(d->blob, d->blob_length);
+#endif
 }
 
 /* ---- the main loop's side ---- */
@@ -752,6 +764,9 @@ static void ble_out_flush(void) { ble_out_drain(core_ms(), ble_out_tx); }   /* b
  * (the engine sends again) */
 int ble_fml_send(const uint8_t *p, uint32_t len)
 {
+#if WZ_WIFI_SESSION
+    return wz_wifi_send(p, len);
+#else
     uint32_t room = 0, op = BLE_SDK_ATT_OP_WRITE_WITHOUT_RESPOND;
     uint16_t con = sl[1].con, h = sl[1].fml;
     if (role_now) {
@@ -766,15 +781,26 @@ int ble_fml_send(const uint8_t *p, uint32_t len)
         return 0;
     fml_out++;
     return 1;
+#endif
 }
-int ble_fml_ready(void) { return role_now ? ble_linked() : hs.s[1].st == HS_UP; }   /* a link FM-Link may go on */
+int ble_fml_ready(void) {
+#if WZ_WIFI_SESSION
+    return wz_wifi_ready();
+#else
+    return role_now ? ble_linked() : hs.s[1].st == HS_UP;
+#endif
+}   /* a link FM-Link may go on */
 #if FELUCCA_HEADPHONE_AUDIO
 int ble_fml_peer(uint8_t id[7])
 {
+#if WZ_WIFI_SESSION
+    return wz_wifi_peer(id);
+#else
     if (!ble_fml_ready()) return 0;
     memcpy(id, role_now ? peer : sl[1].addr, 6);
     id[6] = role_now ? peer_type : sl[1].type;
     return 1;
+#endif
 }
 #endif
 

@@ -11,7 +11,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKET = ctypes.c_ubyte * 20
+PACKET = ctypes.c_ubyte * 200
 FLASH = ctypes.c_ubyte * 0x100000
 SELECT, ALGO, PRESETS, K1, K2, K3 = range(6)
 FX, SCL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC, BACK, OK = range(14)
@@ -45,7 +45,7 @@ def select_shared(host):
     raise AssertionError("Missing session layout row")
 
 
-def run(folder, library, follower_library=None, neon=False):
+def run(folder, library, follower_library=None, neon=False, transfer=None):
     leader = device(folder, library, "leader")
     guest = device(folder, follower_library or library, "guest", follower=True)
     if follower_library:
@@ -86,6 +86,8 @@ def run(folder, library, follower_library=None, neon=False):
                 sender.device_tick(30)
                 data = take(sender)
                 if data:
+                    if transfer:
+                        data = transfer(sender is leader, data)
                     receiver.device_rx(data, len(data))
 
     def go(section, field=0, target=0):
@@ -385,7 +387,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         library = folder / "firmware.so"
-        cc = ["cc", "-O2", "-shared", "-fPIC", "-Wno-int-to-pointer-cast",
+        cc = [os.environ.get("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wno-int-to-pointer-cast",
               "-DFELUCCA_BLE=1", "-Ibuild/gen", "-Ifirmware/src", "tests/session_device.c", "-lm"]
         subprocess.run([*cc, "-o", library], check=True, cwd=ROOT)
         if args.headphone_pair or args.headphone_leader:

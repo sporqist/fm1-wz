@@ -32,7 +32,7 @@ def models():
     """the model names DMODELS lists (dmodels.c)"""
     t = (ROOT / "firmware/src/dmodels.c").read_text()
     m = re.search(r"DMODELS\[NMODELS\]\s*=\s*\{([^;]*)\};", t)
-    return set(re.findall(r"DM_(\w+)_DEF", m.group(1)))
+    return set(re.findall(r"DM_DEF\(DM_(\w+)\)", m.group(1)))
 
 
 def array(name, ctype, values):

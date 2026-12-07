@@ -224,24 +224,38 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 WZ26 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
-Use the JieLi pi32v2 compiler, Python with Pillow, and the packaging SDK described in [BUILDING.md](BUILDING.md). For the Bluetooth SDK, use AC79 release tag `AC79NN_SDK_V1.2.13_2026-04-20` at commit `64afb30b805af5f5d3c2e6471e970c3fd0ba40ad`. The two text files listed in `tools/ble_libs.py` under `SOURCE_PINS` need LF line endings. The build checks their hashes and the vendor libraries before linking. Native x86-64 Linux and the upstream Docker path are supported by the build script.
+On native x86-64 Linux, use a full checkout with tags. Install GNU Make, a C compiler, Python 3 with Pillow, Git, curl, xz, and flock. From the repository root, run:
 
 ```sh
-FELUCCA_BLE=1 DRUM_PACKAGE=1 DRUM_SITE=0 python3 tools/build.py
+make -j2 release
 ```
 
-Set `JIELI_TOOLCHAIN`, `AC79_SDK` and `AC79_BT_SDK` to the compiler, packaging SDK and Bluetooth SDK directories respectively. The resulting package is `build/felucca-ble-UNTESTED.fwsc`.
+This downloads a checksum-pinned JieLi compiler and two commit-pinned SDKs into `build/wz-deps`, runs the host audio and two-instrument simulations, builds the loader and startup objects, and links and checks the WZ26 firmware. The installer is `build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc`. Set `WZ_DEPS` to an absolute path to reuse the vendor downloads across checkouts. For a clean comparison build twice in separate working directories and verify the installer hashes.
 
-After building the regular firmware, build the common WZ26 installer on native Linux with the same SDK and compiler. The build compares factory samples byte for byte with their source and runs an encode/decode test, a simulated pairing test using the vendor command definitions, the RAM and flash checks, and the USB update-path and Bluetooth boot checks.
+| Command | Result |
+| --- | --- |
+| `make -j2 check` | Tests the audio ISR, codec, sample packing, two panels, two headsets, replication, and split sessions using a host C compiler. |
+| `make sanitize` | Runs the native WZ26 audio and packing checks under AddressSanitizer. |
+| `make compare` | Compiles the host DSP at O2, Os, and O3, verifies identical PCM across profiles, and writes median host CPU time per frame for each workload to `build/wz-compare/report.json`. |
+| `make bootstrap` then `make firmware` | Builds the production pi32v2 installer and link map with the loader, RAM, flash, Bluetooth boot, and update checks. |
+| `make candidate CODEC_OPT=Os` | After bootstrap, compiles the target SBC path with Os. O2 is also available. Each candidate gets its own directory under `build/` and passes through the production linker and package checks. |
 
-```sh
-python3 tools/build_headphone.py --package
-python3 tests/session_pair.py --headphone-pair
-python3 tests/headphone_pair.py
-python3 tests/session_replica_test.py
-python3 tests/session_split_test.py
-```
+For incremental target compilation, install ccache. Make detects it automatically and keys compiler identity by content. The shipping SBC setting is Oz. Host timings apply to the selected host compiler and CPU. Set `CC` to choose another host compiler. The upstream Felucca build remains documented in [BUILDING.md](BUILDING.md).
 
 The stereo encoder uses Google’s Apache-2.0 SBC implementation at commit `6e505650145c9973d08a0bdd5e5f5e1914305e40`. Its source and licence are included under `firmware/third_party/libsbc`. [Google SBC](https://github.com/google/libsbc)
 
 The sequencer and FM-Link are from DEADACTIVE’s Hortator, derived from Hügelton Instruments’ Felucca. The seal comes from Wanderzirkus’s published 192-pixel artwork. The 32 × 18 pixel WZ mark uses the W and Z from the official Palapa Linear specimen, identified with Wanderzirkus’s alphabet key. The firmware embeds both marks as bitmaps. [Hortator](https://github.com/DeadActive/Hortator) · [Original seal](https://assets.wanderzirkus.net/a/2026-12-02_Signatur/wanderzirkus-logo-192px.png) · [Palapa Linear specimen](https://shop.wanderzirkus.net/wp-content/uploads/sites/2/2020/03/palapalinear_01-684x684.jpg) · [Palapa alphabet](https://wanderzirkus.net/portfolio/palapa-fusion/)
+
+### Wi-Fi Host / Join with Classic headphones
+
+Install the WZ26-WIFI panel-pairing edition on each instrument (build with `make bootstrap` and `make wifi`). Independently built copies work together. Turn Bluetooth on. In the Bluetooth menu, turn K1 left on ROLE for Host. On the other unit turn K1 right on ROLE for Join. The host displays four groups of four hexadecimal digits. On Join, turn K1 for each digit and press OCT+ to advance. OCT− moves back one digit, or cancels from the first digit. If the code was entered incorrectly, select Join again.
+
+The host provides a channel 6 WPA2 network. The code selects the host and derives the network credential. Keep the displayed code private. A successful link saves it on each instrument alongside its own headphone settings. The pair can reconnect after a restart. Selecting Host again generates a fresh code. Each instrument handles its own Classic headphones. Radio coexistence and playback timing on physical instruments still need validation.
+
+### LAYER percussion
+
+Select LAYER with the MODEL knob, or load LYRKICK, LYRTOM, or LYRSNARE from the CLASSIC factory bank. BODY sets the pitched sine level, CLICK adds a short 1.8 kHz attack, and NOISE adds a bright noise tail. DECAY and NDEC set independent body and noise decays. DROP raises the start of the body pitch before it settles to TUNE.
+
+In the WZ26-WIFI build the model and three patches added 448 bytes to the application, bringing it to 536,668 bytes. The engine reuses the drum voice pool. Linked static RAM and pool usage stayed at 89,636 and 331,568 bytes respectively.
+
+Run `python3 tests/wifi/pair.py --layer-bench` after generating the build headers to repeat the host timing comparison. The simulator exchanges FM-Link session packets and encodes and decodes each unit’s local 44.1 kHz stereo output. The timer covers the mixer alone. In one run the median per 256 frames was 5.39 µs idle, 8.55 µs for K808, and 8.10–8.11 µs for the three LAYER patches. The comparison covers the first 2,048 frames after each single-track hit. On-device mixer timing and physical radio coexistence require an FM-1 measurement.
