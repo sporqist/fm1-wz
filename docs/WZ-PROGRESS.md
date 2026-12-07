@@ -9,7 +9,9 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [ ] Resolve separate upstream checks. The public remote lacks the pinned frozen-base-11 Git object. Keep the public release checks and report the gap.
 - [x] Run the host audio and paired-session suites from clean sources under GCC and Clang. Add a sanitizer run and compare SBC output with the WZ26 reference.
 - [x] [GitHub Actions run 47898943901](https://github.com/sporqist/fm1-wz/actions/runs/47898943901) passed on GCC and Clang, including the sanitized Clang audio build.
-- [ ] Verify native Windows tools, incremental builds, package emulator and signed build reports.
+- [x] Pin the Linux toolchain archive, verify it before extraction and check existing tools on reuse.
+- [x] [Boot the actual package in fm1-emu](experiments/emulator.md). Ten LCD frames, two audio captures and the SAFE START USB identity matched. Firmware Room import awaits the cloud source.
+- [ ] Verify incremental builds, Windows automation and signed build reports.
 - [x] C1/C3. [Compare open LLVM and binary tools](experiments/llvm.md) on Windows and Linux. Keep the vendor release compiler. Three open-build ROM findings still trip the guard.
 - [ ] C4. Compare deterministic output across packaged builds.
 - [x] C2. [Compare AC79 1.2.14](experiments/sdk14.md) with both WZ26 vendor builds. Keep 1.2.13 pending Wi-Fi integration and hardware tests.

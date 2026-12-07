@@ -10,10 +10,7 @@ Use a full clone of this fork with tags, Git, curl, xz, tar, a C compiler and Py
 set -eu
 deps="$HOME/.local/share/fm1-wz/reference"
 mkdir -p "$deps"
-bundle=jieli-linux-toolchains-20260730.1
-curl -fL "https://jl-update.oss-cn-shenzhen.aliyuncs.com/$bundle.tar.xz" -o "$deps/$bundle.tar.xz"
-printf '%s  %s\n' a1545cddbc451a06bac43eb5cd96d831470c42a97c5c0b1f98879a20fc7647bd "$deps/$bundle.tar.xz" | sha256sum -c -
-tar -xJf "$deps/$bundle.tar.xz" -C "$deps"
+sh tools/get_toolchain.sh "$deps"
 
 sdk=https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git
 git clone --depth 1 --no-checkout --branch AC79NN_SDK_V1.2.13_2026-04-20 "$sdk" "$deps/radio"
@@ -22,7 +19,9 @@ git -C "$deps/pack" -c core.autocrlf=false checkout d179b4484759423312073f5fbb23
     cpu/wl82/tools/uboot.boot cpu/wl82/tools/cfg_tool.bin cpu/wl82/tools/cfg/eq_cfg_hw.bin
 ```
 
-The radio checkout can be sparse. The runner reads the locked commit directly with line-ending conversion disabled, including `cpu/wl82/liba/lib_sbc_eng.a`. The archive in SDK 1.2.13 matches the previously supplied file byte for byte. A copy from an earlier build is unnecessary. Two of the three packaging files in SDK 1.2.13 differ from the WZ26 pins, so supply the 1.2.1 files separately.
+The [installer](../../tools/get_toolchain.sh) checks the SHA-256 of the 20260730.1 compiler archive before extraction and rechecks five tool hashes on reuse. For offline installation set `JIELI_ARCHIVE` to the original tar.xz file. A corrupted test archive was rejected before extraction.
+
+The radio checkout can be sparse. The runner reads the locked commit directly with line-ending conversion disabled, including `cpu/wl82/liba/lib_sbc_eng.a`. For development builds, also run `git -C "$deps/radio" checkout --detach 64afb30b805af5f5d3c2e6471e970c3fd0ba40ad` in this fresh clone. The archive in SDK 1.2.13 matches the previously supplied file byte for byte. A copy from an earlier build is unnecessary. Two of the three packaging files in SDK 1.2.13 differ from the WZ26 pins, so supply the 1.2.1 files separately.
 
 ## Run from the repository root
 
