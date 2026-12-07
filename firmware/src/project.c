@@ -1011,6 +1011,12 @@ static __attribute__((noinline)) void proj_tracks_in(const project_t *p, int cue
 }
 /* slot -> the live project; 1 loaded. irq: the main loop's load (the audio ISR runs: off while copying); 0 the
  * power-on one (drum_boot_init: before audio_init and fm1_irq_enable_all, so no fm1_irq_on; no EMPTY SLOT message) */
+#if WZ_WIFI_SESSION
+/* A same-slot reload and a cue can replace an identical-looking pattern.
+ * Advance at the actual replacement, while the sequencer is guarded. */
+static volatile uint32_t ws_project_generation;
+#endif
+
 static int proj_load(uint32_t slot, int irq)
 {
     project_t *p = &proj_slot[slot & 3u];
@@ -1035,6 +1041,9 @@ static int proj_load(uint32_t slot, int irq)
         if (i != G_SLOT && i != G_LOAD && i != G_SAVE)
             song.g[i] = g_loaded(i, proj_g(p, i));
     proj_tracks_in(p, 0);
+#if WZ_WIFI_SESSION
+    ++ws_project_generation;
+#endif
     if (lk_valid(&lk_slot[slot & 3u], slot & 3u))       /* the motion and the locks: a broken bank is dropped, the
                                                          * rest loads */
         mo.b = lk_slot[slot & 3u];
@@ -1372,6 +1381,9 @@ static __attribute__((noinline)) int proj_cue_apply(void)
     }
 #if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
     if (session_steps_on) session_steps_copy();
+#if WZ_WIFI_SESSION
+    ++ws_project_generation;
+#endif
 #endif
     var_cur = (uint8_t)cue.stg_var;
     cue.last[s] = (uint8_t)cue.stg_var;

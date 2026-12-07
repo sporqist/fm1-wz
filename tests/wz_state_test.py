@@ -17,6 +17,8 @@ class Session:
         self.stamp = 24000000
         self.pcm = (C.c_int32 * 64)()
         self.queries = []
+        self.hold = {}
+        self.beacon = None
         self.drop = False
         self.lost = 0
         for i, d in enumerate(self.pair):
@@ -24,6 +26,8 @@ class Session:
             d.device_known_peer()
             d.device_open_session_row()
             d.replica_test_patch(47 if not i else 22)
+        if name == "scope":
+            assert self.h.device_shared_save_fixture(0, 47)
         if name == "assets":
             self.h.state_banks()
             self.g.replica_test_sample_install(0, 69)
@@ -47,6 +51,11 @@ class Session:
             d.replica_test_wire()
         for src, dst in (self.pair, self.pair[::-1]):
             p = take(src)
+            if p[:1] == b"S" and len(p) == 20:
+                self.beacon = p
+            if (p[:1], len(p)) in self.hold:
+                self.hold[p[:1], len(p)] = p
+                continue
             if p[:1] == b"\xb0":
                 self.queries.append(p)
             if self.drop and p[:1] == b"\xb4":
@@ -119,6 +128,73 @@ class Session:
             assert h.mixer_level(1 + i % 7) == i
         print("PASS all 80 accepted edits survive link loss in order before presentation")
 
+    def scope(self):
+        h, g = self.pair
+        start = h.state_scope()
+        assert self.beacon and start and start == g.state_scope()
+        old = self.beacon
+        self.hold = {(b"P", 14): None, (b"\xb4", 19): None}
+        assert g.state_turn(7) and h.state_hit() == 1
+        self.until(lambda: all(self.hold.values()), 48)
+        ping, note = self.hold.values()
+        tempo = h.state_tempo()
+        h.replica_test_stop()
+        self.until(lambda: not h.playing() and not g.playing() and
+                   start != h.state_scope() == g.state_scope())
+        # Reject a live operation even though its epoch, deadline and
+        # unused serial would be valid without the run boundary.
+        assert g.state_accepts_time(int.from_bytes(note[7:11], "little"))
+        assert not g.state_queued()
+        g.device_rx(note, len(note))
+        assert not g.state_queued()
+        play = ping[:7] + b"\x01\x00\x00" + ping[10:]
+        for p in (ping, ping[:10], play, play[:10]):
+            h.device_rx(p, len(p))
+            assert h.state_tempo() == tempo and not h.state_due()
+        # Give the delayed beacon an otherwise valid new sequence number.
+        seq = g.state_seq()
+        late = old[:1] + bytes([(seq + 1) & 255]) + old[2:]
+        for p in (late, late[:17]):
+            g.device_rx(p, len(p))
+            assert g.state_seq() == seq and not g.playing()
+        self.hold.clear()
+        self.until(lambda: not h.state_queued())
+        for _ in range(40):
+            self.tick()
+        assert h.state_tempo() == tempo
+
+        def send(p):
+            h.device_rx(p, len(p))
+            return take(h)
+
+        # Reload the very same named slot, with unchanged values and mask.
+        # Grants remain within their one second lifetime in both cases.
+        read = struct.pack("<cBBI", b"g", 4, 0, 801)
+        result = send(read)
+        assert result[0:1] == b"v" and result[11]
+        edit = b"e" + read[1:] + result[7:11] + b"\x01\x00"
+        before = h.gate(4, 0)
+        scope = h.state_scope()
+        assert h.device_load_saved_slot(0)
+        assert send(edit)[:1] == b"v"
+        assert h.gate(4, 0) == before and h.state_scope() >> 8 != scope >> 8
+        query = struct.pack("<c4BIIBh", b"j", 4, 2, 0, 0, 802, 0, 1, 1)
+        result = send(query)
+        assert result[:1] == b"k" and result[9] & 1
+        edit = query[:9] + result[5:9] + b"\x02\x01\x00"
+        level = h.mixer_level(4)
+        assert h.device_load_saved_slot(0)
+        assert send(edit)[9] >> 4 == 1
+        assert h.mixer_level(4) == level and not h.state_queued()
+        self.until(lambda: g.state_scope() == h.state_scope())
+        # Current-scope control remains available after the refusals.
+        assert g.state_turn(1)
+        self.until(lambda: h.state_tempo() == tempo + 1)
+        assert g.state_turn(0)
+        self.until(lambda: h.playing() and g.playing())
+        assert g.state_scope() == h.state_scope()
+        print("PASS scoped STATE, hit, transport, tempo, menu and grid across STOP and identical slot reload")
+
     def assets(self):
         h, g = self.pair
         original = g.replica_test_sample(0)
@@ -160,7 +236,7 @@ class Session:
 
 
 def run(folder, lib):
-    for name in ("repair", "replay", "disconnect", "assets"):
+    for name in ("repair", "replay", "disconnect", "assets", "scope"):
         getattr(Session(folder, lib, name), name)()
 
 

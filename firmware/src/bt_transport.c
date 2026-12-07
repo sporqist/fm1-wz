@@ -4,6 +4,9 @@
  * transport state behind it. A retry cannot toggle PLAY or add BPM twice. */
 static struct {
     uint32_t since;
+#if WZ_WIFI_SESSION
+    uint32_t scope;
+#endif
     int16_t turn, delta;
     uint8_t play, target, sent, serial, ack;
 } ctl;
@@ -68,6 +71,12 @@ static int link_control(int delta)
         ui_message("SYNCING");
         return 1;
     }
+#if WZ_WIFI_SESSION
+    if (ctl.scope != live_key()) {
+        ctl.sent = ctl.turn = ctl.play = ctl.target = 0;
+        ctl.scope = live_key();
+    }
+#endif
     if (delta) {
         ctl.turn = (int16_t)clamp(ctl.turn + delta, -200, 200);
         ui.bpm_t = 40;
@@ -85,6 +94,9 @@ static int link_control(int delta)
 
 static unsigned link_ping(uint8_t *p)
 {
+#if WZ_WIFI_SESSION
+    if (ctl.scope != live_key()) ctl.sent = ctl.turn = ctl.play = ctl.target = 0;
+#endif
     if (fm1_ms - ctl.since >= 1000u || (!bt_time_only() && ws.mode != WS_EDIT))
         ctl.sent = ctl.play = ctl.turn = 0;
     if (!ctl.sent) {

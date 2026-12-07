@@ -7,11 +7,20 @@ typedef struct {
     uint16_t serial;
     uint8_t action, track, vel;
     int8_t nt;
+#if WZ_WIFI_SESSION
+    uint8_t published:1, mirror:1;
+    uint8_t run;
+#else
     uint8_t published, mirror;
+#endif
 } session_note_t;
 static struct {
     session_note_t note[LIVE_COUNT];
     uint32_t epoch, heard, retry;
+#if WZ_WIFI_SESSION
+    volatile uint32_t scope; /* project revision:16, run generation:8, zero until agreed */
+    uint32_t project;
+#endif
     uint16_t serial, seen, newest;
     uint8_t count, next, active, overflow;
     /* Only the first window has wire serials and deadlines. Waiting input gets
@@ -24,12 +33,67 @@ static struct {
 /* The host must remember the old epoch even while a guest is away. A
  * delayed first QUERY is otherwise indistinguishable from a new session. */
 static uint32_t live_retired[2];
+
+/* An effective identity is specific to the negotiated guest incarnation.
+ * A transport edge advances the low byte. Carry deliberately advances the
+ * revision too. A project replacement always advances the high word. */
+static uint32_t live_key(void)
+{
+    return live.epoch ^ (live.scope * 0x9e3779b1u);
+}
+
+static void live_boundary(uint32_t scope)
+{
+    if (!scope) scope = 1;
+    if (scope == live.scope) return;
+    if (live.scope) {
+        /* Neither a matching knob value nor an unchanged grid mask is
+         * sufficient authority to write into the next project or run. */
+        for (unsigned i = 0; i < 2; ++i) {
+            ws.peer[i].valid = 0;
+            ++ws.peer[i].grant;
+            ws.peer[i].last_token = 0;
+        }
+        if (ws.mode == WS_EDIT) {
+            live.count = 0;
+            replica.resume = 0;
+            if (ws.pending || ws.menu.op >= WS_TURN || ws_knobs.count) {
+                ws_knobs.active = ws_knobs.count = 0;
+                ++ws_knobs.request;
+                ws_menu_reset();
+            }
+            if ((scope >> 8) != (live.scope >> 8) || replica.part == RP_PARTS) {
+                /* Retire even an INFO already in flight. A delayed DATA
+                 * fragment must not enter the replacement project's buffer. */
+                ++replica.cookie;
+                replica.fetching = replica.offset = 0;
+                replica.sent = fm1_ms - 100u;
+            }
+        }
+    }
+    live.scope = scope;
+}
+
+/* Called under the audio guard before dequeuing or accepting input. */
+static void live_project_sync(void)
+{
+    if (ws.mode != WS_SHARE || !live.scope || live.project == ws_project_generation) return;
+    live.project = ws_project_generation;
+    live.count = live.pending = live.next = 0;
+    replica.release_start = 0;
+    replica.valid = 0;
+    live_boundary((live.scope + 256u) & 0xffffffu);
+    bt_fml.announce = 1;
+}
+#else
+#define live_key() live.epoch
 #endif
 
 static void live_reset(uint32_t epoch)
 {
     fm1_irq_off();
 #if WZ_WIFI_SESSION
+    live_project_sync();
     if (ws.mode == WS_SHARE && live.epoch && epoch != live.epoch) {
         live_retired[1] = live_retired[0];
         live_retired[0] = live.epoch;
@@ -56,6 +120,9 @@ static void live_reset(uint32_t epoch)
 #endif
     memset(&live, 0, sizeof live);
     live.epoch = epoch;
+#if WZ_WIFI_SESSION
+    live.project = ws_project_generation;
+#endif
     fm1_irq_on();
 }
 
@@ -106,6 +173,10 @@ static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt
                         .nt = (int8_t)nt, .owner = owner};
     /* A stopped panel commits immediately. Send its copy to the guest,
      * without replaying it on the host or writing the recovery scratch. */
+#if WZ_WIFI_SESSION
+    live_project_sync();
+    e.run = (uint8_t)live.scope;
+#endif
     e.mirror = !song.playing && (action == LIVE_STEP || action == LIVE_KNOB);
     /* An adjacent absolute turn may replace its unpublished predecessor.
      * Keep note edges, model changes and recorded motion in order. Never edit
@@ -161,6 +232,9 @@ static uint32_t session_pending(unsigned action, unsigned track, unsigned id, ui
 
 static void live_block(uint32_t time, unsigned n)
 {
+#if WZ_WIFI_SESSION
+    live_project_sync();
+#endif
     if (ws.mode == WS_EDIT) time += (uint32_t)bt_fml.off;
     while (live.count && (int32_t)(time - live.note[0].at) >= -(int32_t)(n * FML_TPS / 2)) {
         session_note_t e = live.note[0];
@@ -168,6 +242,10 @@ static void live_block(uint32_t time, unsigned n)
         for (unsigned i = 0; i < live.count; ++i) live.note[i] = live.note[i+1];
         if (live.next) --live.next;
         if (e.mirror) continue;
+#if WZ_WIFI_SESSION
+        if (e.run != (uint8_t)live.scope && (e.action < LIVE_RELEASE ||
+            (e.action == LIVE_PERF && e.owner) || e.action == LIVE_CUE)) continue;
+#endif
         if (e.action >= LIVE_CUE) session_event(e.action, e.track, e.vel, e.owner, e.nt);
         else live_voice(e.action, &trk[e.track], e.vel, e.nt, e.owner);
     }
@@ -175,13 +253,17 @@ static void live_block(uint32_t time, unsigned n)
 
 static void live_receive(const uint8_t *p, unsigned n)
 {
-    if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live.epoch ||
+    if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live_key() ||
         !replica.ready || !bt_fml.off_ok || p[11] > LIVE_SOUND || p[12] >= NTRK || p[13] > 127)
         return;
     uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
     int delta = (int16_t)(serial - live.newest);
     if (delta <= -16 || (delta <= 0 && (live.seen & (1u << -delta)))) return;
-    session_note_t e = {fml_rd32(p+7), fml_rd32(p+15), serial, p[11], p[12], p[13], (int8_t)p[14], 0, 0};
+    session_note_t e = {.at = fml_rd32(p+7), .owner = fml_rd32(p+15), .serial = serial,
+                        .action = p[11], .track = p[12], .vel = p[13], .nt = (int8_t)p[14]};
+#if WZ_WIFI_SESSION
+    e.run = (uint8_t)live.scope;
+#endif
     int32_t ahead = (int32_t)(e.at - (bt_fml_heard + (uint32_t)bt_fml.off));
     if (ahead > (int32_t)(FML_START_DELAY * 2) || ahead < -(int32_t)(FML_MS * 10)) return;
     fm1_irq_off();
@@ -220,9 +302,13 @@ static void live_transmit(void)
         }
         live.note[live.next].published = 1;
         session_note_t e = live.note[live.next++];
+        uint32_t key = live_key();
         fm1_irq_on();
+#if WZ_WIFI_SESSION
+        if (e.run != (uint8_t)live.scope) continue;
+#endif
         uint8_t p[19] = {RP_NOTE};
-        fml_wr32(p+1, live.epoch);
+        fml_wr32(p+1, key);
         p[5] = (uint8_t)e.serial;
         p[6] = (uint8_t)(e.serial >> 8);
         fml_wr32(p+7, e.at);

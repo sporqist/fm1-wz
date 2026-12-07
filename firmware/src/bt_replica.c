@@ -13,6 +13,8 @@ enum { RP_WIDE = 0x80, RP_SPARSE = 0x40, RP_WIDE_BYTES = 11, RP_SPARSE_BYTES = 1
 /* A QUERY proposes a wider format. Only a matching INFO opts this part in.
  * An older Host ignores the magic and responds with its normal INFO. */
 #define RP_BULK_QUERY 0x32575052u
+#define RP_SCOPE_QUERY 0x31435357u /* WSC1 in the unused opening manifest */
+enum { RP_SCOPE = 0x20 };
 enum { RP_BULK_FORMAT = 3, RP_PART_MASK = 0x1f, RP_PACKED = 0x20, RP_EXPAND = 2048 };
 _Static_assert((int)RP_DATA == (int)WZ_REPLICA_REPLY && RP_PARTS <= (int)RP_PART_MASK, "bulk header");
 
@@ -367,6 +369,11 @@ static void rp_join_frame(void)
     fml_wr32(q+11, live.epoch);
     q[15] = replica.ready && bt_fml.off_ok;
     fml_wr32(q+16, replica.manifest);
+#if WZ_WIFI_SESSION
+    if (query == RP_BULK_QUERY && !replica.fetching && replica.cookie == live.epoch)
+        fml_wr32(q+16, RP_SCOPE_QUERY);
+    else if (live.scope) fml_wr32(q+16, replica.manifest ^ live_key());
+#endif
     if (ble_fml_send(q, sizeof q)) replica.sent = fm1_ms;
 }
 static void rp_host_frame(void)
@@ -777,8 +784,13 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
     if (p[0] == RP_INFO && n == 20 && p[14] == RP_VERSION && !replica.fetching) {
         unsigned kind = p[19];
 #if WZ_WIFI_SESSION
+        if (live.scope && (!(kind & RP_SCOPE) || !(kind & WZ_BULK))) return;
+        if (!live.scope && (kind & RP_SCOPE)) {
+            if (!(kind & WZ_BULK) || cookie != live.epoch) return;
+            live_boundary(1);
+        }
         replica.valid = kind & WZ_BULK ? RP_BULK_FORMAT : 1;
-        kind &= ~WZ_BULK;
+        kind &= ~(WZ_BULK | RP_SCOPE);
 #endif
         replica.peer_seen = fm1_ms;
         uint32_t serial = fml_rd32(p+15);
@@ -992,6 +1004,8 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
     uint32_t epoch = fml_rd32(p+11);
     if (epoch != live.epoch && (epoch == live_retired[0] || epoch == live_retired[1] ||
         p[0] != RP_QUERY || part != RP_SAMPLE || cookie != epoch || p[15])) return;
+    if (epoch == live.epoch && live.scope && p[0] == RP_QUERY &&
+        fml_rd32(p+6) != RP_BULK_QUERY) return;
     /* An old or reordered GET must never change the live edit epoch. */
     if (p[0] != RP_QUERY && (p[0] != RP_GET || cookie != replica.cookie || replica.part != part ||
                             !replica.valid || fml_rd32(p+11) != live.epoch)) return;
@@ -999,13 +1013,21 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         (int32_t)(cookie - replica.cookie) < 0) return;
 #endif
     if (fml_rd32(p+11) != live.epoch) live_reset(fml_rd32(p+11));
+#if WZ_WIFI_SESSION
+    if (!live.scope && p[0] == RP_QUERY && cookie == epoch && part == RP_SAMPLE &&
+        fml_rd32(p+6) == RP_BULK_QUERY && fml_rd32(p+16) == RP_SCOPE_QUERY) live_boundary(1);
+#endif
     live.heard = fm1_ms;
     live.active = p[15] == 1;
+    uint32_t manifest = fml_rd32(p+16);
+#if WZ_WIFI_SESSION
+    if (live.scope) manifest ^= live_key();
+#endif
     int prepare_cue = song.playing && (cue.q_var || cue.q_slot) && session_cue_stamp &&
                       replica.cue_scheduled != session_cue_stamp;
     if ((replica.want_start || prepare_cue) && live.active && p[0] == RP_QUERY && fm1_ms - replica.sent >= 70u) {
         replica.sent = fm1_ms;
-        if (rp_manifest() == fml_rd32(p+16)) {
+        if (rp_manifest() == manifest) {
             if (replica.want_start) replica.release_start = 1;
             if (prepare_cue) {
                 fm1_irq_off();
@@ -1023,7 +1045,7 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         replica.valid = fml_rd32(p+6) == RP_WIDE_QUERY ? 2 : 1;
         if (part == RP_PARTS) {
             if (song.playing && !bt_fml.pending && !cue.q_slot && !cue.q_var &&
-                rp_manifest() == fml_rd32(p+16)) {
+                rp_manifest() == manifest) {
                 rp_capture_position();
                 replica.valid = 2;
             } else replica.hash = replica.length = 0;
@@ -1038,6 +1060,7 @@ static void rp_host_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
         if (fml_rd32(p+6) == RP_BULK_QUERY) {
             replica.valid = RP_BULK_FORMAT;
             out[19] |= WZ_BULK;
+            if (live.scope) out[19] |= RP_SCOPE;
         }
 #endif
         ble_fml_send(out, sizeof out);

@@ -117,9 +117,17 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
 #endif
     if (bt_fml.role == FML_NONE || bt_fml.role != bt_fml_role(clock) || bt_fml.ext != (clock && clock != CLK_LINK))
         return;                                      /* (CLK changed: the main loop sets the engine up first) */
+#if WZ_WIFI_SESSION
+    unsigned old_run = bt_fml.run, old_playing = bt_fml.playing || bt_fml.pending;
+#endif
     transport_req = (uint8_t)fml_block(&bt_fml, BT_FML_HEARD, n, bpm, bt_fml.ext ? beat_samples() : (uint32_t)FS * 60u / bpm,
                                        song.playing, transport_req, seq_n);
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_SHARE && live.scope &&
+        (old_run != bt_fml.run || old_playing != (unsigned)(bt_fml.playing || bt_fml.pending)))
+        live_boundary((live.scope + 1u) & 0xffffffu);
+#endif
     if (ws.mode == WS_EDIT && replica.warming) {
         if (transport_req || !bt_fml.playing ||
             (!bt_fml.catchup && ((bt_fml.beats ^ bt_fml.last_beats) & FML_BAR)))
@@ -186,6 +194,18 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         return;
     }
 #endif
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_SHARE && live.scope && live.project != ws_project_generation) {
+        fm1_irq_off();
+        live_project_sync();
+        fm1_irq_on();
+    }
+    if (live.scope && len && ((p[0] == 'P' && len >= 10) || (p[0] == 'Q' && len >= 11))) {
+        unsigned base = p[0] == 'P' ? 10 : 11;
+        /* Keep the underlying clock probe even if its operation expired. */
+        len = len == base + 4 && fml_rd32(p+base) == live_key() ? base : base - 1;
+    }
+#endif
     if (len == 10 && p[0] == 'P' && bt_fml.role == FML_LEADER)
         link_receive(p);
     if (len == 11 && p[0] == 'Q' && ctl.sent && p[10] == ctl.serial) {
@@ -218,6 +238,17 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 #if FELUCCA_HEADPHONE_AUDIO
     if (len == 10 && p[0] == 'T' && bt_fml.role == FML_FOLLOWER) tempo_receive(p, t);
 #endif
+#if WZ_WIFI_SESSION
+    uint32_t scope = 0;
+    if (ws.mode == WS_EDIT && live.scope && len && p[0] == 'S') {
+        if (len != 20 || (p[16] & 7u) > 5) { fm1_irq_on(); return; }
+        scope = ((fml_rd32(p+16) >> 3) - live.epoch) & 0x1fffffffu;
+        if (!scope || scope > 0xffffffu || ((scope - live.scope) & 0xffffffu) >= 0x800000u) {
+            fm1_irq_on();
+            return;
+        }
+    }
+#endif
     int accepted_state = fml_rx(&bt_fml, p, len, t);
 #if FELUCCA_HEADPHONE_AUDIO
     if (len >= 3 && p[0] == 'H' && p[1] == 1) {
@@ -234,13 +265,20 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 #endif
     }
     if (accepted_state && len >= 16) {
-        if (len != 17 || p[16] > 5) bt_offer = BT_NO_OFFER;
+        unsigned offer = len == 17 ? p[16] : 255u;
+#if WZ_WIFI_SESSION
+        /* An unjoined guest may have rebooted while its host stayed
+         * linked. The layout is an offer, never permission to edit. */
+        if (len == 20) offer = p[16] & 7u;
+        if (scope) live_boundary(scope);
+#endif
+        if (offer > 5) bt_offer = BT_NO_OFFER;
         else {
-            ws_offer_layout = p[16] >> 1;
+            ws_offer_layout = offer >> 1;
             if (!bt_offer) bt_offer = BT_OFFER;
             if (ws.mode == WS_EDIT) {
                 bt_offer = BT_OFFER_USED;
-                replica.song_start = p[16] & 1u;
+                replica.song_start = offer & 1u;
             }
         }
     }
@@ -316,6 +354,12 @@ static void bt_fml_frame(void)
             if (len == 6 && bt_fo.b[0] == 'P') len = link_ping(bt_fo.b);
             if (len == 5 && bt_fo.b[0] == 'T') len = tempo_beacon(bt_fo.b);
             if (len == 10 && bt_fo.b[0] == 'Q' && ctl.ack) bt_fo.b[len++] = ctl.ack;
+#if WZ_WIFI_SESSION
+            if (live.scope && ((len == 10 && bt_fo.b[0] == 'P') || (len == 11 && bt_fo.b[0] == 'Q'))) {
+                fml_wr32(bt_fo.b + len, live_key());
+                len += 4;
+            }
+#endif
             if (len == 3 && bt_fo.b[0] == 'H') {
                 unsigned flags = (bt_st.r.set & BT_TIME_ONLY) | headphone_radio_has_media() | ((align_click & 1u) << 1);
 #if WZ_HANDOVER
@@ -334,6 +378,12 @@ static void bt_fml_frame(void)
                 if (ws.mode == WS_SHARE) {
                     bt_fo.b[2] |= (uint8_t)(bt_fml.run << 2);
                     bt_fo.b[len++] = (chain.armed || chain.running) | (ws_layout << 1);
+#if WZ_WIFI_SESSION
+                    if (live.scope) {
+                        fml_wr32(bt_fo.b+16, bt_fo.b[16] | ((live.epoch + live.scope) << 3));
+                        len = 20;
+                    }
+#endif
                 }
             }
 #endif
