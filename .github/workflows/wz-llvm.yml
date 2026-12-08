@@ -48,8 +48,7 @@ jobs:
       - name: Rebuild from nothing and compare (the release build is reproducible)
         run: |
           rm -rf build/headphone-session-wz26-llvm build/headphone-session-wz1.0-rc1-llvm
-          python3 tools/build.py --toolchain llvm
-          python3 tools/build.py --toolchain llvm --wifi
+          make firmware wifi CC=gcc
           sha256sum -c llvm-linux.sha256
       - name: Fallback build, both editions with the vendor compiler
         run: |
