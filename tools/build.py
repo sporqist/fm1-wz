@@ -530,9 +530,18 @@ def main():
                     help="llvm: the Wanderzirkus firmware (Classic, or --wifi) with the pinned open pi32v2 LLVM, "
                          "natively on Linux or Windows, into build/headphone-session-<edition>-llvm")
     ap.add_argument("--wifi", action="store_true", help="with --toolchain llvm: the Wi-Fi edition")
+    ap.add_argument("--loader", action="store_true",
+                    help="only the update loader, with the JieLi compiler, checked against its pin (the open "
+                         "build carries that loader unchanged: build/loader/ota.bin)")
     a = ap.parse_args()
     if a.gen_only:
         generate()
+        return 0
+    if a.loader:
+        build_loader()
+        if hashlib.sha256((LDR / "ota.bin").read_bytes()).hexdigest() != loader_pin():
+            raise SystemExit("loader: ota.bin is not the pinned update loader (tools/frozen_base.txt)")
+        print("loader: matches the pin")
         return 0
     if a.toolchain == "llvm":       # one entry point for both hosts: build_headphone.py --standalone --package
         if a.release:
@@ -543,7 +552,7 @@ def main():
         sys.argv = [sys.argv[0], "--standalone", "--package", "--toolchain", "llvm", *(["--wifi"] if a.wifi else [])]
         return build_headphone.main()
     if a.wifi:
-        ap.error("--wifi goes with --toolchain llvm (the vendor Wi-Fi build is `make wifi`)")
+        ap.error("--wifi goes with --toolchain llvm (the vendor Wi-Fi build is `make wifi-vendor`)")
     ble = os.environ.get("FELUCCA_BLE") == "1"
     measure = ble and os.environ.get("BLE_MEASURE") == "1"
     if measure and os.environ.get("DRUM_PACKAGE") == "1":

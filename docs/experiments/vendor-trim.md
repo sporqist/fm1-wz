@@ -101,8 +101,8 @@ HFP, HID, RFCOMM, the A2DP sink SDP record, eSCO and AEC remain as in the vendor
 
 ```sh
 export WZ_DEPS=/path/to/deps
-make wifi        # Wi-Fi edition, runs the trim guard
-make firmware    # WZ26, runs the trim guard
+make wifi-vendor        # Wi-Fi edition, runs the trim guard
+make firmware-vendor    # WZ26, runs the trim guard
 CC=gcc sh tools/wz_host_checks.sh
 sh tools/wz_candidate_checks.sh
 make wifi-test

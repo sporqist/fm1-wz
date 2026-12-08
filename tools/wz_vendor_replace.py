@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """V2 size experiment: relink the Wi-Fi edition with fm1-base's independent Bluetooth stack in place of JieLi's.
 
-    make wifi                                # the reference build this compares against
+    make wifi-vendor                                # the reference build this compares against
     python3 tools/wz_radio.py --fetch --only suites    # pinned fm1-base and felucca-bsp, and their host suites
     python3 tools/wz_vendor_replace.py [--open-crypto]
 
@@ -63,7 +63,7 @@ def link_inputs():
         elif line.startswith("LOAD ") and not re.search(r"lto-llvm-[\w-]+\.o$", line):
             files.append(line[5:])
     if not files:
-        raise SystemExit("run make wifi first")
+        raise SystemExit("run make wifi-vendor first")
     return files
 
 
@@ -115,7 +115,7 @@ def main():
     subprocess.run([*linker, "-T", OUT / "fit.ld", *inputs, "-o", control], check=True)
     reference = measure(OUT / "fit.elf")
     if measure(control) != reference:
-        raise SystemExit("the control relink differs from make wifi")
+        raise SystemExit("the control relink differs from make wifi-vendor")
     replaced = REPLACED | ({"crypto_toolbox_Osize.a"} if args.open_crypto else set())
     kept = [f for f in inputs if Path(f).name not in replaced]
     own = WORK / "own.elf"

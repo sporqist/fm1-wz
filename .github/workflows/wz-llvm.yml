@@ -1,6 +1,7 @@
 name: WZ open LLVM firmware
-# Both editions built with the open pi32v2 LLVM (tools/llvm_tc.py pins its archives and binaries per host) on Linux
-# and natively on Windows, byte-compared. Public inputs only: the JieLi toolchain and AC79 SDKs that `make bootstrap`
+# The release build: both editions with the open pi32v2 LLVM (tools/llvm_tc.py pins its archives and binaries per host)
+# on Linux and natively on Windows, byte-compared, rebuilt once to prove it reproducible, and compared with the vendor
+# fallback build in the emulator. Public inputs only: the JieLi toolchain and AC79 SDKs that `make bootstrap`
 # fetches by hash and commit, and the open LLVM release. The Linux job builds the vendor reference (and with it the
 # pinned update loader, which only the Linux-only JieLi toolchain can build) and hands the Windows job the loader, the
 # SDK's radio export and the three packaging files; the Windows build checks the export's tree hash and the loader's
@@ -28,24 +29,47 @@ jobs:
       - name: Install pinned Linux x86-64 build dependency
         run: |
           echo 'Pillow==11.1.0 --hash=sha256:3764d53e09cdedd91bee65c2527815d315c6b90d7b8b79759cc48d7bf5d4f114' | python3 -m pip install --only-binary=:all: --require-hashes -r /dev/stdin
-      - name: Fetch the pinned vendor toolchain and SDKs, build the vendor reference and the loader
+      - name: Fetch the pinned vendor toolchain and SDKs (the update loader and the fallback build need them)
         run: |
           export WZ_DEPS="$RUNNER_TEMP/wz-deps"
           echo "WZ_DEPS=$WZ_DEPS" >> "$GITHUB_ENV"
           make bootstrap
-          make firmware wifi CC=gcc
-      - name: Fetch the pinned open toolchain and test the ROM guard
+      - name: Test the ROM guard
         run: |
           python3 tools/llvm_tc.py fetch
           python3 -B tests/wz_rom_guard_test.py -v
-      - name: Build both editions with the open toolchain
+      - name: Release build, both editions with the open toolchain (host suites, gates, region headroom)
         run: |
-          export AC79_SDK="$WZ_DEPS/package" AC79_BT_SDK="$WZ_DEPS/radio-export" WZ_LOADER="$PWD/build/loader/ota.bin"
-          python3 tools/build.py --toolchain llvm
-          python3 tools/build.py --toolchain llvm --wifi
+          make firmware wifi CC=gcc
           sha256sum build/headphone-session-wz26-llvm/felucca.bin build/headphone-session-wz1.0-rc1-llvm/felucca.bin \
             build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc \
             build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc | tee llvm-linux.sha256
+      - name: Rebuild from nothing and compare (the release build is reproducible)
+        run: |
+          rm -rf build/headphone-session-wz26-llvm build/headphone-session-wz1.0-rc1-llvm
+          python3 tools/build.py --toolchain llvm
+          python3 tools/build.py --toolchain llvm --wifi
+          sha256sum -c llvm-linux.sha256
+      - name: Fallback build, both editions with the vendor compiler
+        run: |
+          make firmware-vendor wifi-vendor CC=gcc
+          sha256sum build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc \
+            build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
+      - name: Emulator comparison, vendor and open build, at 1x, 2x and 3x knob speed
+        run: |
+          sudo apt-get install -y libasound2-dev
+          for edition in wz26-llvm wz26; do
+            python3 tools/wz_emu.py --fetch --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ26.fwsc
+          done
+          for edition in wz1.0-rc1-llvm wz1.0-rc1; do
+            python3 tools/wz_emu.py --wifi --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
+          done
+          for speed in 1 2 3; do
+            python3 tools/wz_emu_diff.py --speed $speed build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc \
+              build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc
+            python3 tools/wz_emu_diff.py --wifi --speed $speed build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc \
+              build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
+          done
       - name: Stage the Windows job's inputs
         run: |
           in="$RUNNER_TEMP/llvm-inputs"

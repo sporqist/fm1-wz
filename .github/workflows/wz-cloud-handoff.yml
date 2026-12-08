@@ -39,8 +39,8 @@ jobs:
           export WZ_DEPS="$RUNNER_TEMP/wz-deps"
           make bootstrap
           git worktree add --detach "$RUNNER_TEMP/rebuild" HEAD
-          make firmware wifi wifi-relink
-          make -C "$RUNNER_TEMP/rebuild" firmware wifi
+          make firmware-vendor wifi-vendor wifi-relink
+          make -C "$RUNNER_TEMP/rebuild" firmware-vendor wifi-vendor
           for package in build/loader/ota.bin build/headphone-session-{wz26,wz1.0-rc1}/felucca.bin \
             build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc; do
             cmp "$package" "$RUNNER_TEMP/rebuild/$package"

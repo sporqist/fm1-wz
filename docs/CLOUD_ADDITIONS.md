@@ -14,7 +14,7 @@ On Linux x86-64, run the following from the repository root with the pinned depe
 
 ```sh
 make bootstrap
-make wifi
+make wifi-vendor
 make wifi-relink
 ```
 

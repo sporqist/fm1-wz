@@ -26,7 +26,7 @@ Two independent clean builds of [21c4461](https://github.com/sporqist/fm1-wz/com
 Use fresh Linux checkouts with Git line-ending conversion off. A converted SDK config file will fail the library guard. Start with `make bootstrap` or use the same pinned environment as above with a checked-out radio SDK.
 
 ```sh
-make wifi
+make wifi-vendor
 python3 tests/wifi/pair.py --layer-bench
 python3 tools/wz_layout.py --map build/headphone-session-wz26-wifi/fit.map
 ```

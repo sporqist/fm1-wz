@@ -1,6 +1,6 @@
 # Building Felucca
 
-For the Wanderzirkus WZ26 installer, use `make -j2 release` on x86-64 Linux. The [WZ26 build guide](WANDERZIRKUS.md#build-from-source) covers the host checks, compiler comparisons, and package outputs.
+For the Wanderzirkus installers, use `make -j2 release` on x86-64 Linux (the open LLVM build; `make firmware-vendor wifi-vendor` is the JieLi fallback). The [WZ26 build guide](WANDERZIRKUS.md#build-from-source) covers the host checks, compiler comparisons, and package outputs.
 
 The build makes three files in `build/`:
 
@@ -55,12 +55,16 @@ Build options (environment, `0` or `1`; defaults in `firmware/src/felucca.c`):
 | `FELUCCA_CDC` | 1 | USB serial console |
 | `FELUCCA_UART` | 0 | TRS MIDI IN (not tested on hardware) |
 
-## Open LLVM build (Linux and Windows)
+## Wanderzirkus release build: the open LLVM (Linux and Windows), vendor compiler as fallback
 
-The Wanderzirkus editions also build with the open [pi32v2 LLVM 23.1.6-2](https://github.com/jvitkauskas/pi32v2-llvm/releases/tag/pi32v2-23.1.6-2)
-natively on x86-64 Linux and on Windows (PowerShell, no WSL). Releases still use the JieLi build; this one is the
-parallel build ([docs/experiments/llvm.md](docs/experiments/llvm.md)). `tools/llvm_tc.py` pins the release archive and
-the compiler, linker, objcopy, objdump and builtins by SHA-256 for each host; Linux and Windows make the same bytes.
+The Wanderzirkus editions (WZ26 Classic and WZ1.0-RC1 Wi-Fi) are built for release with the open
+[pi32v2 LLVM 23.1.6-2](https://github.com/jvitkauskas/pi32v2-llvm/releases/tag/pi32v2-23.1.6-2), natively on x86-64
+Linux and on Windows (PowerShell, no WSL). `tools/llvm_tc.py` pins the release archive and the compiler, linker,
+objcopy, objdump and builtins by SHA-256 for each host; Linux and Windows make the same bytes. The update loader stays
+the pinned, JieLi-built `build/loader/ota.bin` (`tools/frozen_base.txt`): it is never rebuilt by the open compiler.
+The decision, the measurements and the status of the hardware rounds are in
+[docs/experiments/llvm.md](docs/experiments/llvm.md). The open build is host- and emulator-verified. The hardware
+rounds qualify it, with the vendor build as the fallback.
 
 Inputs (from `make bootstrap` on Linux, or a copy of them on Windows):
 
@@ -68,31 +72,41 @@ Inputs (from `make bootstrap` on Linux, or a copy of them on Windows):
 | --- | --- | --- |
 | `AC79_BT_SDK` | the AC79 SDK 1.2.13 radio export (`$WZ_DEPS/radio-export`) | tree hash `SDK_SHA` |
 | `AC79_SDK` | the SDK 1.2.1 package, or only its `cpu/wl82/tools` `uboot.boot`, `cfg_tool.bin`, `cfg/eq_cfg_hw.bin` | per-file hash |
-| `WZ_LOADER` | the update loader the vendor build made (`build/loader/ota.bin`) | `LOADER_SHA256` |
+| `WZ_LOADER` | the pinned update loader (default `build/loader/ota.bin`, made by `make loader`) | `LOADER_SHA256` |
 | `WZ_LLVM` | optional: an unpacked toolchain instead of `build/wz-llvm` | per-binary hash |
 
 Linux:
 
 ```sh
-make bootstrap && make firmware            # the vendor reference and build/loader/ota.bin
-make firmware-llvm wifi-llvm
+make bootstrap
+make firmware wifi          # loader, then WZ26 and WZ1.0-RC1 with the open LLVM, host suites, gates, region headroom
+make release                # bootstrap, host checks, both editions
 ```
+
+The images are `build/headphone-session-wz26-llvm/` and `build/headphone-session-wz1.0-rc1-llvm/`. `make firmware-vendor`
+and `make wifi-vendor` build the same sources with the JieLi compiler into `build/headphone-session-wz26/` and
+`build/headphone-session-wz1.0-rc1/` (the fallback, and the reference of the emulator comparison). Their installers
+are built exactly as before.
 
 Windows (PowerShell):
 
 ```powershell
 $env:AC79_BT_SDK = "$env:LOCALAPPDATA\fm1-wz\reference\radio-export"
 $env:AC79_SDK = "$env:LOCALAPPDATA\fm1-wz\reference\pack"
-$env:WZ_LOADER = "$env:LOCALAPPDATA\fm1-wz\reference\loader\ota.bin"
+$env:WZ_LOADER = "$env:LOCALAPPDATA\fm1-wz\reference\loader\ota.bin"      # from the Linux `make loader`
 python tools/llvm_tc.py fetch
 python tools/build.py --toolchain llvm            # build/headphone-session-wz26-llvm
 python tools/build.py --toolchain llvm --wifi     # build/headphone-session-wz1.0-rc1-llvm
 ```
 
-Each build runs the same checks as the vendor one (the dataflow ROM guard, RAM code, the update path, the Bluetooth
-boot, the BLE RAM gate, the loader pin) and stops on any failure. `python tests/wz_rom_guard_test.py` tests the guard.
-`--release` stays vendor-only. The CI workflow `wz-llvm.yml` builds both editions on Linux and Windows and compares the
-hashes.
+Each build runs the same gates as the vendor one and stops on any failure, with no whitelist: the dataflow ROM
+guard, RAM code inside `.ram_text`, the update path against its reference core, the Bluetooth boot, the BLE RAM gate,
+the Wi-Fi DMA buffers below `0x01C20000` and the loader pin. `python3 tools/wz_regions.py BUILD_DIR` prints the headroom of
+every region (app flash, RAM code, static RAM, pool, no-init). `python tests/wz_rom_guard_test.py` tests the guard.
+`tools/wz_emu_diff.py` replays the same input on the vendor and the open package in fm1-emu (frames, audio, SAFE START,
+knob input at 1x to 3x). `--release` is the original Felucca package and stays vendor-only. The CI workflow
+`wz-llvm.yml` builds both editions on Linux and Windows, rebuilds them to prove them reproducible, compares the hashes
+and runs the vendor fallback and the emulator comparison.
 
 ## Samples
 

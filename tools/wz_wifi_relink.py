@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Repeat the Wi-Fi size experiments against an existing make wifi build."""
+"""Repeat the Wi-Fi size experiments against an existing make wifi-vendor build."""
 from pathlib import Path
 import re
 import subprocess
@@ -39,7 +39,7 @@ def inputs():
             path = Path(line[5:])
             if not re.fullmatch(r"lto-llvm-[\w-]+\.o", path.name):
                 if not path.is_file() or path.suffix not in (".o", ".a"):
-                    raise ValueError(f"Missing or unexpected link input {path.name}. Run make wifi first.")
+                    raise ValueError(f"Missing or unexpected link input {path.name}. Run make wifi-vendor first.")
                 files.append(str(path.resolve()))
     return files
 

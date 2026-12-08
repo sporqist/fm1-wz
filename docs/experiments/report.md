@@ -10,7 +10,7 @@ Use a clean Linux checkout with the release tag history and a fresh dependency d
 unset JIELI_TOOLCHAIN AC79_SDK AC79_BT_SDK
 export WZ_DEPS="$PWD/build/wz-deps"
 make bootstrap
-make wifi
+make wifi-vendor
 export JIELI_TOOLCHAIN="$WZ_DEPS/jieli-linux-toolchains-20260730.1"
 export AC79_SDK="$WZ_DEPS/package"
 python3 tools/wz_report.py create . --wifi --sdk "$WZ_DEPS/radio-export" --out build/rc.json

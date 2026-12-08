@@ -66,7 +66,7 @@ Both backends also need:
 
 ## Size
 
-Built with the vendor toolchain (`make wifi`, `WZ_WIFI_DEFS` for the variants) and measured with [`wz_space.py`](../../tools/wz_space.py). The `wz_wifi.o` column sums its sections in the linker map. Every build passed the update-reference, Bluetooth boot and loader checks.
+Built with the vendor toolchain (`make wifi-vendor`, `WZ_WIFI_DEFS` for the variants) and measured with [`wz_space.py`](../../tools/wz_space.py). The `wz_wifi.o` column sums its sections in the linker map. Every build passed the update-reference, Bluetooth boot and loader checks.
 
 | Build | Application flash free | Static RAM free | Pool free | `wz_wifi.o` in flash |
 | --- | ---: | ---: | ---: | ---: |

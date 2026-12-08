@@ -237,7 +237,7 @@ This downloads a checksum-pinned JieLi compiler and two commit-pinned SDKs into 
 | `make -j2 check` | Tests the audio ISR, codec, sample packing, two panels, two headsets, replication, and split sessions using a host C compiler. |
 | `make sanitize` | Runs the native WZ26 audio and packing checks under AddressSanitizer. |
 | `make compare` | Compiles the host DSP at O2, Os, and O3, verifies identical PCM across profiles, and writes median host CPU time per frame for each workload to `build/wz-compare/report.json`. |
-| `make bootstrap` then `make firmware` | Builds the production pi32v2 installer and link map with the loader, RAM, flash, Bluetooth boot, and update checks. |
+| `make bootstrap` then `make firmware` | Builds the production WZ26 installer with the open pi32v2 LLVM and the pinned loader, with the RAM, flash, Bluetooth boot, and update checks. `make firmware-vendor` builds it with the JieLi compiler (the fallback) and writes the link map. |
 | `make candidate CODEC_OPT=Os` | After bootstrap, compiles the target SBC path with Os. O2 is also available. Each candidate gets its own directory under `build/` and passes through the production linker and package checks. |
 
 For incremental target compilation, install ccache. Make detects it automatically and keys compiler identity by content. The shipping SBC setting is Oz. Host timings apply to the selected host compiler and CPU. Set `CC` to choose another host compiler. The upstream Felucca build remains documented in [BUILDING.md](BUILDING.md).
@@ -248,7 +248,7 @@ The sequencer and FM-Link are from DEADACTIVE’s Hortator, derived from Hügelt
 
 ### Wi-Fi Host / Join with Classic headphones
 
-Install the WZ26-WIFI panel-pairing edition on each instrument (build with `make bootstrap` and `make wifi`). Independently built copies work together. Turn Bluetooth on. In the Bluetooth menu, turn K1 left on ROLE for Host. On the other unit turn K1 right on ROLE for Join. The host displays four groups of four hexadecimal digits. On Join, turn K1 for each digit and press OCT+ to advance. OCT− moves back one digit, or cancels from the first digit. If the code was entered incorrectly, select Join again.
+Install the WZ26-WIFI panel-pairing edition on each instrument (build with `make bootstrap` and `make wifi`; `make wifi-vendor` is the JieLi-compiler fallback). Independently built copies work together. Turn Bluetooth on. In the Bluetooth menu, turn K1 left on ROLE for Host. On the other unit turn K1 right on ROLE for Join. The host displays four groups of four hexadecimal digits. On Join, turn K1 for each digit and press OCT+ to advance. OCT− moves back one digit, or cancels from the first digit. If the code was entered incorrectly, select Join again.
 
 The host provides a channel 6 WPA2 network. The code selects the host and derives the network credential. Keep the displayed code private. A successful link saves it on each instrument alongside its own headphone settings. The pair can reconnect after a restart. Selecting Host again generates a fresh code. Each instrument handles its own Classic headphones. Radio coexistence and playback timing on physical instruments still need validation.
 
