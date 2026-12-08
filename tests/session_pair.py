@@ -100,7 +100,10 @@ def run(folder, library, follower_library=None, transfer=None):
         assert guest.status() == 0, (guest.guest_label(), guest.status(), leader.detail())
 
     leader.device_screen(os.fsencode(ROOT / "build" / ("session-bluetooth.ppm")))
-    check_initials(leader, 202, 25, secondary)
+    if not hasattr(leader, "device_session_choose"):
+        check_initials(leader, 202, 25, secondary)   # (the radio page's header; the Wi-Fi edition's SESSION menu has none)
+    if hasattr(guest, "device_session_choose"):
+        guest.device_open_session_row()   # (the Wi-Fi edition: its SESSION menu's SHARING row is the old SESSION row)
     leader.device_button(OK)
     guest.device_button(OK)
     if follower_library:

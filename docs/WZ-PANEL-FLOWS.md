@@ -7,7 +7,7 @@ This is a proposed 240 × 240 panel flow for [Wanderzirkus 1.0](WZ-STAGE-1.md). 
 | Choose | First screen | Further controls |
 | --- | --- | --- |
 | **Session** | Host, Join, Time Sync or the current session | Partner, layout, assignment, auto-rejoin, recovery, Leave |
-| **Bluetooth** | Current or last headset, Connect, Pair new | Headset volume, Restart audio, Disconnect, Forget, automatic reconnect and startup |
+| **Headphones** | Current or last headset, Connect, Pair new | Headset volume, Restart audio, Disconnect, Forget, automatic reconnect and startup |
 | **Audio Output** | Speaker and jack policy, USB, monitor alignment | Speaker EQ, USB level, calibration click and saved delay |
 
 The Wi-Fi edition can host a session with Bluetooth headphones off. Connecting headphones works without a session. In the BLE fallback, explain when switching off Bluetooth would also close the session and ask before doing so. Keep peer identity and headset identity separate.
@@ -16,9 +16,9 @@ The Wi-Fi edition can host a session with Bluetooth headphones off. Connecting h
 
 Use a stable title, a short status, a large central task area and a fixed footer. Limit a decision screen to a few choices. Use two lines for a long name, then show a short distinguishing suffix for duplicate names. Keep the highlight on the selected device as discovery results arrive. Use a mark and text alongside colour. The examples below illustrate content hierarchy. Validate exact glyph widths in the renderer.
 
-## Bluetooth · first pairing
+## Headphones · first pairing
 
-Opening Bluetooth with a remembered headset gives **Connect** first. An active headset opens its control page. Otherwise offer **Pair new** immediately.
+Opening Headphones with a remembered headset gives **Connect** first. An active headset opens its control page. Otherwise offer **Pair new** immediately.
 
 | Screen | What the player sees | What happens next |
 | --- | --- | --- |
@@ -44,10 +44,10 @@ OCT- Cancel  OCT+ Connect   OCT- Cancel
 
 The local test must respect Digital Only, leave the partner untouched and stop when dismissed. If a headset-only test path is unavailable, offer guidance using the current mix instead. Never play a surprise test sound through a speaker.
 
-## Bluetooth · everyday use
+## Headphones · everyday use
 
 ```text
-BLUETOOTH                   NO SOUND?
+HEADPHONES                  NO SOUND?
 WH-1000XM5                  WH-1000XM5
 Audio sending               Music at source
                             Packets moving

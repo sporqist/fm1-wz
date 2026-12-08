@@ -88,10 +88,11 @@ class Link(wz_pair.Pair):
         with patch.object(wz_pair, "device", panel):
             super().__init__(folder, reverse, missing, 11, loss)
         # The Wi-Fi pairing flow returns to SESSION directly, while the
-        # Classic fixture walks there from ROLE. Start on the same row.
+        # Classic fixture walks there from ROLE. Start on the same row: the Classic
+        # SESSION row is the Wi-Fi edition's SHARING row.
         for unit in self.units:
             unit.device_open_session_row()
-            assert unit.device_menu_row() == b"SESSION"
+            assert unit.device_menu_row() in (b"SESSION", b"SHARING")
         if self.wire:
             self.h.bulk_codec_check()
             self.h.bulk_large_sample()

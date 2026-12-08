@@ -205,7 +205,7 @@ static void phones_draw(void)
             else if (s.volume == -2) hint = "MASTER SETS LOCAL MIX";
         } else {
             if (phone_db.has_last) PH_ROW("CONNECT", id);
-            else title = "BLUETOOTH";
+            else title = "HEADPHONES";
             PH_ROW("PAIR NEW", 0);
             if (phone_db.has_last) PH_ROW("FORGET", 0);
             if (s.retry && phone_db.has_last && (s.phase == HP_IDLE || s.phase == HP_FAILED)) status = "RETRYING";
@@ -276,7 +276,7 @@ static void phones_draw(void)
         PH_ROW("FORGET", id);
         break;
     default:
-        title = "BLUETOOTH";
+        title = "HEADPHONES";
         status = ph.error;
         PH_ROW(ph.operation ? "RETRY" : "BACK", 0);
         PH_ROW("PAIR NEW", 0);

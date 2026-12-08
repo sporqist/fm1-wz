@@ -124,7 +124,7 @@ void device_init(int follower, const uint8_t *saved)
     song.g[G_CLOCK] = follower ? CLK_LINK : 0;
     device_link(1);
     ui.menu = 3;
-    btp.sel = BTR_SESSION;
+    btp.sel = BTR_HOME;
     btp.on = 1;
 }
 void device_tick(unsigned ms)
@@ -136,14 +136,39 @@ void device_tick(unsigned ms)
         bt_fml.seen_at = fm1_ticks();
     ws_frame();
 }
+#if WZ_WIFI_SESSION
+/* The Wi-Fi edition's session rows are SESSION's (wz_panel.c). The row the radio page's SESSION row was is SHARING;
+ * HOST, JOIN and the others are chosen by action through wz_input. */
+void device_button(unsigned b);
+void device_open_session(void) { wz_open(MI_SESSION); }
+int device_session_choose(unsigned action)
+{
+    uint8_t rows[14];
+    unsigned n = wz_actions_for(rows);
+    for (unsigned i = 0; i < n; ++i)
+        if (rows[i] == action) {
+            wz_sel = (uint8_t)i;
+            device_button(B_OCTUP);
+            return 1;
+        }
+    return 0;
+}
 void device_open_session_row(void)
 {
-#if WZ_WIFI_SESSION
-    wz_close();                     /* ROLE leaves RADIO SETTINGS for the pairing pages */
-#endif
+    uint8_t rows[14];
+    unsigned n = wz_actions_for(rows);
+    wz_open(MI_SESSION);
+    wz_sel = 0;
+    for (unsigned i = 0; i < n; ++i)
+        if (rows[i] == WA_SHARE) wz_sel = (uint8_t)i;
+}
+#else
+void device_open_session_row(void)
+{
     bt_page_open();
     btp.sel = BTR_SESSION;
 }
+#endif
 int device_take(uint8_t *out)
 {
     unsigned n = length;
@@ -235,13 +260,31 @@ int device_save_done(void) { return ws.menu.done; }
 int device_save_slot(void) { return ws.menu.cursor.target; }
 int mode(void) { return ws.mode; }
 int panel_menu(void) { return ui.menu; }
+#if WZ_WIFI_SESSION
+unsigned device_menu_rows(void)
+{
+    uint8_t rows[14];
+    return ui.menu == 3u && wz_route == WZ_SESSION ? wz_actions_for(rows) : bt_page_rows();
+}
+#else
 unsigned device_menu_rows(void) { return bt_page_rows(); }
+#endif
 const char *device_menu_row(void)
 {
     if (ui.menu == 1u && ui.menu_sel < MI_COUNT)
         return MI_NAME[ui.menu_sel];
+#if WZ_WIFI_SESSION
+    if (ui.menu == 3u && wz_route == WZ_SESSION) {
+        uint8_t rows[14];
+        unsigned n = wz_actions_for(rows);
+        return wz_sel < n ? wz_actions[rows[wz_sel]] : "";
+    }
+    if (ui.menu == 3u && !wz_route && btp.sel < BT_SET_ROWS)
+        return BT_NAME[btp.sel];
+#else
     if (ui.menu == 3u && btp.sel < BT_SET_ROWS)
         return BT_NAME[btp.sel];
+#endif
     return "";
 }
 const char *device_native_page(void) { return ui.home ? "HOME" : cur_page()->title; }

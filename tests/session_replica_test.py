@@ -27,7 +27,17 @@ def compile_pair(folder, wifi=False):
     return [lib, lib]
 
 
+WA_HOST, WA_JOIN = 0, 1   # firmware/src/wz_panel.c: the Wi-Fi edition's SESSION actions
+
+
 def choose(dev, join):
+    if hasattr(dev, "device_session_choose"):
+        # The Wi-Fi edition: HOST and JOIN are rows of its SESSION menu (the radio page has no ROLE row).
+        dev.device_open_session()
+        assert dev.device_session_choose(WA_JOIN if join else WA_HOST)
+        assert bool(dev.device_joins()) == join
+        assert dev.device_radio_role() == int(not join)
+        return
     dev.device_open_session_row()
     for _ in range(3):
         dev.device_turn(SELECT, -1)

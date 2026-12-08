@@ -25,6 +25,8 @@ int main(void)
     device_init(0, 0);
     device_link(0);
     ui.menu = 1;
+    ui.menu_sel = MI_BT;
+    capture("build/menu.ppm");                    /* HEADPHONES is the second row */
     ui.menu_sel = MI_SESSION;
     ok();
     assert(wz_route == WZ_SESSION && !pair_active);
@@ -51,6 +53,7 @@ int main(void)
     assert(ui.menu == 1);
     select_by(1); ok();
     assert(wz_route == WZ_PHONES && ph.page == PH_PREP);
+    capture("build/headphones.ppm");
     back();
     assert(ui.menu == 1 && !ph.active);
     select_by(1); ok();
@@ -110,6 +113,52 @@ int main(void)
     bt_st.loaded = 0;
     bt_st_load();
     assert(fx_peak_guard && speaker_mode() == SPEAKER_DIGITAL_ONLY && phone_db.last[0] == 7);
+    /* The menu's row is HEADPHONES, and the radio page behind SESSION > RADIO SETTINGS holds the radio and the
+     * headphone rows only: the session rows (ROLE, MODE, SESSION, RECOVERY, LAYOUT) are SESSION's. */
+    assert(!strcmp(MI_NAME[MI_BT], "HEADPHONES"));
+    assert(BT_SET_ROWS == 7 && !BT_DEVICES);
+    assert(!strcmp(BT_NAME[BTR_ON], "BLUETOOTH") && !strcmp(BT_NAME[BTR_AUTO], "AUTOSTART") &&
+           !strcmp(BT_NAME[BTR_PHONES], "HEADPHONES") && !strcmp(BT_NAME[BTR_VOLUME], "BT VOL") &&
+           !strcmp(BT_NAME[BTR_SPEAKER], "SPEAKER") && !strcmp(BT_NAME[BTR_ALIGN], "AUDIO SYNC") &&
+           !strcmp(BT_NAME[BTR_DELAY], "DELAY MS"));
+    for (unsigned i = 0; i < BT_SET_ROWS; ++i)
+        assert(strcmp(BT_NAME[i], "ROLE") && strcmp(BT_NAME[i], "MODE") && strcmp(BT_NAME[i], "SESSION") &&
+               strcmp(BT_NAME[i], "RECOVERY") && strcmp(BT_NAME[i], "LAYOUT") && strcmp(BT_NAME[i], "RECONNECT"));
+    btp.on = 1;
+    wz_close();                                     /* SESSION > RADIO SETTINGS */
+    bt_page_open();
+    assert(ui.menu == 3 && bt_page_rows() == BT_SET_ROWS && btp.sel == BTR_ON);
+    btp.msg = 0;                                    /* (an earlier step's message) */
+    btp.msg_t = 0;
+    capture("build/radio.ppm");
+    select_by(1);
+    assert(btp.sel == BTR_AUTO);
+    capture("build/radio-autostart.ppm");
+    select_by(-1);
+    back();
+    ui.menu = 0;
+    /* SESSION: unlinked, it offers the roles and the recovery; linked it offers the share state and MODE. */
+    uint8_t rows[14];
+    unsigned n = wz_actions_for(rows), has_recover = 0, has_share = 0, has_mode = 0;
+    for (unsigned i = 0; i < n; ++i)
+        has_recover |= rows[i] == WA_RECOVER, has_share |= rows[i] == WA_SHARE, has_mode |= rows[i] == WA_MODE;
+    assert(has_recover && !has_share && !has_mode);
+    device_link(1);
+    n = wz_actions_for(rows);
+    has_recover = has_share = has_mode = 0;
+    for (unsigned i = 0; i < n; ++i)
+        has_recover |= rows[i] == WA_RECOVER, has_share |= rows[i] == WA_SHARE, has_mode |= rows[i] == WA_MODE;
+    assert(has_recover && has_share && has_mode);
+    wz_open(MI_SESSION);
+    for (unsigned i = 0; i < n; ++i)
+        if (rows[i] == WA_MODE) wz_sel = (uint8_t)i;
+    bt_st.r.set &= (uint8_t)~BT_TIME_ONLY;          /* (wz_open loaded the saved state of the pairing steps above) */
+    assert(!bt_time_only());
+    change(1);
+    assert(bt_time_only());
+    change(-1);
+    assert(!bt_time_only());
+    capture("build/session-linked.ppm");
     puts("Panel tasks, quiet routing, monitor preview, headset profiles and stopped persistence passed");
     return 0;
 }

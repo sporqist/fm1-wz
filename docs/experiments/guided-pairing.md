@@ -26,7 +26,7 @@ If the link drops after a local approval, that side tries the bond over WPA2. On
 
 ## Panel flow
 
-The pages live under SESSION ([`wz_pairing.c`](../../firmware/src/wz_pairing.c)). **HOST**, **JOIN** and **TIME SYNC** open them, and so does RADIO SETTINGS → ROLE.
+The pages live under SESSION ([`wz_pairing.c`](../../firmware/src/wz_pairing.c)). **HOST**, **JOIN** and **TIME SYNC** open them. RADIO SETTINGS no longer has a ROLE row.
 
 | Page | Host | Guest | OCT+ | OCT− |
 | --- | --- | --- | --- | --- |

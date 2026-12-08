@@ -7,7 +7,7 @@
 #if WZ_WIFI_SESSION
 enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_MIXER, MI_CONTROLS, MI_DISPLAY, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_PROJECTS,
        MI_COUNT, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACK };
-static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "MIXER", "CONTROLS",
+static const char *const MI_NAME[MI_COUNT] = {"SESSION", "HEADPHONES", "AUDIO OUTPUT", "MIXER", "CONTROLS",
                                               "DISPLAY", "KEY LIGHTS", "HARDWARE CALIBRATION", "ABOUT", "PROJECTS"};
 static void wz_open(unsigned which);
 #else

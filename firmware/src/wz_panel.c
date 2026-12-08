@@ -142,11 +142,16 @@ static void wz_back(void)
     } else wz_go(WZ_SESSION, 0);
 }
 
+/* What the radio page used to hold of the session (its ROLE, MODE, SESSION, RECOVERY and LAYOUT rows) is here:
+ * HOST and JOIN are ROLE, TIME SYNC and MODE are MODE (MODE also changes a linked pair without pairing again),
+ * SHARING is the old SESSION row (the share state, stop sharing but stay linked, open it again), PEER VIEW is the
+ * old LAYOUT row's OCT+, and LAYOUT and RECOVERY are the same rows. New entries go after the old ones. */
 enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_EDIT, WA_LAYOUT, WA_RECOVER, WA_AUTO,
-       WA_NAME, WA_LEAVE, WA_FORGET, WA_ADVANCED };
+       WA_NAME, WA_LEAVE, WA_FORGET, WA_ADVANCED, WA_SHARE, WA_MODE, WA_PEEK };
 static const char *const wz_actions[] = {
     "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "SESSION EDITOR", "LAYOUT",
-    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "RADIO SETTINGS"
+    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "RADIO SETTINGS",
+    "SHARING", "MODE", "PEER VIEW"
 };
 static unsigned wz_actions_for(uint8_t *rows)
 {
@@ -157,17 +162,23 @@ static unsigned wz_actions_for(uint8_t *rows)
 #if WZ_HANDOVER
         rows[n++] = WA_VIEW;
 #endif
+        if (!bt_time_only()) rows[n++] = WA_SHARE;
         if (ws.mode && !bt_time_only()) rows[n++] = WA_EDIT;
-        /* A code typed in RADIO SETTINGS > ROLE is managed there. */
         if (!ble_fml_ready() && pair_guided) rows[n++] = WA_RETRY;
+        rows[n++] = WA_MODE;
     } else {
+        if (ws_live()) {                            /* linked but not sharing: share again, or change the mode */
+            if (!bt_time_only()) rows[n++] = WA_SHARE;
+            rows[n++] = WA_MODE;
+        }
         if (saved) rows[n++] = WA_RETRY;
         rows[n++] = WA_HOST;
         rows[n++] = WA_JOIN;
         rows[n++] = WA_TIME;
     }
     if ((!active || song.g[G_CLOCK] != CLK_LINK) && !bt_time_only()) rows[n++] = WA_LAYOUT;
-    if (!bt_time_only()) rows[n++] = WA_RECOVER;
+    if (ws_layout) rows[n++] = WA_PEEK;
+    rows[n++] = WA_RECOVER;                         /* (in TIME SYNC too: the local project's recovery) */
     rows[n++] = WA_NAME;
     rows[n++] = WA_AUTO;
     if (active) rows[n++] = WA_LEAVE;
@@ -219,9 +230,49 @@ static void wz_connect(int join, int time, int retry)
     wz_go(retry ? WZ_SESSION : WZ_CODE, 0);
 }
 
+/* MODE: SESSION or TIME SYNC for a linked pair, without pairing again (K1 steps, OCT+ toggles). It acts on this
+ * unit's flag; the peer follows through its hello (bt_time_peer). Not while playing or saving. */
+static void wz_mode(int s)
+{
+    int current = !!(bt_st.r.set & BT_TIME_ONLY);
+    if ((s ? s > 0 : !current) == current) return;
+    if (transport_busy() || ws_file_active()) { bt_say("STOP FIRST"); return; }
+    bt_st.r.set ^= BT_TIME_ONLY;
+    bt_st_save();
+    bt_fml.next_hello = fm1_ticks();
+    bt_session_pending();
+}
+
+/* SHARING: K1 left stops sharing or editing (the pending host request and join wait too) and keeps the link, as the
+ * radio page's SESSION row did; OCT+ opens the session editor, or shares again over a live link. */
+static void wz_share(int s, int ok)
+{
+    if (s < 0) {
+        if (!(ws.mode || bt_st.r.rsv[1] || bt_join_wait)) return;
+        bt_session_cancel_wait();
+        ws_mode(WS_OFF);
+        song.seq_mode = 0;
+        ui.force = 1;
+    } else if (ok) {
+        if (ws.mode) ws_panel_open();
+        else if (btp.on && ws_live()) {
+            bt_session_cancel_wait();
+            bt_session_open(1);
+        } else bt_say("CONNECT FM-LINK FIRST");
+    }
+}
+
 static void wz_session_action(unsigned a, int s, int ok)
 {
-    if (s && a == WA_NAME) {
+    if (a == WA_MODE && (s || ok)) {
+        uint8_t rows[14];
+        wz_mode(s);
+        unsigned n = wz_actions_for(rows);          /* (TIME SYNC drops rows: the cursor stays on MODE) */
+        for (unsigned i = 0; i < n; ++i)
+            if (rows[i] == WA_MODE) wz_sel = (uint8_t)i;
+    } else if (a == WA_SHARE && (s < 0 || ok)) {
+        wz_share(s, ok);
+    } else if (s && a == WA_NAME) {
         wz_pref.name = row_turn(wz_pref.name & 7u, s, 8);
         wz_name_save("");
         bt_fml.next_hello = fm1_ticks();
@@ -252,6 +303,14 @@ static void wz_session_action(unsigned a, int s, int ok)
     case WA_VIEW: wz_go(WZ_OVERVIEW, 0); overview_open(); break;
 #endif
     case WA_EDIT: ws_panel_open(); break;
+    case WA_PEEK:                                   /* hold OCT+ to look at the partner's tracks (ui_input ws_peek) */
+        bt_page_close();
+        ui.menu = 0;
+        home_tracks();
+        ws_peek = 1;
+        song.seq_mode = 4;
+        ui_message("PEER VIEW");
+        break;
     case WA_RECOVER:
         if (!ws.pending && ws.menu.op < WS_TURN && !ws.menu.queued) {
             ws.recovery_local = !ws.mode;
@@ -442,7 +501,7 @@ static void wz_draw(void)
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
         2048u * (btp.msg_t != 0) + 4096u * live.active + 8192u * align_click + 32768u * ws_layout);
     if (wz_route == WZ_SESSION) {
-        sig = str_hash(sig, wz_player_name(1));
+        sig = str_hash(sig, wz_player_name(1)) ^ ((bt_st.r.set & BT_TIME_ONLY) << 22) ^ (bt_time_peer << 29);   /* (MODE) */
         if (ws.mode == WS_EDIT) {
             status = ws_local_label();
             if (!replica.blocked && !replica.ready)
@@ -506,8 +565,14 @@ static void wz_draw(void)
             if (a == WA_NAME) values[i] = wz_player_name(0);
             if (a == WA_AUTO) values[i] = wz_pref.manual ? "OFF" : "ON";
             if (a == WA_LAYOUT) values[i] = !ws_host_layout() ? "SHARED" : ws_host_layout() == 1 ? "1-4 / 5-8" : "5-8 / 1-4";
+            if (a == WA_SHARE) values[i] = ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "SOLO";
+            if (a == WA_MODE)
+                values[i] = bt_st.r.set & BT_TIME_ONLY ? "TIME SYNC" : bt_time_peer ? "PEER SYNC" : "SESSION";
         }
         unsigned a = actions[wz_sel];
+        if (a == WA_SHARE) hint = ws.mode ? "K1< STOP   OCT+ EDITOR" : "OCT+ OPEN SESSION";
+        if (a == WA_MODE) hint = "K1 CHANGE   OCT- BACK";
+        if (a == WA_PEEK) hint = "HOLD OCT+ TO LOOK";
         if (a == WA_HOST) {
             int slot = proj_loaded();
             if (slot < 0) status = "SHARE UNSAVED PROJECT";

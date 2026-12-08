@@ -1,10 +1,10 @@
 # Bluetooth headset workflow
 
-The Wi-Fi session build gives each player a local Bluetooth page. The legacy BLE build retains the compact page and radio behaviour. No headset action issues transport or project commands.
+The Wi-Fi session build gives each player a local **HEADPHONES** page (MENU → HEADPHONES). Its radio switch, AUTOSTART, speaker route and audio sync live under SESSION → RADIO SETTINGS. BLUETOOTH ON there is the one radio switch for the headphones and for the session link; Bluetooth LE is not used. The legacy BLE build retains the compact page and radio behaviour. No headset action issues transport or project commands.
 
 ## Panel checks
 
-1. Open **Bluetooth**. A unit without a saved headset offers **Scan**. A remembered headset offers **Connect** first. While streaming, K1 on **Volume** requests a change. The headset's last reported value and a pending request have separate rows. An unsupported control says **N/A**, and a missing initial reading says **Unknown**.
+1. Open **HEADPHONES**. A unit without a saved headset offers **Scan**. A remembered headset offers **Connect** first. While streaming, K1 on **Volume** requests a change. The headset's last reported value and a pending request have separate rows. An unsupported control says **N/A**, and a missing initial reading says **Unknown**.
 2. Lower MASTER before pairing. **Pair new** shows the route and warns when dropping a headset may restore the speaker. Use SELECT and OCT+ to inspect a discovery by name and four address digits, even during a search. The saved receiver has a star. The radio waits for inquiry cancellation before paging that device. OCT− always leaves the operation without waiting for the radio.
 3. Once packets advance, **Can you hear it?** shows local source activity, packet progress, route and volume. It uses the existing mix. Nothing plays automatically for testing. **No sound?** offers a media restart on the same connection before a full reconnect or new pairing. Check MASTER, the headset's own volume and competing sources. Moving packets alone cannot prove audible sound.
 4. **Disconnect** suspends retries until a deliberate connection or radio startup. On the disconnected page **Forget** defaults to **Keep**. Confirm only the named receiver. **Pair again** is a separate action that replaces the saved key only after finding that receiver in discovery.

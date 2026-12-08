@@ -6,20 +6,7 @@ static unsigned random_sample;
 void panel_restore(void) { btp.on = 0; bt_page_on(); }
 void panel_commit(void) { core_wifi_paired(); bt_st_poll(); }
 
-/* Guided pairing probes (tests/wifi/guided.py). Choices go through wz_input. */
-void device_open_session(void) { wz_open(MI_SESSION); }
-int device_session_choose(unsigned action)
-{
-    uint8_t rows[14];
-    unsigned n = wz_actions_for(rows);
-    for (unsigned i = 0; i < n; ++i)
-        if (rows[i] == action) {
-            wz_sel = (uint8_t)i;
-            device_button(B_OCTUP);
-            return 1;
-        }
-    return 0;
-}
+/* Guided pairing probes (tests/wifi/guided.py). Choices go through wz_input (device_session_choose, session_device.c). */
 int device_route(void) { return ui.menu == 3 ? wz_route : -1; }
 int device_guided(void) { return pair_guided; }
 int device_guide_fail(void) { return guide.fail; }

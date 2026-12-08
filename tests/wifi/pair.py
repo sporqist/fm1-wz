@@ -89,10 +89,9 @@ def run(folder, benchmark=False):
     code = C.create_string_buffer(8)
     for i, panel in enumerate(panels):
         panel.device_link(0)
-        panel.device_turn(session_pair.SELECT, -3)
-        assert panel.device_menu_row() == b"ROLE"
-        # RADIO SETTINGS > ROLE opens guided pairing: no code to show or type.
-        panel.device_turn(session_pair.K1, 1 if i else -1)
+        # SESSION > HOST or JOIN opens guided pairing: no code to show or type.
+        panel.device_open_session()
+        assert panel.device_session_choose(1 if i else 0)
         assert panel.device_guided() == 1 and not panel.core_wifi_code(code)
     # tests/wifi/guided.py runs the exchange. Here both panels approved and
     # hold the bond it derived; a partner with any other bond never links.

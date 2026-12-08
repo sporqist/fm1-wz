@@ -24,9 +24,13 @@ static void ws_panel_exit(void)
 #endif
     song.seq_mode = ws.mode == WS_EDIT ? 4 : 0;
     bt_page_open();
-    btp.sel = BTR_SESSION;
+    btp.sel = BTR_HOME;
 #if FELUCCA_HEADPHONE_AUDIO
+#if WZ_WIFI_SESSION
+    (void)local;                                    /* (SESSION's own RECOVERY row is still under the cursor) */
+#else
     if (local) btp.sel = BTR_RECOVER;
+#endif
 #endif
 }
 
