@@ -5,6 +5,8 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-08
+
 - **The FM-1 shows up as WZ FM-1, with a serial number of its own**: on USB the units were called Hortator and had no
   serial number, so two connected units were the same device to the computer. The product name is now **WZ FM-1** for
   the MIDI ports and the audio device (**WZ FM-1 8ch** with USB AUDIO 10 CH, in the build that has it), and every unit
