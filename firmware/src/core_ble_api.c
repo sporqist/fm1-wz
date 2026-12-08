@@ -20,7 +20,7 @@ void core_ble_stack_window(void)                /* the BLE tasks' stacks are in 
 {
 #if WZ_RAILS_STOCK
     fm1_irq_off();
-    fm1_rails_stock();                          /* (test builds: fm1_ble_hal.h) */
+    fm1_rails_stock();                          /* (fm1_ble_hal.h: M-VAVE's levels; default builds) */
     fm1_irq_on();
 #endif
 #if WZ_FORCE_LDO13

@@ -35,7 +35,7 @@ static inline void fm1_ldo13_force(void)
     fm1_p33_write(0x00u, (uint8_t)((c0 | 0x04u) & ~0x08u));
 }
 
-/* Test builds (WZ_RAILS_STOCK, 2026-12-08): the supply levels M-VAVE's own firmware sets before its radio starts,
+/* WZ_RAILS_STOCK (default on since 2026-12-09; tools/build_headphone.py): the supply levels M-VAVE's own firmware sets before its radio starts,
  * VDC14 level 7 (1.60 V, P3_ANA_CON6 bits 0-2) and SYSVDD level 15 (1.38 V, the core and SRAM rail, P3_ANA_CON9 bits
  * 0-3), raised one level at a time with ~100 us between steps; never lowered. The boot loader leaves 3 and 11, where
  * values loaded into the PC come back with flipped bits while the radio transmits at higher power. Interrupts off. */
