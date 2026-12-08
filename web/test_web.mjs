@@ -191,6 +191,13 @@ async function updater() {
     ok(got8 === "FM-1_901" && dev8.bad === 0, `fm1ota.js: install: running ${nm} (USB AUDIO 10 CH) -> loader -> ${back}`);
   }
 
+  // 1.3.0: the app's USB name is "WZ FM-1" (and "WZ FM-1 8ch" with USB AUDIO 10 CH); older Hortator / Felucca / stock units still found
+  for (const [nm, back] of [["WZ FM-1", "WZ FM-1"], ["WZ FM-1 MIDI 1", "WZ FM-1"], ["WZ FM-1 8ch", "WZ FM-1 8ch"], ["Hortator", "WZ FM-1"], ["Felucca", "WZ FM-1"], ["FM-1", "WZ FM-1"]]) {
+    const devW = new FakeFM1(image, { identity: "FM-1_900", name: nm, after: "FM-1_901", afterName: back });
+    const gotW = await new Updater(devW.access).install(image, "FM-1_901").then((r) => r, (x) => x);
+    ok(gotW === "FM-1_901" && devW.bad === 0, `fm1ota.js: install: running ${nm} -> loader -> ${back}`);
+  }
+
   const dev2 = new FakeFM1(image, { unplugAfter: 3 });
   dev2.boot("ota-FM-1_900", "Felucca Update");
   const t0 = Date.now();

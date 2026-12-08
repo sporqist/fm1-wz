@@ -37,7 +37,8 @@ LOADER_MARK = b"FELUCCA-LOADER-1"
 # as the web installer's "Return to official V15" (web/fm1pkg.js validateStockPackage)
 STOCK_V15_SHA256 = "db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a"
 PORT_RE = re.compile(r"fm-1|hortator|felucca|ota|composite|sinco|usb-midi", re.I)   # never probe other gear
-# (the app's USB name: "Hortator"; older firmware: "Felucca"; the update loader: "Felucca Update")
+# (the app's USB name: "WZ FM-1" since 1.3.0 ("WZ FM-1 8ch" with USB AUDIO 10 CH); before: "Hortator"; older firmware:
+# "Felucca"; the update loader: "Felucca Update". "WZ FM-1" holds "fm-1".)
 
 # seconds; the tests shorten them
 DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,

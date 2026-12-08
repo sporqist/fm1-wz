@@ -44,6 +44,7 @@
 #ifndef FELUCCA_UAC
 #define FELUCCA_UAC 1            /* USB audio input: the master output, 16-bit stereo 44.1 kHz (usb_app.c) */
 #endif
+#define USB_SERIAL_FLASH 1   /* usb_serial_boot is below: the stock config store gives the USB serial number */
 #include "usb_app8.c"        /* upstream 1.0's USB driver usb_app.c + MENU > USB AUDIO 10 CH (insertions only,
                                 tools/check_usb_fork.py; the update loader keeps usb.c) */
 #ifndef FELUCCA_UART
@@ -97,6 +98,28 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
     }
     return 0;
 }
+/* the unit's USB serial number (usb_serial.h): the stock Bluetooth address, read once, by the first usb_start (the first
+ * enumeration comes after it). The stock config store is scanned in 256-byte windows overlapping by a record less; no
+ * record, no serial. */
+static void usb_serial_boot(void)
+{
+    static uint8_t done;
+    uint8_t buf[256], mac[6];
+    uint32_t off, got = 0;
+    if (done)
+        return;
+    done = 1;
+    if (!flash_ok)
+        return;
+    for (off = USBS_FROM; off < USBS_TO; off += sizeof buf - (USBS_REC - 1u)) {
+        uint32_t n = USBS_TO - off < sizeof buf ? USBS_TO - off : (uint32_t)sizeof buf;
+        if (st_read(off, buf, n))
+            return;
+        got |= (uint32_t)usbs_find(buf, n, mac);
+    }
+    if (got)
+        usb_serial_set(mac);
+}
 static void audio_silence(void)                 /* IRQs off: the DMA would loop stale audio (buzz) */
 {
     uint32_t i;
@@ -131,6 +154,8 @@ static int st_save(uint32_t obj, const void *src, uint32_t len);
 #else
 #include "storage.c"
 #endif
+#else
+static void usb_serial_boot(void) {}
 #endif
 #include "project.c"
 #if FELUCCA_FLASH && FELUCCA_HEADPHONE_AUDIO

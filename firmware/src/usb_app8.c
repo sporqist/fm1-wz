@@ -322,22 +322,82 @@ static const uint8_t CFG8_DESC[] = {                   /* CFG_DESC, but 10 chann
     7, 5, 0x83, 2, 64, 0, 0,                            /* EP3 IN bulk */
 };
 typedef char cfg8_len_ok[sizeof CFG8_DESC == CFG_LEN && sizeof CFG8_DESC == sizeof CFG_DESC ? 1 : -1];
-static const uint8_t STR8_2[] = {26, 3, 'H', 0, 'o', 0, 'r', 0, 't', 0, 'a', 0, 't', 0, 'o', 0, 'r', 0, ' ', 0,
-                                 '8', 0, 'c', 0, 'h', 0};                     /* "Hortator 8ch" */
+static const uint8_t STR8_2[] = {24, 3, 'W', 0, 'Z', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0, '1', 0, ' ', 0,
+                                 '8', 0, 'c', 0, 'h', 0};                     /* "WZ FM-1 8ch" */
 static const uint8_t STR8_ML[] = {14, 3, 'M', 0, 'a', 0, 'i', 0, 'n', 0, ' ', 0, 'L', 0};
 static const uint8_t STR8_MR[] = {14, 3, 'M', 0, 'a', 0, 'i', 0, 'n', 0, ' ', 0, 'R', 0};
 static uint8_t str8_trk[6] = {6, 3, 'T', 0, '1', 0};   /* "T1".."T8": the digit set per request (EP0: one at a time) */
 #endif
-/* 10 CH's descriptors (device, configuration, the product, the channel names); 0: usb_app.c's answer (2 CH) */
+/* WZ FM-1: the product name every host shows (MIDI ports, the audio device), and the per-unit serial number
+ * (usb_serial.h: the stock Bluetooth address, set once at boot by usb_serial_set). usb_app.c's device descriptor has
+ * iSerialNumber 0 and its product is "Hortator": both are answered here instead. */
+#include "usb_serial.h"
+static const uint8_t STRN_2[] = {16, 3, 'W', 0, 'Z', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0, '1', 0};   /* "WZ FM-1" */
+static uint8_t usb_ser_str[2u + 2u * USBS_CHARS];
+static uint8_t usb_ser_dev[18];
+#if USB8_OK
+static uint8_t usb_ser_dev8[18];
+#endif
+static uint8_t usb_ser_on;
+#ifdef USB_SERIAL_FLASH
+static void usb_serial_boot(void);                      /* felucca.c: reads the stock config store once */
+#else
+static void usb_serial_boot(void) {}                    /* (the host tests include this file alone: no serial) */
+#endif
+static void usb_serial_set(const uint8_t mac[6])
+{
+    uint32_t i;
+    usbs_string(mac, usb_ser_str);
+    for (i = 0; i < 18u; i++)
+        usb_ser_dev[i] = DEV_DESC[i];
+    usb_ser_dev[16] = 3;                                /* iSerialNumber */
+#if USB8_OK
+    for (i = 0; i < 18u; i++)
+        usb_ser_dev8[i] = DEV8_DESC[i];
+    usb_ser_dev8[16] = 3;
+#endif
+    usb_ser_on = 1;
+}
+/* the device descriptor (with the serial), the product and the serial strings, then 10 CH's configuration and channel
+ * names; 0: usb_app.c's answer */
 static int usb8_desc(uint32_t wvalue, const uint8_t **d, uint16_t *l)
 {
-#if USB8_OK
     uint32_t t = wvalue >> 8, i = wvalue & 0xFFu;
-    if (!usb10)
+#if USB8_OK
+    int ten = usb10;
+#else
+    int ten = 0;
+#endif
+    if (t == 1u && usb_ser_on) {
+#if USB8_OK
+        *d = ten ? usb_ser_dev8 : usb_ser_dev;
+#else
+        *d = usb_ser_dev;
+#endif
+        *l = 18u;
+        return 1;
+    }
+    if (t == 3u && i == 3u && usb_ser_on) {
+        *d = usb_ser_str;
+        *l = sizeof usb_ser_str;
+        return 1;
+    }
+    if (t == 3u && i == 2u && !ten) {
+        *d = STRN_2;
+        *l = sizeof STRN_2;
+        return 1;
+    }
+#if USB8_OK
+    if (!ten)
         return 0;
-    if (t == 1u || t == 2u) {
-        *d = t == 1u ? DEV8_DESC : CFG8_DESC;
-        *l = t == 1u ? sizeof DEV8_DESC : sizeof CFG8_DESC;
+    if (t == 2u) {
+        *d = CFG8_DESC;
+        *l = sizeof CFG8_DESC;
+        return 1;
+    }
+    if (t == 1u) {
+        *d = DEV8_DESC;
+        *l = sizeof DEV8_DESC;
         return 1;
     }
     if (t == 3u && i == 2u) {
@@ -357,8 +417,6 @@ static int usb8_desc(uint32_t wvalue, const uint8_t **d, uint16_t *l)
         }
         return 1;
     }
-#else
-    (void)wvalue, (void)d, (void)l;
 #endif
     return 0;
 }
@@ -1406,6 +1464,7 @@ static void usb_poll(void)                              /* TIMER5 ISR, 2 kHz */
 
 static void usb_start(void)                             /* boot, or main-loop retry while usb.up == 0 */
 {
+    /* USB8 { */ usb_serial_boot(); /* } USB8 */
     usb.timeouts = 0;
     fm1_usb_reset();                                    /* reset whatever the ROM left */
     fm1_delay_ms(25);

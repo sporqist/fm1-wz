@@ -185,12 +185,16 @@ def port_names():
     mine = ["Hortator", "Hortator Port 1", "Hortator MIDI 1", "Hortator 1", "Hortator:Hortator MIDI 1 20:0",
             "HORTATOR", "Felucca", "Felucca Port 1", "Felucca MIDI 1", "Felucca Update", "Felucca Update MIDI 1", "FM-1",
             "Hortator 8ch", "Hortator 8ch MIDI 1", "Hortator 8ch Port 1", "Hortator 8ch:Hortator 8ch MIDI 1 20:0"]   # USB AUDIO 10 CH
-    ok(all(I.PORT_RE.search(n) for n in mine), "port filter: Hortator / Felucca / Felucca Update in each OS's naming")
+    # 1.3.0: the app's USB name is "WZ FM-1" ("WZ FM-1 8ch" for USB AUDIO 10 CH), with a serial number of its own
+    mine += ["WZ FM-1", "WZ FM-1 Port 1", "WZ FM-1 MIDI 1", "2 - WZ FM-1", "MIDIIN2 (WZ FM-1)", "wz fm-1", "WZ FM-1:WZ FM-1 MIDI 1 20:0",
+             "WZ FM-1 8ch", "WZ FM-1 8ch MIDI 1", "WZ FM-1 8ch:WZ FM-1 8ch MIDI 1 20:0"]
+    ok(all(I.PORT_RE.search(n) for n in mine), "port filter: WZ FM-1 / Hortator / Felucca / Felucca Update in each OS's naming")
     ok(not any(I.PORT_RE.search(n) for n in ["IAC Driver Bus 1", "Network Session 1", "Launchpad X"]),
        "port filter: other gear is never probed")
     ok(all(I.Updater(FakeFM1(b"", name=n), None).candidates(True) == [n] for n in ("Hortator MIDI 1", "Felucca Update",
-                                                                                "Hortator 8ch MIDI 1")),
-       "port filter: the installer's candidates include a Hortator port")
+                                                                                "Hortator 8ch MIDI 1", "WZ FM-1 MIDI 1",
+                                                                                "WZ FM-1 8ch MIDI 1")),
+       "port filter: the installer's candidates include a WZ FM-1 or a Hortator port")
 
 
 def installs():

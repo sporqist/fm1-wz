@@ -8,8 +8,8 @@ The FM-1 is a USB audio input as well as a MIDI port: a DAW, AUM or Audio MIDI S
 | Mode | Channels | Device name |
 | --- | --- | --- |
 | **2 CH** (default) | the stereo master, exactly as before | Hortator |
-| **10 CH MIX** | channels 1-8 the tracks T1..T8, one mono channel each; channels 9-10 the master L R (with every effect) | Hortator 8ch |
-| **10 CH FX** | channels 1-8 the tracks T1..T8; channels 9-10 only the send effects (chorus, delay and reverb returns, THROW's share) | Hortator 8ch |
+| **10 CH MIX** | channels 1-8 the tracks T1..T8, one mono channel each; channels 9-10 the master L R (with every effect) | WZ FM-1 8ch |
+| **10 CH FX** | channels 1-8 the tracks T1..T8; channels 9-10 only the send effects (chorus, delay and reverb returns, THROW's share) | WZ FM-1 8ch |
 
 Hosts that read channel names list T1..T8, Main L, Main R. (Before 1.0.0 the stereo pair came first on channels 1-2: if a DAW or AUM had its inputs set up for the old order, pick them again.) 2 CH and the Bluetooth version are unchanged.
 

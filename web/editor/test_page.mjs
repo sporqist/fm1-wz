@@ -98,6 +98,14 @@ export async function runPageTests(log = console.log, mods = {}) {
     r.session?.close();
   }
   {
+    // 1.3.0: the units' USB name is "WZ FM-1" (with USB AUDIO 10 CH "WZ FM-1 8ch"); the editor asks those ports first, INFO only
+    for (const name of ["WZ FM-1", "WZ FM-1 MIDI 1", "WZ FM-1 8ch MIDI 1"]) {
+      const m = dev({ name }), r = await connect(access(m), { timing: FAST });
+      ok(r.ok && r.port === name && isInfo(m.received[0]), `a unit named ${name} connects; INFO first`);
+      r.session?.close();
+    }
+  }
+  {
     // macOS keeps the name it first saw for a device (CoreMIDI): a Hortator FM-1 that once ran Felucca shows up as "Felucca"
     const cached = dev({ name: "Felucca" }), r = await connect(access(cached), { timing: FAST });
     ok(r.ok && r.port === "Felucca" && isInfo(cached.received[0]), "a Hortator under an old port name (Felucca): INFO answers, connected");

@@ -40,7 +40,7 @@ Both directions now work on your FM-1, with firmware many people run.
 3. Connect the FM-1 (powered on, stock or Felucca) and run:
    `~/fm1-venv/bin/python tools/fm1_install.py build/felucca-UNTESTED.fwsc`
    Expected: it finds the FM-1, asks to confirm, writes, and the FM-1 restarts.
-   (The FM-1's USB name: **Hortator** while the drum firmware runs, in a DAW / AUM / the MIDI port list; older
+   (The FM-1's USB name: **WZ FM-1** while the drum firmware runs (1.3.0 on; before it: Hortator; each unit has its own serial number), in a DAW / AUM / the MIDI port list; older
    drum builds and upstream Felucca: Felucca; while the update is written: **Felucca Update**. The installers and
    the editor find each of them.)
 
@@ -251,17 +251,17 @@ Report what you saw first; we'll go through it together.
 - MENU > USB AUDIO shows 2 CH after the install (an older settings record reads 2 CH); Audio MIDI Setup lists
   **Hortator**, 2 channels, as before.
 - Set 10 CH MIX and close the menu (OCT-) while a pattern plays: `USB RECONNECT: 10 CH`; the sound and the steps go on;
-  about a second later Audio MIDI Setup lists **Hortator 8ch**, 10 channels, 44.1 kHz.
+  about a second later Audio MIDI Setup lists **WZ FM-1 8ch**, 10 channels, 44.1 kHz.
 - In a DAW / AUM: 10 inputs (named T1 .. T8, Main L, Main R where the host shows names; T1 .. T8 on inputs 1-8, the
   master on 9-10). Record T1 .. T8 on eight mono tracks and the master on a stereo one for 5 minutes of a heavy kit:
   no tears or dropouts; each track on its own channel, nothing of the others in it; with the pans centred and no
   sends, the eight summed sound like the master.
   Optional: console `status`: `usb_audio_10ch 1`, `uac8_underruns 0`, `uac8_missed 0` (or a few), `uac8_rate_hz`
   near 44100.
-- MIDI from the DAW plays after the reconnect (choose the Hortator 8ch port if the DAW lists it as new). CLK USB: the
+- MIDI from the DAW plays after the reconnect (choose the WZ FM-1 8ch port if the DAW lists it as new). CLK USB: the
   steps pause with the reconnect and go on with the DAW's clock; without it they stop 2 s after.
-- Power off and on: 10 CH is kept (Hortator 8ch). SAFE START (SEQ held): **Hortator**, 2 channels, and the installer
-  finds it there. The installer and the editor also find Hortator 8ch.
+- Power off and on: 10 CH is kept (WZ FM-1 8ch). SAFE START (SEQ held): **WZ FM-1**, 2 channels, and the installer
+  finds it there. The installer and the editor also find WZ FM-1 8ch.
 - 10 CH FX (KNOB 1 once more, no reconnect: the DAW keeps recording): channels 9-10 now only the echoes and the
   reverb (nothing with every send at 0). T1 .. T8 panned like the FM-1 (DAW pan law 0 dB) + the FX pair sound like
   the master (not PERFORM's master effects, METRO, SPEAKER EQ or the limiter). Switching MIX <-> FX while playing:

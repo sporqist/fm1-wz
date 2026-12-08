@@ -177,7 +177,7 @@ static void test_descriptors(void)
     check("device descriptor = usb_app.c's but bcdDevice 3.83 (was 3.11; 3.82 had Main L R first)", l == 18 &&
           rn == 18 && ndiff == 1 && d[12] == 0x83 && r[12] == 0x11 && d[13] == 3);
     get_desc(0x0302, &d, &l);
-    check("product string \"Hortator 8ch\" (the installers match \"hortator\")", str_is(d, l, "Hortator 8ch"));
+    check("product string \"WZ FM-1 8ch\" (the installers match \"fm-1\")", str_is(d, l, "WZ FM-1 8ch"));
     {
         static const char *NAMES[UA8_NCH] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "Main L", "Main R"};
         int ok = 1;
@@ -200,10 +200,34 @@ static void test_two_ch(void)
             uint16_t la = 0, lb = 0;
             int ra = get_desc(w, &a, &la), rb = ref_get_desc(w, &b, &lb);
             asked++;
+            if (w == 0x0302u) {                         /* the product: "WZ FM-1" for usb_app.c's "Hortator" */
+                if (!ra || !rb || la != 16u || lb != 18u || !str_is(a, la, "WZ FM-1"))
+                    same = 0;
+                continue;
+            }
             if (ra != rb || (ra && (la != lb || memcmp(a, b, la))))
                 same = 0;
         }
-    check("2 CH: every GET_DESCRIPTOR answered as usb_app.c answers it", same && asked == 256u * 24u);
+    check("2 CH: every GET_DESCRIPTOR answered as usb_app.c answers it, but the product \"WZ FM-1\"", same && asked == 256u * 24u);
+    {   /* with a serial (usb_serial.h): the device descriptor's iSerialNumber 3, string 3 the 12 digits */
+        static const uint8_t MAC[6] = {0xF0, 0xB4, 0x05, 0xC6, 0x06, 0xBD};
+        const uint8_t *a, *b;
+        uint16_t la, lb, nd = 0;
+        usb_serial_set(MAC);
+        get_desc(0x0100, &a, &la);
+        ref_get_desc(0x0100, &b, &lb);
+        for (i = 0; i < 18u; i++)
+            nd += a[i] != b[i];
+        check("2 CH with a serial: device descriptor = usb_app.c's but iSerialNumber 3", la == 18 && lb == 18 && nd == 1 && a[16] == 3 && b[16] == 0);
+        check("2 CH with a serial: string 3 = \"F0B405C606BD\"", get_desc(0x0303, &a, &la) && str_is(a, la, "F0B405C606BD"));
+        usb10 = 1;
+        get_desc(0x0100, &a, &la);
+        check("10 CH with a serial: device descriptor bcdDevice 3.83 and iSerialNumber 3", la == 18 && a[12] == 0x83 && a[13] == 3 && a[16] == 3);
+        check("10 CH with a serial: string 3 as in 2 CH, product \"WZ FM-1 8ch\"", get_desc(0x0303, &a, &la) && str_is(a, la, "F0B405C606BD") &&
+              get_desc(0x0302, &a, &la) && str_is(a, la, "WZ FM-1 8ch"));
+        usb10 = 0;
+        usb_ser_on = 0;
+    }
     usb.config = 1;
     m_reset();
     m_stream(1);

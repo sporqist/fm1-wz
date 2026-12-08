@@ -37,7 +37,7 @@ fm1_install.py --info [--port NAME]
 
 ### Names on USB
 
-The running firmware appears as **Hortator** (earlier versions: Felucca), as **Hortator 8ch** in 10 CH USB audio, and as **Felucca Update** while an update is being written. The installers and tools find all of them, so updating from any earlier build works. The editor asks ports named Hortator, Felucca or FM-1 who they are (macOS keeps the first name it saw), and never sends anything to a port named "... Update".
+The running firmware appears as **WZ FM-1** (from 1.3.0; earlier versions: Hortator, before that Felucca), as **WZ FM-1 8ch** in 10 CH USB audio, with a serial number that is different on every unit (the Bluetooth address the stock firmware stored in it, twelve hexadecimal digits; a computer with two FM-1s shows two devices), and as **Felucca Update** while an update is being written. The installers and tools find all of them, so updating from any earlier build works. The editor asks ports named WZ FM-1, Hortator, Felucca or FM-1 who they are (macOS keeps the first name it saw), and never sends anything to a port named "... Update".
 
 ### Privacy
 
