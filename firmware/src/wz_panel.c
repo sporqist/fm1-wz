@@ -150,7 +150,7 @@ enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_EDIT, WA_LAYOUT, WA_RECO
        WA_NAME, WA_LEAVE, WA_FORGET, WA_ADVANCED, WA_SHARE, WA_MODE, WA_PEEK };
 static const char *const wz_actions[] = {
     "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "SESSION EDITOR", "LAYOUT",
-    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "RADIO SETTINGS",
+    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "AUDIO OUT",
     "SHARING", "MODE", "PEER VIEW"
 };
 static unsigned wz_actions_for(uint8_t *rows)

@@ -5,6 +5,26 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **The FM-1 shows up as WZ FM-1, with a serial number of its own**: on USB the units were called Hortator and had no
+  serial number, so two connected units were the same device to the computer. The product name is now **WZ FM-1** for
+  the MIDI ports and the audio device (**WZ FM-1 8ch** with USB AUDIO 10 CH, in the build that has it), and every unit
+  reports a serial number: the Bluetooth address that the stock M-VAVE firmware stored in the unit (its config item
+  102, in the flash sector at 0xE9000 on the two units we have), as twelve hexadecimal digits. It is the same after
+  every restart and update, differs from unit to unit, and the app never writes it. A unit without that record has no
+  serial number, as before. The USB vendor and product ID stay 1209:0001 and the update loader keeps its name. The
+  installers (fm1_install.py and the web installer) and the web editor find a unit by the name WZ FM-1, and still find
+  older Hortator, Felucca and stock units. Your computer may treat each unit as a new device the first time.
+- **SESSION > AUDIO OUT**: the page behind SESSION > RADIO SETTINGS was titled HEADPHONES, like MENU > HEADPHONES (a
+  different page). Its entry in SESSION and its title are now AUDIO OUT; its rows (BLUETOOTH, AUTOSTART, HEADPHONES,
+  BT VOL, SPEAKER, AUDIO SYNC, DELAY MS) are unchanged, and MENU > HEADPHONES is as it was.
+- **The Bluetooth-session edition (WZ26) is gone**: the frozen Classic build, `Wanderzirkus-FM1-WZ26.fwsc`, is no longer
+  built or offered. Wanderzirkus 1.0 is the Wi-Fi edition, `Wanderzirkus-FM1-WZ1.0-RC1.fwsc`. Removed: `make firmware`,
+  `make firmware-vendor` and `make candidate`, the Classic paths of `tools/build_headphone.py` and `tools/build.py`
+  (`--wifi` is no longer needed), the Classic emulator pins and report checks (`tools/wz_emu.py`, `wz_emu_diff.py`,
+  `wz_report.py`), the CI jobs and the install text for it, and two experiment drivers that only worked on it
+  (`wz_compare.py`, `wz_llvm_probe.py`). `tools/fm1_install.py` and the web installer still install any package,
+  including "Return to official V15". The history below stays as it was.
+
 ## 1.2.0 - 2026-12-08
 
 - **Wi-Fi edition: HEADPHONES is its own menu item**: MENU's BLUETOOTH row is now HEADPHONES, and the page behind
