@@ -6,6 +6,9 @@ int wz_wifi_ready(void);
 /* The linked session's role, as the link settled it (1 JOIN, 2 HOST; 0 not linked). host's bit 1 in
  * wz_wifi_service: the claimed role is the one saved with the session. */
 int wz_wifi_link_role(void);
+/* The coexistence table while the Wi-Fi side is on: 5 while the A2DP source (the headphone stream) runs, else 0,
+ * as the vendor's Wi-Fi + emitter application selects them (wz_wifi.c). Main loop only. */
+void wz_wifi_coex(unsigned table);
 int wz_wifi_peer(uint8_t id[7]);
 int wz_wifi_send(const uint8_t *p, uint32_t len);
 /* Extended file and replica replies share the same bounded 8-byte envelope.

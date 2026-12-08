@@ -190,6 +190,9 @@ void ble_service(void)                             /* the main loop (ed_service)
 #if WZ_WIFI_SESSION
     role_now = role_want;
     wz_wifi_service(st == BLE_IDLE && want, (int)role_now | link_firm << 1);
+#if FELUCCA_HEADPHONE_AUDIO
+    wz_wifi_coex(headphone_audio_active() ? 5u : 0u);   /* (wz_wifi.c: the vendor's table while its emitter runs) */
+#endif
 #else
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the
                                                     * MIDI link up / down to the core */

@@ -27,6 +27,7 @@ import guided as G  # noqa: E402
 import session_pair  # noqa: E402
 
 WA_RETRY = 3
+HELLO1 = 6
 WS_SHARE, WS_EDIT = 1, 2
 LINK_MS, SYNC_MS = 3000, 20000
 LEGACY = os.environ.get("RELINK_LEGACY") == "1"
@@ -106,8 +107,10 @@ class LossyAir(G.Air):
     def __init__(self, loss, seed):
         super().__init__()
         self.loss, self.rng = loss, random.Random(seed)
+        self.log = []                               # (sender, frame type) of every frame sent
 
     def send(self, sender, frame):
+        self.log.append((sender, frame[24] if len(frame) > 24 else None))
         if self.loss and self.rng.random() < self.loss:
             return
         super().send(sender, frame)
@@ -188,11 +191,70 @@ def case(label, folder, panel, radio, flashes, boot_at=(0, 0), join_at_boot=(1, 
     return world, units
 
 
+def lone(folder, panel, radio, flashes):
+    """JOIN AT BOOT with the partner off: HELLO1 every 102 ms for 10 s, then about once a second; the partner,
+    switched on after two minutes, still links within a second of its own start."""
+    world = G.World(folder / "lone", panel, radio)
+    world.folder.mkdir()
+    world.air = LossyAir(0, 1)
+    world.air.cells.append(set())
+    units = []
+    for i in (0, 1):
+        if i:
+            world.tick(120000 // 10)
+            late = sum(1 for s, t in world.air.log[early:] if s is units[0].r and t == HELLO1)
+            assert late <= 135, f"{late} HELLO1 in the last 110 s of waiting"
+        world.ids += 1
+        path = world.folder / f"radio{world.ids}.so"
+        shutil.copyfile(world.radio_lib, path)
+        u = Unit(world.folder, world.panel_lib, G.Radio(path, i + 1, world.air), f"panel{world.ids}",
+                 (G.LUNA, G.ORBIT)[i], flashes[i], cold=True)
+        world.units.append(u)
+        u.p.device_join_at_boot(1)
+        world.air.cells[0].add(u.r)
+        units.append(u)
+        if not i:
+            world.tick(4000 // 10 + 1)              # AUTOSTART
+            world.tick(10000 // 10)
+            early = len(world.air.log)
+            fast = sum(1 for s, t in world.air.log if s is u.r and t == HELLO1)
+            assert 80 <= fast <= 105, f"{fast} HELLO1 in the first 10 s"
+    start = world.now + 4000
+    world.until("late partner links", lambda: all(u.r.lib.wz_wifi_ready() for u in units), 4000 + 1500)
+    linked = world.now - start
+    world.until("late partner syncs", lambda: all(u.synced() for u in units), SYNC_MS)
+    print(f"ok  Waiting alone: {fast} HELLO1 in the first 10 s, {late} in the next 110 s; the partner switched on "
+          f"after 2 min links {max(linked, 0)} ms after its AUTOSTART and syncs")
+
+
+def coex(folder, radio):
+    """The vendor's coexistence table follows the headphone stream once the Wi-Fi side is up (wz_wifi_coex)."""
+    path = folder / "coex.so"
+    shutil.copyfile(radio, path)
+    air = G.Air()
+    r = G.Radio(path, 9, air)
+    last = C.c_uint.in_dll(r.lib, "wz_coex_last")
+    n = C.c_uint.in_dll(r.lib, "wz_coex_switches")
+    r.lib.wz_wifi_coex(5)
+    assert n.value == 0, "nothing to switch before the Wi-Fi side is up"
+    r.lib.endpoint_code(b"12345678")
+    r.lib.endpoint_tick(10, 1, 1)
+    r.lib.wz_wifi_coex(0)
+    assert n.value == 0, "fm1_wifi_up already wrote table 0"
+    for table, count in ((5, 1), (5, 1), (0, 2), (5, 3)):
+        r.lib.wz_wifi_coex(table)
+        assert (n.value, last.value) == (count, table), (n.value, last.value)
+    print("ok  Coexistence: table 5 while the headphone stream runs, 0 otherwise, switched only on a change "
+          "with the Wi-Fi side up")
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         panel, radio = G.build(folder)
         flashes = paired(folder, panel, radio)
+        coex(folder, radio)
+        lone(folder, panel, radio, flashes)
         H, J = 0, 1
         case("both JOIN AT BOOT", folder, panel, radio, flashes)
         case("host first by 4 s", folder, panel, radio, flashes, boot_at=(0, 4000))

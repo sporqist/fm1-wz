@@ -210,6 +210,25 @@ static void change_role(int next, uint32_t now);
 #include "wz_sas.c"
 /* The Wi-Fi side is on (fm1_wifi_up); nothing turns it off again. */
 static int radio_up;
+/* The coexistence table (the vendor's wlc.c, cpu.a, linked: switch_rf_coexistence_config_table writes table n's
+ * priority and weight words to the WLC port while both RF paths are on). fm1_wifi_up writes table 0's words as
+ * captured from wlc_main (fm1_wifi_wlc.h), the SDK's default. The SDK's own Wi-Fi + A2DP source application
+ * (apps/wifi_story_machine/bt_ble/bt_decode.c, "audio bt emitter server open") switches to table 5 when its SBC
+ * encoder opens; rf_coexistence_config.h: 5 = balanced mode 3, for EDR connected and mostly sending (0 = balanced
+ * mode 1, Wi-Fi up and no EDR link; 6 the A2DP sink's; 7 while paging a device). The FM-1 is that source. */
+#ifdef WZ_WIFI_TEST
+unsigned wz_coex_switches, wz_coex_last = 0xff;
+static void switch_rf_coexistence_config_table(uint8_t index) { ++wz_coex_switches; wz_coex_last = index; }
+#else
+void switch_rf_coexistence_config_table(uint8_t index);
+#endif
+static uint8_t coex_table;
+void wz_wifi_coex(unsigned table)
+{
+    if (!radio_up || table == coex_table) return;
+    switch_rf_coexistence_config_table((uint8_t)table);
+    coex_table = (uint8_t)table;
+}
 /* Shared start of each service pass: the role, bond and radio. 0 = off. host: bit 0 the panel's role (HOST),
  * bit 1 that role is the one saved with the session (claim_firm). */
 static int prepare(int enabled, int host, uint32_t now)
@@ -232,6 +251,7 @@ static int prepare(int enabled, int host, uint32_t now)
     if (next && !radio_up) {
         fm1_wifi_up(fm1_wlc_hi, fm1_wlc_c, FM1_WLC_N);
         radio_up = 1;
+        coex_table = 0;                             /* (fm1_wifi_up: table 0's words) */
     }
     if (next != role) change_role(next, now);
     return role;

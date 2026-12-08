@@ -45,7 +45,7 @@
 #endif
 
 enum { ANNOUNCE = 5, HELLO1, HELLO2, HELLO3, SEALED, HDR = 24, SEAL_HDR = HDR + 5,
-       MIC = WZ_LINK_HW_CCMP ? 0 : 8, HELLO_MS = 102, CLAIM_FIRM = 4 };
+       MIC = WZ_LINK_HW_CCMP ? 0 : 8, HELLO_MS = 102, CLAIM_FIRM = 4, HELLO_FAST_FOR = 10000, HELLO_SLOW_MS = 1020 };
 static const uint8_t any[6] = {255, 255, 255, 255, 255, 255};
 /* The hellos in progress: hs the one this unit answers (it hosts), hi its own (it joins); each the partner, both
  * nonces and the derived keys. hs.step 1 once okm is derived (the host's answer), 2 once installed. */
@@ -57,6 +57,11 @@ static struct {
     uint32_t tx_pn, rx_pn, rx_win;
 } sess;
 static uint8_t tag[4], keyed;
+/* Since when this role has waited for a link: HELLO1 goes every HELLO_MS for HELLO_FAST_FOR, then every HELLO_SLOW_MS,
+ * so a unit left waiting (JOIN AT BOOT with the partner off) does not keep the air and the coexistence controller busy
+ * ten times a second next to a headphone stream. The partner answers a HELLO1 at once, so a relink then takes at most
+ * HELLO_SLOW_MS; a link lost, a new role or a new bond helloes fast again. */
+static uint32_t waiting_since, answered_at;
 static uint16_t seq;
 /* Frames taken from the RX DMA per service pass. The STA filter keeps every
  * network's beacons and group frames on the channel, and a main-loop pass
@@ -277,6 +282,7 @@ static void change_role(int next, uint32_t now)
     memset(&hi, 0, sizeof hi);
     memset(&sess, 0, sizeof sess);
     memset(peer, 0, sizeof peer);
+    if (next != role || connected) waiting_since = now;
     connected = keyed = settled = 0;
     role = next;
     started = retry_at = beacon_at = now;
@@ -326,6 +332,7 @@ static void hello(const uint8_t *from, const uint8_t *b, unsigned n)
             hs.step = 1;
         }
         send_clear(from, HELLO2, hs.nh, 16, hs.okm + 32, 8);
+        answered_at = core_ms();
     } else if (b[0] == HELLO3 && n == 9 && hs.step && !memcmp(hs.mac, from, 6)
                && !differ(b + 1, hs.okm + 40, 8)) {
         if (hs.step == 1) {
@@ -419,7 +426,8 @@ void wz_wifi_service(int enabled, int host)
             hello_at = now + 400;
         }
     } else if (due(now, retry_at)) {
-        if (now - started >= 5000) { change_role(role, now); return; }
+        /* Start over every 5 s (a fresh nonce), but never under a hello just answered: its HELLO3 is due. */
+        if (now - started >= 5000 && !(hs.step && now - answered_at < 1000)) { change_role(role, now); return; }
         if (role == JOIN && pairing) {
             if (sas.target) send_clear(peer, 0, 0, 0, 0, 0);
         } else if (!pairing && keyed) send_clear(peer, HELLO3, hi.okm + 40, 8, 0, 0);
@@ -429,6 +437,6 @@ void wz_wifi_service(int enabled, int host)
             h[16] = (uint8_t)(role | (claim_firm ? CLAIM_FIRM : 0));
             send_clear(any, HELLO1, tag, 4, h, h[16] == (JOIN | CLAIM_FIRM) ? 16 : 17);   /* (as before: a firm JOIN) */
         }
-        retry_at = now + (pairing ? 400 : HELLO_MS);
+        retry_at = now + (pairing ? 400 : keyed || now - waiting_since < HELLO_FAST_FOR ? HELLO_MS : HELLO_SLOW_MS);
     }
 }
