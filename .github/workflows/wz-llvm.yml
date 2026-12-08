@@ -1,0 +1,100 @@
+name: WZ open LLVM firmware
+# Both editions built with the open pi32v2 LLVM (tools/llvm_tc.py pins its archives and binaries per host) on Linux
+# and natively on Windows, byte-compared. Public inputs only: the JieLi toolchain and AC79 SDKs that `make bootstrap`
+# fetches by hash and commit, and the open LLVM release. The Linux job builds the vendor reference (and with it the
+# pinned update loader, which only the Linux-only JieLi toolchain can build) and hands the Windows job the loader, the
+# SDK's radio export and the three packaging files; the Windows build checks the export's tree hash and the loader's
+# pin itself. Reference packages, project dumps and devices stay out (docs/experiments/llvm.md, CI split).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PYTHON: python3
+      WZ_CCACHE: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.5'
+      - name: Install pinned Linux x86-64 build dependency
+        run: |
+          echo 'Pillow==11.1.0 --hash=sha256:3764d53e09cdedd91bee65c2527815d315c6b90d7b8b79759cc48d7bf5d4f114' | python3 -m pip install --only-binary=:all: --require-hashes -r /dev/stdin
+      - name: Fetch the pinned vendor toolchain and SDKs, build the vendor reference and the loader
+        run: |
+          export WZ_DEPS="$RUNNER_TEMP/wz-deps"
+          echo "WZ_DEPS=$WZ_DEPS" >> "$GITHUB_ENV"
+          make bootstrap
+          make firmware wifi CC=gcc
+      - name: Fetch the pinned open toolchain and test the ROM guard
+        run: |
+          python3 tools/llvm_tc.py fetch
+          python3 -B tests/wz_rom_guard_test.py -v
+      - name: Build both editions with the open toolchain
+        run: |
+          export AC79_SDK="$WZ_DEPS/package" AC79_BT_SDK="$WZ_DEPS/radio-export" WZ_LOADER="$PWD/build/loader/ota.bin"
+          python3 tools/build.py --toolchain llvm
+          python3 tools/build.py --toolchain llvm --wifi
+          sha256sum build/headphone-session-wz26-llvm/felucca.bin build/headphone-session-wz1.0-rc1-llvm/felucca.bin \
+            build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc \
+            build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc | tee llvm-linux.sha256
+      - name: Stage the Windows job's inputs
+        run: |
+          in="$RUNNER_TEMP/llvm-inputs"
+          mkdir -p "$in/loader" "$in/pack/cpu/wl82/tools/cfg"
+          cp build/loader/ota.bin "$in/loader/"
+          cp -r "$WZ_DEPS/radio-export" "$in/radio-export"
+          for f in uboot.boot cfg_tool.bin cfg/eq_cfg_hw.bin; do cp "$WZ_DEPS/package/cpu/wl82/tools/$f" "$in/pack/cpu/wl82/tools/$f"; done
+          cp llvm-linux.sha256 "$in/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: llvm-inputs
+          path: ${{ runner.temp }}/llvm-inputs
+          retention-days: 3
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.5'
+      - name: Install pinned Windows build dependency
+        run: |
+          'Pillow==11.1.0 --hash=sha256:593c5fd6be85da83656b93ffcccc2312d2d149d251e98588b14fbc288fd8909c' | Set-Content -Encoding ascii "$env:RUNNER_TEMP\wz-pillow.txt"
+          python -m pip install --only-binary=:all: --require-hashes -r "$env:RUNNER_TEMP\wz-pillow.txt"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: llvm-inputs
+          path: ${{ runner.temp }}/llvm-inputs
+      - name: Build both editions natively with the open toolchain and compare with Linux
+        run: |
+          $in = "$env:RUNNER_TEMP\llvm-inputs"
+          $env:AC79_SDK = "$in\pack"; $env:AC79_BT_SDK = "$in\radio-export"; $env:WZ_LOADER = "$in\loader\ota.bin"
+          python tools/llvm_tc.py fetch
+          python -B tests/wz_rom_guard_test.py -v
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/build.py --toolchain llvm
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/build.py --toolchain llvm --wifi
+          if ($LASTEXITCODE) { exit 1 }
+          $bad = 0
+          foreach ($line in Get-Content "$in\llvm-linux.sha256") {
+            $hash, $path = $line -split '\s+', 2
+            $mine = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            if ($mine -ne $hash) { "differs from Linux: $path $mine"; $bad = 1 } else { "same as Linux: $path $hash" }
+          }
+          exit $bad
