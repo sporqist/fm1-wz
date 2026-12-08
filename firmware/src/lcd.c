@@ -16,12 +16,6 @@
 static uint8_t lcd_small[64];
 static uint8_t lcd_busy;           /* a lcd_data DMA may still run; CS is low */
 
-static void lcd_spin(uint32_t n)
-{
-    for (volatile uint32_t i = 0; i < n; i++)
-        ;
-}
-
 static void lcd_sync(void)          /* finish the running transfer (before touching its buffer) */
 {
     if (!lcd_busy)
@@ -118,10 +112,10 @@ static void lcd_init(void)
 {
     uint32_t r, x;
     fm1_lcd_hw_init();
-    lcd_spin(2000000u);
+    fm1_delay_ms(80);                                    /* TIMER4, not a counted loop: the same with any compiler */
     for (r = 0; r < sizeof LCD_SEQ; r += 2u + LCD_SEQ[r + 1u]) {
         if (LCD_SEQ[r] == 0x00u) {                       /* pseudo command: wait */
-            lcd_spin(LCD_SEQ[r + 2u] * 25000u);          /* ~1 ms per unit (lcd_spin(3000000) ~ 120 ms) */
+            fm1_delay_ms(LCD_SEQ[r + 2u]);
             continue;
         }
         lcd_cmd(LCD_SEQ[r]);

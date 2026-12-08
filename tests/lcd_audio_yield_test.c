@@ -12,6 +12,7 @@ static void fm1_lcd_wait(void) { assert(busy); busy = 0; }
 static void fm1_lcd_deselect(void) {}
 static void fm1_lcd_baud(uint32_t baud) { (void)baud; }
 static void fm1_lcd_hw_init(void) {}
+static void fm1_delay_ms(uint32_t ms) { (void)ms; }   /* (hal/fm1_time.h: the panel's power-on waits) */
 static void fm1_lcd_send_data(const void *src, uint32_t bytes)
 {
     assert(!busy);

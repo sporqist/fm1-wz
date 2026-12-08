@@ -26,14 +26,16 @@ SIZE = len(PPM) + 240 * 240 * 3
 RATE = 44118  # fm1-live --record timebase, distinct from nominal USB audio
 
 # Each checked frame was inspected at the named panel state. Hash the complete
-# upstream PPM and raw PCM, never the output of a PNG or WAV encoder.
+# upstream PPM and raw PCM, never the output of a PNG or WAV encoder. The splash
+# is checked at 192 ms: the LCD's power-on waits are timed (lcd.c), not a counted
+# loop, so it shows from ~150 ms with either compiler (the reference: 128-656 ms).
 NORMAL = (
     6350,
     "500:pot:512,1400:C4@110,1570:C4^,1700:PLAY,1820:PLAY^,2300:PLAY,2420:PLAY^,"
     "2750:HOME,3500:HOME^,3700:e0:+8,4150:OCTUP,4250:OCTUP^,4500:e0:+9,"
     "5030:OCTUP,5140:OCTUP^,5790:HOME,5920:HOME^",
     {
-        "splash": (8, "37e6ca815fd2066d6e19cde235b018d59907235e936fd08ef104d583bae95e82"),
+        "splash": (12, "37e6ca815fd2066d6e19cde235b018d59907235e936fd08ef104d583bae95e82"),
         "tracks": (80, "5bec1c8b3cca6f56def04410cb389c0d53de5fccfedfe57b7e82b02e51525501"),
         "play": (118, "782f7a4a97de2b9d380481998d6a37b48505ebaba3cf08a28ad730e36d2a7126"),
         "advance": (136, "eb6b1587a1fcbc5c42f6f8ce7362b4e74d6dd0adba5a7697d238e55d5570493b"),
@@ -56,7 +58,7 @@ WIFI_NORMAL = (
     "7180:OCTUP^,7720:HOME,7880:HOME^,8280:e6:+1,8800:HOME,8960:HOME^,9420:HOME,10200:HOME^,"
     "10500:e0:+1,10640:e0:+1,10780:e0:+1,11200:OCTUP,11330:OCTUP^",
     {
-        "splash": (8, "37e6ca815fd2066d6e19cde235b018d59907235e936fd08ef104d583bae95e82"),
+        "splash": (12, "37e6ca815fd2066d6e19cde235b018d59907235e936fd08ef104d583bae95e82"),
         "tracks": (80, "200e3197cd156a47be55a4491439178f94a76e94e899e8def6affb5eb80f1585"),
         "play": (118, "41d8c1306d32efe6023d0535c7783ed775e04e629a72cb2f99dfdf8b593053a4"),
         "advance": (136, "8364bd7ce4d224b3e1603ad2b790fa6cbc9c093f70364cb98d5fff8b9864a98c"),
