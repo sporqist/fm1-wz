@@ -8,40 +8,112 @@ static uint32_t wz_sig;
 static void wz_start_radio(void) { wz_radio_request = 1; }
 static void wz_back(void);
 
+/* The v1 MENU's look (ui_menu.c draw_menu): the top bar, a window with the page title in its tab, the status line
+ * under the tab, rows 14 px apart (label left, value right, the cursor an inverted bar), the keys as chips at the
+ * foot. Redraws are partial: a signature a row, the status line and the keys, as the cursor moves. */
+#define WL_STATUS_Y 40u
+#define WL_Y0 54u
+#define WL_DY 14u
+#define WL_VIS 10u
+#define WL_KEYS_Y 196u
+static void draw_head(void);
+static uint8_t wz_big_row = 0xff;                   /* a row drawn large (the pairing digits), set by the page before wz_list */
+
+static int wz_hint_key(const char *s, unsigned n)
+{
+    static const char *const keys[] = {"OCT+", "OCT-", "K1", "K1<", "K1>", "SEL"};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; ++i)
+        if (str_len(keys[i]) == n && !memcmp(keys[i], s, n)) return 1;
+    return 0;
+}
+
+/* "OCT+ OK   OCT- BACK": parts split at two spaces. A part that starts with a key is a chip (the key, its action),
+ * any other part is a line of text. */
+static void wz_keys(const char *hint)
+{
+    int32_t x = 12;
+    while (*hint) {
+        char key[6], act[28];
+        unsigned n = 0, k = 0;
+        while (*hint == ' ') ++hint;
+        while (hint[n] && !(hint[n] == ' ' && hint[n + 1] == ' ')) ++n;
+        while (k < n && hint[k] != ' ') ++k;
+        if (wz_hint_key(hint, k) && k < sizeof key) {
+            unsigned a = k + (k < n), m = n - a;
+            memcpy(key, hint, k);
+            key[k] = 0;
+            if (m >= sizeof act) m = sizeof act - 1;
+            memcpy(act, hint + a, m);
+            act[m] = 0;
+            x = cv_keycap(x, (int32_t)WL_KEYS_Y, key, act, C_INK) + 8;
+        } else {
+            unsigned m = n < sizeof act ? n : sizeof act - 1;
+            memcpy(act, hint, m);
+            act[m] = 0;
+            x = md_label(x, (int32_t)WL_KEYS_Y + 2, act, C_INK) + 8;
+        }
+        hint += n;
+    }
+}
+
 static void wz_list(const char *title, const char *status, const char *const *rows,
                     const char *const *values, unsigned count, unsigned sel, const char *hint)
 {
     /* sel >= count means no highlight (the pairing page passes 99): scroll only to a real row. */
-    unsigned top = sel < count && sel > 6 ? sel - 6 : 0;
+    unsigned top = sel < count && sel >= WL_VIS ? sel - (WL_VIS - 1u) : 0;
     /* Hash the strings themselves. Several labels point at buffers reused
      * on the next frame. A layout change may move the background seal. */
-    static uint32_t prior[9], layout;
-    uint32_t next[9] = {0};
+    enum { WL_STATUS = WL_VIS, WL_KEYS, WL_PARTS };
+    static uint32_t prior[WL_PARTS], layout;
+    uint32_t next[WL_PARTS] = {0};
     uint32_t key = str_hash(2166136261u, title) ^ count;
     int full = ui.force || key != layout;
     layout = key;
-    next[7] = str_hash(0, status);
-    next[8] = str_hash(0, hint);
-    for (unsigned i = top; i < count && i < top + 7; ++i) {
+    next[WL_STATUS] = str_hash(0, status);
+    next[WL_KEYS] = str_hash(0, hint);
+    for (unsigned i = top; i < count && i < top + WL_VIS; ++i) {
         uint32_t h = str_hash(2166136261u, rows[i]) ^ (i == sel);
         if (values && values[i]) h = str_hash(h ^ 0x80000000u, values[i]);
         next[i - top] = h;
     }
-    for (unsigned pass = 0; pass < (full ? 2u : 9u); ++pass) {
-        if (!full && next[pass] == prior[pass]) continue;
-        unsigned y = full ? pass * 120 : pass == 7 ? 34 : pass == 8 ? 221 : 57 + pass * 22;
-        cv_begin_win(0, y, 240, full ? 120 : pass < 7 ? 17 : 10, 0, C_BG);
-        cv_rect(0, 0, 240, 25, panel_cyan());
-        md_bg(9, 8, title);
-        md_label(9, 34, status, panel_pink());
-        if (multicolour || count < 4) cv_wz_background(91, count < 4 ? 108 : 56);
-        for (unsigned i = top; i < count && i < top + 7; ++i) {
-            if (!full && pass != i - top) continue;
-            list_row(5, 234, 59 + (i - top) * 22, rows[i], values ? values[i] : 0, i == sel);
+    unsigned big = wz_big_row;
+    wz_big_row = 0xff;
+    if (!full && big < count && big >= top && big < top + WL_VIS && next[big - top] != prior[big - top]) full = 1;
+    if (full) {
+        ui.force = 1;
+        draw_head();
+    }
+    for (unsigned part = 0; part < (full ? 2u : (unsigned)WL_PARTS); ++part) {
+        uint32_t y0, h;
+        if (full) {
+            y0 = H_HEAD + part * 124u;
+            h = part ? 240u - H_HEAD - 124u : 124u;
+        } else {
+            if (next[part] == prior[part]) continue;
+            y0 = part == WL_STATUS ? WL_STATUS_Y - 2u : part == WL_KEYS ? WL_KEYS_Y - 2u : WL_Y0 + part * WL_DY - 2u;
+            h = part == WL_KEYS ? 22u : WL_DY;
         }
-        cv_rect(7, 211, 226, 1, panel_cyan());
-        md_ink(9, 221, hint);
-        cv_blit(0, 0);
+        cv_begin_at(240, h, y0, C_BG);
+        cv_oy = -(int32_t)y0;                       /* (drawn in screen rows) */
+        cv_ink(0, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(239, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(0, 239, 240, 1);
+        cv_popup(6, 28, 228, 186, title, C_INK, C_BG);
+        cv_wz_background(91, 56);
+        if (full || part == WL_STATUS) wz_label(14, (int32_t)WL_STATUS_Y, 2, status, C_INK);
+        for (unsigned i = top; i < count && i < top + WL_VIS; ++i) {
+            if (!full && part != i - top) continue;
+            if (i == big) {                         /* centred and large, in the window under the first row */
+                int32_t w = md_text_w(&MD_F3, 5, rows[i]);
+                md_text(120 - w / 2, 92, &MD_F3, 5, rows[i], C_INK);
+                if (values && values[i]) wz_label(120 - md_width(values[i]) / 2, 142, 2, values[i], C_INK);
+                continue;
+            }
+            list_row(10, 225, (int32_t)(WL_Y0 + (i - top) * WL_DY), rows[i], values ? values[i] : 0, i == sel);
+        }
+        if (full || part == WL_KEYS) wz_keys(hint);
+        cv_oy = 0;
+        cv_blit(0, y0);
         ble_headphone_render_yield();
     }
     memcpy(prior, next, sizeof next);

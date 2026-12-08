@@ -62,3 +62,34 @@ double layer_bench_render(int32_t *pcm)
     return (end.tv_sec-start.tv_sec)*1e6 + (end.tv_nsec-start.tv_nsec)/1e3;
 }
 #endif
+
+/* Page shots (tools/wz_lists_shots.py): put the panel on a page without driving the radio. */
+static wz_sas_view_t shot_view;
+static void shot_sas_view(wz_sas_view_t *v) { *v = shot_view; }
+static unsigned shot_sas_hosts(unsigned i, uint8_t id[6], char name[17])
+{
+    static const char *const names[] = {"LUNA", "ORBIT", "NOVA"};
+    if (i < 3) { memset(id, 0x10 + i, 6); strcpy(name, names[i]); }
+    return 3;
+}
+void device_shot_open(unsigned item) { wz_open(item); }
+void device_shot_route(unsigned route, unsigned sel) { ui.menu = 3; calibration.active = route == WZ_ALIGN; wz_go(route, sel); }
+void device_shot_guide(unsigned state, unsigned code, unsigned fail, unsigned guest)
+{
+    memset(&shot_view, 0, sizeof shot_view);
+    shot_view.state = (uint8_t)state;
+    shot_view.code = code;
+    sas_radio.view = shot_sas_view;
+    sas_radio.hosts = shot_sas_hosts;
+    song.g[G_CLOCK] = guest ? CLK_LINK : 0;
+    device_link(0);
+    pair_guided = 1;
+    memset(&guide, 0, sizeof guide);
+    guide.fail = (uint8_t)fail;
+    guide.v = shot_view;
+    ui.menu = 3;
+    wz_go(WZ_CODE, 0);
+}
+void device_shot_phones(unsigned page) { wz_open(MI_BT); ph.error = "HEADSET NOT FOUND"; ph_page(page); }
+void device_shot_menu(unsigned sel) { ui.menu = 1; ui.menu_sel = sel; ui.force = 1; }
+void device_shot_btpage(void) { wz_close(); ui.menu = 3; btp.sel = 0; ui.force = 1; }

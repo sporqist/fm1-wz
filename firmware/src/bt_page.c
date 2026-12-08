@@ -49,14 +49,29 @@ static const char *const BT_NAME[BT_SET_ROWS] = {"BLUETOOTH", "AUTOSTART", "ROLE
 #define BT_SHOW 8u                                  /* the ADD list's lines (the scan keeps 12) */
 #define BT_ADD_MS 8000u                             /* the ADD list's scan, then the list stays */
 #define BT_VIS 9u                                   /* rows in view (the cursor scrolls them) */
+#if WZ_WIFI_SESSION
+/* The v1 MENU's look (wz_panel.c wz_list): the page in a window, rows 14 px apart, the state line under the tab. Band y
+ * is screen y - 17. */
+#define BT_Y0 49                                    /* band y of the first row; the state line at 23, the error at 35 */
+#define BT_DY 14
+#define BT_ST_X 14
+#define BT_ST_Y 23
+#define BT_ERR_Y 35
+#define BT_KEYS_Y 179
+#else
 #define BT_Y0 40                                    /* band y of the first row; the state line at 2, the error at 18 */
 #define BT_DY 16
+#define BT_ST_X 4
+#define BT_ST_Y 2
+#define BT_ERR_Y 18
+#define BT_KEYS_Y 196
+#endif
 #define BT_VX 106                                   /* leave a gap after HEADPHONES */
 #define BT_LABEL 15u                                /* a device line's name: 15 characters (x 26..146) */
 #if WZ_WIFI_SESSION
-#define BT_HELP_Y 160                               /* the row's help lines (BLUETOOTH's), above the key hints */
-#define BT_FOOT_Y 156u                              /* the band redrawn when the key hints or the help change */
-#define BT_FOOT_H 58u
+#define BT_HELP_Y 150                               /* the row's help lines (BLUETOOTH's), above the key hints */
+#define BT_FOOT_Y 148u                              /* the band redrawn when the key hints or the help change */
+#define BT_FOOT_H 50u
 #else
 #define BT_FOOT_Y 190u
 #define BT_FOOT_H 24u
@@ -840,7 +855,7 @@ static void bt_keys(const char *const *k, uint32_t n)
     uint32_t i;
     int32_t x = 4;
     for (i = 0; i < n; i++)
-        x = cv_keycap(x, 196, k[2u * i], k[2u * i + 1u], C_INK) + 8;
+        x = cv_keycap(x, BT_KEYS_Y, k[2u * i], k[2u * i + 1u], C_INK) + 8;
 }
 
 /* the page; drawn again when its signature changes: the state line, the last error, the rows, the saved devices'
@@ -985,9 +1000,16 @@ static void bt_page_draw(void)
     btp.drawn_cursor = (uint8_t)cursor;
     btp.drawn_keys = (uint8_t)key_group;
     if (!rows_only) {
+#if WZ_WIFI_SESSION
+        int forced = ui.force;
+        ui.force = 1;
+        draw_head();
+        ui.force = forced;
+#else
         cv_begin(240, H_HEAD, panel_cyan());
         md_bg(6, 3, title);
         cv_blit(0, Y_HEAD);
+#endif
     }
     for (pass = 0; pass < (rows_only && new_keys ? 3u : 2u); pass++) {
         uint32_t y0 = H_HEAD + pass * 124u, hh = pass ? 240u - H_HEAD - 124u : 124u;
@@ -1000,13 +1022,19 @@ static void bt_page_draw(void)
         cv_ink(0, -1, 1, 240);
         cv_ink(239, -1, 1, 240);
         cv_ink(0, 238 - H_HEAD, 240, 1);
-        md_ink(4, 2, st);
+#if WZ_WIFI_SESSION
+        cv_popup(6, 11, 228, 186, title, C_INK, C_BG);
+        cv_wz_background(91, 39);
+#endif
+        md_ink(BT_ST_X, BT_ST_Y, st);
         if (sbt != BLE_ST_FAILED && !btp.confirm)   /* (the state not FAILED, no question: dithered) */
-            cv_dither(4, 2, md_width(st), 10, C_BG);
-        md_label(4, 18, err, neon_theme() ? NEON_ACCENTS.error : C_INK);
+            cv_dither(BT_ST_X, BT_ST_Y, md_width(st), 10, C_BG);
+        md_label(BT_ST_X, BT_ERR_Y, err, neon_theme() ? NEON_ACCENTS.error : C_INK);
+#if !WZ_WIFI_SESSION
         if (pass == 0 && md_width(st) <= 194 && md_width(err) <= 194)
             cv_wz_initials(202, 8, multicolour ? accents->secondary : C_INK);
         cv_hdot(1, 238, 36, C_INK);
+#endif
         if (BT_DEVICES && btp.add) {                /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
             if (!btp.an)
                 cv_wz_background(130, 89);
@@ -1064,11 +1092,19 @@ static void bt_page_draw(void)
                                   : ws.mode == WS_SHARE ? "SHARING" : ws.mode == WS_EDIT ? "EDITING" : "SOLO";
 #endif
                     uint16_t pen = sel ? C_BG : C_INK;
+#if WZ_WIFI_SESSION
+                    if (sel)
+                        cv_rect(10, y - 2, 216, 14, panel_pink());
+                    md_label(14, y, BT_NAME[i], pen);
+                    md_fit(lb, v, sizeof lb, 195 - md_width(BT_NAME[i]));
+                    md_label(221 - md_width(lb), y, lb, pen);
+#else
                     if (sel)
                         cv_rect(2, y - 2, 236, 14, panel_pink());
                     md_label(14, y, BT_NAME[i], pen);
                     md_fit(lb, v, sizeof lb, 235 - BT_VX);
                     md_label(BT_VX, y, lb, pen);
+#endif
                 } else if (BT_DEVICES && i - BT_SET_ROWS < n && bt_devs_get(i - BT_SET_ROWS, &d)) {
                     uint32_t k = i - BT_SET_ROWS;
                     bt_dev_label(&d, lb);

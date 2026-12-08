@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/emu0"
 SOURCE = OUT / "fm1-emu"
 REV = "badaa012777a7d395c7af4a254abedffe622556c"
-# the packages the checkpoints below were taken from (repinned for the power-cut marker: four frames gain the top bar tag; audio unchanged): (open LLVM release build, JieLi fallback build).
+# the packages the checkpoints below were taken from (repinned for the v1 list style of the panel pages: session and recovery change, audio unchanged; before that for the power-cut marker: four frames gained the top bar tag): (open LLVM release build, JieLi fallback build).
 # Both make the same frames and the same audio; compare them with tools/wz_emu_diff.py
-REFERENCE = ("19bd1a7cc1ab828d66136079e1990110c8f80751ab860961231855a5199fe32a",
-             "8200d172a51bb8991c438e50a63e9f8f477c1ab17be8c895c52e9f8b97f7fb28")
+REFERENCE = ("dbe00e24b5ee1442be2484b1b1292f4d28578d830c597bd32cc3a5c66bacd4ff",
+             "f2ff64a0f0d30913a417bf59eed4eb746f2c30993cbdaa2bee33a64fb4c805e8")
 PACKAGE = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc"
 PPM = b"P6\n240 240\n255\n"
 SIZE = len(PPM) + 240 * 240 * 3
@@ -48,8 +48,8 @@ NORMAL = (
         "advance": (136, "1ea0bebd5bd00493457c0232191dfe3b0edceb4fc62bd1c30c6399bd555ba342"),
         "menu": (225, "0fe267a951a78c5ec8776946162a110620b058180e85cd7a9fd3a203ab22da70"),
         "color": (294, "fa59738a75f4ee1ce008c2d219a4f2299abd48e501f65e6d833fbcded5e8a1a5"),
-        "session": (381, "b14623ff1c8ca3cd4ddde3aff108fc54c4fb61f1a0c3d7e11a6d43d73e6fb68e"),
-        "recovery": (435, "516fb02f23d097506d6c24fd68dca3546a47807978ea167a754429dea9e46eed"),
+        "session": (381, "55ea1b54313e10709272e84e081b76adf51bde0fda18bfa575c7e88c34ecefb0"),
+        "recovery": (435, "f8f8c8f28962ac09dc9a59571138042191e2cce7c9b6852acda7f329acbb1563"),
         "empty": (465, "19911534aee6ffcd0318a5b23539abf7305e488c2e043566073759819cb17a92"),
         "back": (506, "bb3e4340eb3f1d48c382ac439e92e810886ecdb0ed0bb5502f130a5e1b8b0ae5"),
         "sounds": (541, "2173546949af2a435ce0794126d17954ef4c19334205e3eef96d131955204063"),

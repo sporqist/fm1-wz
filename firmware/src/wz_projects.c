@@ -239,12 +239,18 @@ static void projects_draw(void)
 {
     if (!ui.force) return;
     unsigned s = pj.sel;
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        cv_begin_at(240, 120, pass * 120u, C_BG);
-        cv_oy = -(int)(pass * 120u);
-        cv_rect(0, 0, 240, 23, panel_cyan());
-        md_bg(6, 6, "PROJECTS");
-        md_bg(163, 6, "BPM  USED");
+    draw_head();
+    for (unsigned pass = 0; pass < 2; ++pass) {     /* the v1 MENU's look (wz_list): a window, 14 px rows, the keys as chips */
+        uint32_t y0 = H_HEAD + pass * 124u, h = pass ? 240u - H_HEAD - 124u : 124u;
+        cv_begin_at(240, h, y0, C_BG);
+        cv_oy = -(int32_t)y0;
+        cv_ink(0, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(239, (int32_t)y0, 1, (int32_t)h);
+        cv_ink(0, 239, 240, 1);
+        cv_popup(6, 28, 228, 186, "PROJECTS", C_INK, C_BG);
+        cv_wz_background(91, 56);
+        const char *act = pj.action == PJ_SAVE ? "SAVE" : pj.action == PJ_LOAD ? "LOAD" : "PREVIEW";
+        wz_label(14, (int32_t)WL_STATUS_Y, 2, pj.message ? pj.message : act, C_INK);
         for (unsigned i = 0; i < 5; ++i) {
             const project_t *p = pj.record[i];
             char name[NAME_LEN + 1], a[18] = {(char)('A' + i), ' ', 0}, b[16] = "";
@@ -257,21 +263,19 @@ static void projects_draw(void)
             if (pj.bad & (1u << i)) str_cpy(b, "MISSING", sizeof b);
             if (i == 4) str_cpy(a, "RECOVERY", sizeof a);
             else md_fit(a + 2, p ? *name ? name : "UNTITLED" : "-", sizeof a - 2, 117);
-            list_row(4, 235, 35 + 22 * i, a, b, i == s);
+            list_row(10, 225, (int32_t)(WL_Y0 + 14 * i), a, b, i == s);
         }
-        for (unsigned t = 0; t < NTRK; ++t) {
-            int x = 5 + 29 * t, used = pj.used[s] & (1u << t);
+        for (unsigned t = 0; t < NTRK; ++t) {       /* the tracks the project uses */
+            int x = 13 + 27 * t, used = pj.used[s] & (1u << t);
             char n[] = {(char)('1' + t), 0};
-            cv_frame(x, 144, 25, 19, track_ink(t));
-            if (used) cv_rect(x, 144, 25, 19, track_ink(t));
-            md_label(x + 9, 148, n, used ? C_BG : C_INK);
-            if (pj.muted[s] & (1u << t)) md_ink(x + 8, 166, "M");
+            cv_frame(x, 134, 23, 19, track_ink(t));
+            if (used) cv_rect(x, 134, 23, 19, track_ink(t));
+            md_label(x + 8, 138, n, used ? C_BG : C_INK);
+            if (pj.muted[s] & (1u << t)) md_ink(x + 7, 156, "M");
         }
-        const char *act = pj.action == PJ_SAVE ? "SAVE" : pj.action == PJ_LOAD ? "LOAD" : "PREVIEW";
-        md_label(6, 186, pj.message ? pj.message : act, panel_pink());
-        md_ink(6, 218, pj.confirm ? "OCT- CANCEL  OCT+ YES" : pj_preview ? "OCT+ STOP" : "K1 ACTION   OCT+ GO");
+        wz_keys(pj.confirm ? "OCT- CANCEL  OCT+ YES" : pj_preview ? "OCT+ STOP" : "K1 ACTION   OCT+ GO");
         cv_oy = 0;
-        cv_blit(0, pass * 120u);
+        cv_blit(0, y0);
         ble_headphone_render_yield();
     }
     ui.force = 0;

@@ -126,6 +126,7 @@ static unsigned guide_draw(const char **title, const char **status, const char *
         *title = "CHECK THE NUMBER";
         *status = st == WZ_SAS_CHECK ? "SAME NUMBER ON BOTH?" : "WAITING FOR PARTNER";
         rows[1] = guide_text.sas;
+        wz_big_row = 1;
         values[1] = st == WZ_SAS_WAIT ? "OK" : 0;
         n = 2;
         if (st == WZ_SAS_CHECK) *hint = "OCT+ SAME    OCT- NOT SAME";

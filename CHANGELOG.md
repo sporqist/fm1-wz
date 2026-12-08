@@ -5,6 +5,13 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Wi-Fi edition pages follow the v1 menu style**: every SESSION, pairing, LEAVE / FORGET, HEADPHONES, AUDIO
+  OUTPUT, DISPLAY, CONTROLS, RECOVERY, PROJECTS and WIRELESS (radio) page is drawn as the MENU page is: the top bar
+  stays, a window with the page title in its tab, one status line under the tab, rows 14 px apart (label left, value
+  right, the cursor an inverted bar, ten in view, more scroll), and the keys as chips at the foot (the callers' hint
+  strings are parsed into chips). The pairing number is drawn large inside the same window. The mixer desk and the
+  session overview keep their own layouts. The emulator pins for the SESSION and RECOVERY frames are new; the audio is
+  unchanged. tools/wz_lists_shots.py renders every page on the host.
 - **Not yet safe to power off**: in the Wi-Fi edition the top bar shows an inverted `!` tag after the track number
   whenever the working state differs from what a power cut would restore (the last committed recovery checkpoint or the
   loaded slot's saved image). Automatic recovery only snapshots while stopped, so edits made while playing were
