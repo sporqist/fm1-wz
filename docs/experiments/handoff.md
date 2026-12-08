@@ -6,7 +6,7 @@ Use the [reference procedure](reference.md) to reproduce the frozen WZ26 image a
 
 | Choice for qualification | Reason |
 | --- | --- |
-| JieLi pi32v2 Linux toolchain 20260730.1, existing vendor linker and ROM definitions | The [open toolchain](llvm.md) still triggers ROM checks. [Package replay](comparison.md) showed timing and encoder differences. Open disassembly remains useful for independent inspection. |
+| Open pi32v2 LLVM 23.1.6-2 for the application; JieLi pi32v2 Linux toolchain 20260730.1 for the pinned update loader and the fallback build | From 8 December the [open toolchain](llvm.md) is the release build, pending the hardware rounds, and the JieLi build is the fallback (`make firmware-vendor wifi-vendor`). The ROM checks pass and [package replay](comparison.md) no longer shows timing or encoder differences after two firmware fixes. |
 | AC79 radio 1.2.13, separate pinned packaging inputs, existing Classic stack and Google SBC | [1.2.14](sdk14.md) left only 40 bytes on the baseline Classic build. The [radio alternatives](radio.md) require interoperability testing. The chip startup, radio libraries, packaging and reference loader still depend on vendor inputs. |
 | Direct WPA2 for sessions and local Classic headphones | [Measured join improvements](bulk.md) and [headphone diagnostics](headphone-queues.md) justify pair testing. RF coexistence remains open. BLE stays available separately. |
 | Clean rebuilds for candidate packages | [Incremental builds](incremental.md) help iteration. Keep [compiler experiments](optimization.md) and relinking opt-in until validated at audio deadlines. |

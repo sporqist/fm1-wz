@@ -2,6 +2,8 @@
 
 **Keep the vendor compiler for releases.** The vendor build with the [audio arithmetic fixes](https://github.com/sporqist/fm1-wz/commit/5a1b529) reproduced the WZ26 observations exactly. Both [open compiler builds](llvm.md) failed the strict comparison. Each result repeated twice on the [pinned simulator](emulator.md) at a simulated 240 MHz. These are simulator and host results from 7 December 2026. No physical device or radio was used.
 
+**Update, 8 December 2026.** Both causes found here are fixed in the firmware (the encoder drop in `ui_input` and the compiler-dependent LCD waits). The open build now makes the same frames and byte-identical audio as the vendor build in the emulator and is the release build, pending the hardware rounds: [llvm.md](llvm.md). The text below is the 7 December record.
+
 ## Measurements
 
 | Observation | Vendor WZ26 and patched vendor | Open LLVM with SDK 1.2.13 | Open LLVM with SDK 1.2.14 |

@@ -114,7 +114,7 @@ Both editions are full. At `2aa2996`, with the vendor compiler, the headroom aft
 
 Flash binds the Wi-Fi edition and the pool binds Classic. The 1 MiB chip has no free sector, so space can only come from inside the application. Add no Wi-Fi feature larger than a fix until flash is reclaimed. Measure each lever in both editions and count only what survives packaging:
 
-- **Open compiler** (Stage 0 C1). LLVM saved 7,740 B of flash on WZ26. It leaves 20 B of RAM code, so check that region as well.
+- **Open compiler** (Stage 0 C1). Now the release build. It saves 7,312 B of flash on WZ26 and 7,396 B on Wi-Fi (the figures in the table above are the JieLi build). It leaves 20 B of RAM code, so check that region as well (`tools/wz_regions.py`).
 - **Vendor libraries** (Stage 0 V-series). The JieLi block takes 130,765 B of the Wi-Fi image and pulls in TWS, LE Audio, HFP, HID, iAP, OBEX, PAN and ANCS code. Trim what is unused, and compare against a relink with the open Bluetooth stack. In Wi-Fi builds, also check the 19,456 B Bluetooth heap and 2,104 B BR/EDR profile pool.
 - **Raw 802.11 session link.** Replace WPA2 and IP between the two instruments with encrypted frames keyed by guided pairing. The dropped layers measure 11,096 B; the new hello, encryption and discovery code are expected to cost 3–4 KB. Keep IP as a build option for Ableton Link.
 - **Delay line.** Store the master delay at half rate, as PING-PONG already does. That halves its 128 KiB pool buffer with the same 1.49 s maximum. Optionally store 8-bit companded samples for a further halving, if CPU and listening tests allow. Keep the headphone alignment FIFO that borrows half the line.
