@@ -5,6 +5,13 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-08
+
+- **One colour scheme, NEON**: the screen now has only the NEON colours, with each track in its own colour. MENU has no
+  COLOR row any more, so RED, RED INV, BLUE, BLUE INV, GREEN, GREEN INV and WANDERZIRKUS are gone. An FM-1 that saved
+  any of them starts in NEON after the update and keeps all its other settings (BACKLIGHT, SPEAKER EQ, USB AUDIO,
+  AUTOSTART and the rest). The screens, sound and projects are otherwise unchanged; the menu is one row shorter.
+
 ## 1.0.1 - 2026-11-03
 
 - **Newer FM-1s save again**: FM-1s sold recently come with a different flash chip of the same size. Hortator now
