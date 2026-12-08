@@ -24,6 +24,7 @@ import gen_font
 import gen_tables
 import pack_factory_samples
 import pack_model_edits
+import vendor_trim
 
 
 EDITION = "WZ26"
@@ -119,6 +120,9 @@ def sdk_config(wifi=False):
              "-ffunction-sections", "-fdata-sections", "-c",
              build.FW / "src/ble/headphone_radio.c", "-o", radio)
     objects.append(radio)
+    trim = OUT / "vendor_trim.o"
+    build.tc("cc", "-I" + str(OUT), *flags, "-c", build.SRC / vendor_trim.SOURCE, "-o", trim)
+    objects.append(trim)
     return objects
 
 
@@ -222,6 +226,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     errors += check_update_path.compare(dis, check_update_path.render(selected))
     errors += check_ble_boot.reachable_starts(dis)
     linked = (OUT / "fit.map").read_text()
+    errors += vendor_trim.errors(linked, syms)
     errors += ["unplaced radio RAM code: " + s for s in set(re.findall(r"^\s*(\.\S*ram_code\S*)", linked, re.M))
                - {".volatile_ram_code", ".bt_updata_ram_code"}]
     errors += ["10-channel USB audio linked"] if re.search(r"\s(?:uac8_service|ua8_ring|usb_mode_service|usbaud|usb8_tap)$", syms, re.M) else []
