@@ -4,6 +4,8 @@
 """Build Felucca: the app, the update loader and an installable .fwsc package.
 
   tools/build.py [--release X.Y[-suffix]]
+  tools/build.py --toolchain llvm [--wifi]     the Wanderzirkus firmware with the open pi32v2 LLVM, natively on
+                                               Linux or Windows (tools/build_headphone.py --standalone)
 
 Outputs in build/: felucca.bin (app), loader/ota.bin (update loader),
 felucca.fwsc (package). See BUILDING.md for the toolchain and the SDK.
@@ -57,6 +59,14 @@ PRODUCT = "FM-1_900"                # package identity; release builds are FM-1_
 VERSION = None                      # FELUCCA_VERSION for release builds (default: the drum version, VERSION.txt)
 
 
+TOOLCHAIN = os.environ.get("WZ_TOOLCHAIN", "jieli")  # "llvm": the pinned open pi32v2 LLVM (tools/llvm_tc.py)
+LLVM_TOOLS = {"cc": "cc", "pi32v2/bin/ld": "ld", "common/bin/objcopy": "objcopy", "common/bin/objdump": "objdump"}
+
+
+def llvm():
+    return TOOLCHAIN == "llvm"
+
+
 def toolchain():
     tc = os.environ.get("JIELI_TOOLCHAIN")
     if not tc or not (Path(tc) / "pi32v2" / "bin" / "clang").exists():
@@ -66,13 +76,49 @@ def toolchain():
 
 
 def use_docker():
+    if llvm():
+        return False
     native = platform.system() == "Linux" and platform.machine() in ("x86_64", "AMD64")
     return os.environ.get("JIELI_DOCKER", "0" if native else "1") == "1"
 
 
+def llvm_env():
+    """the open compiler's environment: __DATE__ from the commit, so every host builds the same bytes"""
+    env = dict(os.environ)
+    if "SOURCE_DATE_EPOCH" not in env:
+        stamp = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=SRC, capture_output=True, text=True).stdout
+        env["SOURCE_DATE_EPOCH"] = stamp.strip() or "0"
+    return env
+
+
+def llvm_tc(tool, rel):
+    import llvm_tc as open_tc
+    name = LLVM_TOOLS[tool]
+    if name == "cc":                # paths in debug notes and macros as on every host
+        rel = ["-mcpu=r3", f"-ffile-prefix-map={SRC.as_posix()}=.", *rel]
+    if name == "objdump" and "-d" in rel:
+        import llvm_listing        # the JieLi listing form the gates read (tools/llvm_listing.py)
+        elf = [a for a in rel if not a.startswith("-") and a not in (".ram_text",)][-1]
+        r = subprocess.run([open_tc.exe("objdump"), *rel], cwd=SRC, capture_output=True, text=True)
+        t = subprocess.run([open_tc.exe("objdump"), "-t", elf], cwd=SRC, capture_output=True, text=True)
+        if r.returncode or t.returncode:
+            sys.stderr.write(r.stderr + t.stderr)
+            raise SystemExit("build: llvm-objdump failed")
+        return llvm_listing.vendorize(r.stdout, t.stdout)
+    r = subprocess.run([open_tc.exe(name), *rel], cwd=SRC, capture_output=True, text=True, env=llvm_env())
+    if r.returncode:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(f"build: {name} failed")
+    if r.stderr.strip():
+        sys.stderr.write(r.stderr)
+    return r.stdout
+
+
 def tc(tool, *args):
     """run a toolchain binary (pi32v2/bin/..., common/bin/...) with cwd SRC; paths relative to SRC"""
-    rel = [str(Path(a).resolve().relative_to(SRC)) if isinstance(a, Path) else a for a in args]
+    rel = [Path(a).resolve().relative_to(SRC).as_posix() if isinstance(a, Path) else a for a in args]
+    if llvm():
+        return llvm_tc(tool, rel)
     if tool == "cc":                # the toolchain's cc wrapper needs python3; call clang directly
         tool, rel = "pi32v2/bin/clang", ["-target", "pi32v2", *rel]
     if use_docker():
@@ -480,10 +526,24 @@ def main():
     ap.add_argument("--release", metavar="X.Y", help="release build: identity FM-1_9XY, version string X.Y")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     ap.add_argument("--gen-only", action="store_true", help="only the generated headers (host tests)")
+    ap.add_argument("--toolchain", choices=("jieli", "llvm"),
+                    help="llvm: the Wanderzirkus firmware (Classic, or --wifi) with the pinned open pi32v2 LLVM, "
+                         "natively on Linux or Windows, into build/headphone-session-<edition>-llvm")
+    ap.add_argument("--wifi", action="store_true", help="with --toolchain llvm: the Wi-Fi edition")
     a = ap.parse_args()
     if a.gen_only:
         generate()
         return 0
+    if a.toolchain == "llvm":       # one entry point for both hosts: build_headphone.py --standalone --package
+        if a.release:
+            ap.error("--release is the original Felucca package; the open build makes the Wanderzirkus editions")
+        os.environ["WZ_TOOLCHAIN"] = "llvm"
+        fm1pkg_make.SDK = a.sdk
+        import build_headphone
+        sys.argv = [sys.argv[0], "--standalone", "--package", "--toolchain", "llvm", *(["--wifi"] if a.wifi else [])]
+        return build_headphone.main()
+    if a.wifi:
+        ap.error("--wifi goes with --toolchain llvm (the vendor Wi-Fi build is `make wifi`)")
     ble = os.environ.get("FELUCCA_BLE") == "1"
     measure = ble and os.environ.get("BLE_MEASURE") == "1"
     if measure and os.environ.get("DRUM_PACKAGE") == "1":

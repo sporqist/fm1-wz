@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build the common eight-track FM-1 firmware with FM-Link and local A2DP.
 
-Run on Linux after a normal FELUCCA_BLE build. The included Google SBC
+Run on Linux after a normal FELUCCA_BLE build, or with --standalone. With --toolchain llvm (or WZ_TOOLCHAIN=llvm)
+the open pi32v2 LLVM compiles and links natively on Linux or Windows into headphone-session-<edition>-llvm, with
+the same gates and the pinned update loader (WZ_LOADER or build/loader/ota.bin). The included Google SBC
 sources are based on 6e505650145c9973d08a0bdd5e5f5e1914305e40
 with the local signed subband scaling fix included in the pins.
 The host test also writes the local encoder's output to the build folder.
@@ -75,7 +77,7 @@ def host_test(codec, sources, sanitize=False):
 
 
 def sdk_config(wifi=False):
-    header = (build.FW / "src/ble/sdkcfg/app_config.h").read_text()
+    header = (build.FW / "src/ble/sdkcfg/app_config.h").read_text(encoding="utf-8")
     settings = {"TCFG_USER_BT_CLASSIC_ENABLE": 1, "TCFG_USER_EMITTER_ENABLE": 1,
                        "TRANS_MULTI_BLE_MASTER_NUMS": 1, "TRANS_MULTI_BLE_SLAVE_NUMS": 1}
     if wifi:
@@ -84,20 +86,24 @@ def sdk_config(wifi=False):
         header, n = re.subn(r"(#define " + key + r"\s+)\d+", r"\g<1>" + str(value), header)
         if n != 1:
             raise SystemExit(f"missing radio config {key}")
-    (OUT / "app_config.h").write_text("#define APP_PRIVATE_PROFILE_CFG 1\n" + header)
+    (OUT / "app_config.h").write_text("#define APP_PRIVATE_PROFILE_CFG 1\n" + header, encoding="utf-8", newline="\n")
     (OUT / "lib_profile_cfg.h").write_text(
         '#include "btcontroller_modules.h"\n#define USER_SUPPORT_PROFILE_A2DP 1\n'
         '#define USER_SUPPORT_PROFILE_AVCTP 1\n'
-        '#define TCFG_BLE_DEMO_SELECT 1\n#define DEF_BLE_DEMO_ADV 4\n')
+        '#define TCFG_BLE_DEMO_SELECT 1\n#define DEF_BLE_DEMO_ADV 4\n', encoding="utf-8", newline="\n")
     objects = []
-    flags = [f.replace("-I/sdk/", f"-I{ble_libs.SDK}/") for f in ble_libs.SDK_CFLAGS]
+    flags = [f.replace("-I/sdk/", f"-I{ble_libs.SDK.as_posix()}/") for f in ble_libs.SDK_CFLAGS]
+    if build.llvm():                # the open compiler: the probe's radio flags (docs/experiments/llvm.md)
+        flags = ["-I" + OUT.as_posix(), *flags, "-ffunction-sections", "-fdata-sections", "-fprefer-gnu-section",
+                 f"-ffile-prefix-map={ble_libs.SDK.as_posix()}=/sdk"]
     includes = [ble_libs.SDK / "include_lib" / d for d in
                 ("", "system/generic", "system", "driver/cpu/wl82", "driver", "btstack", "utils")]
     test = OUT / "radio-test"
-    subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
-                    *("-I" + str(d) for d in includes), "tests/headphone_radio_test.c", "-o", test], check=True)
-    subprocess.run([test], check=True)
-    if wifi:
+    if not build.llvm():            # (host checks: tools/wz_host_checks.sh and make wifi-test run them for both)
+        subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
+                        *("-I" + str(d) for d in includes), "tests/headphone_radio_test.c", "-o", test], check=True)
+        subprocess.run([test], check=True)
+    if wifi and not build.llvm():
         subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
                         *("-I" + str(d) for d in includes), "tests/wz_phones_radio.c", "-o", test], check=True)
         subprocess.run([test], check=True)
@@ -106,35 +112,49 @@ def sdk_config(wifi=False):
         dest = OUT / (path.stem + ".o")
         if path.name == "lib_btctrler_config.c":
             # Media only. No hands-free voice links or factory radio tests.
-            config = path.read_text()
+            config = path.read_text(encoding="utf-8")
             for key in ("CONFIG_TEST_DUT_CODE", "CONFIG_TEST_FCC_CODE", "CONFIG_LMP_MASTER_ESCO_ENABLE"):
                 config, count = re.subn(r"(const int " + key + r"\s*=\s*)1;", r"\g<1>0;", config)
                 if count != 1:
                     raise SystemExit(f"unexpected controller config for {key}")
             path = OUT / path.name
-            path.write_text(config)
+            path.write_text(config, encoding="utf-8", newline="\n")
         elif path.name == "bt_profile_config.c":
             # No HFP, so no three-way-call commands (multi_bd.c).
-            config, count = re.subn(r"(const u8 more_hfp_cmd_support\s*=\s*)1;", r"\g<1>0;", path.read_text())
+            config, count = re.subn(r"(const u8 more_hfp_cmd_support\s*=\s*)1;", r"\g<1>0;",
+                                    path.read_text(encoding="utf-8"))
             if count != 1:
                 raise SystemExit("unexpected profile config for more_hfp_cmd_support")
             path = OUT / path.name
-            path.write_text(config)
-        build.tc("cc", "-I" + str(OUT), *flags, "-c", str(path), "-o", dest)
+            path.write_text(config, encoding="utf-8", newline="\n")
+        build.tc("cc", "-I" + OUT.as_posix(), *flags, "-c", path.as_posix(), "-o", dest)
         objects.append(dest)
     radio = OUT / "headphone_radio.o"
-    build.tc("cc", "-I" + str(OUT), *flags, *(["-DWZ_WIFI_SESSION=1"] if wifi else []),
+    build.tc("cc", "-I" + OUT.as_posix(), *flags, *(["-DWZ_WIFI_SESSION=1"] if wifi else []),
              "-ffunction-sections", "-fdata-sections", "-c",
              build.FW / "src/ble/headphone_radio.c", "-o", radio)
     objects.append(radio)
     trim = OUT / "vendor_trim.o"
-    build.tc("cc", "-I" + str(OUT), *flags, "-c", build.SRC / vendor_trim.SOURCE, "-o", trim)
+    build.tc("cc", "-I" + OUT.as_posix(), *flags, "-c", build.SRC / vendor_trim.SOURCE, "-o", trim)
     objects.append(trim)
     return objects
 
 
 def codec_defines(src, wifi):
     return ["-DWZ_WIFI_SESSION=1"] if wifi and src.name == "headphone_audio.c" else []
+
+
+def pinned_loader():
+    """the update loader every package carries, pinned in tools/frozen_base.txt. The open toolchain does not build
+    it (its bytes would differ): WZ_LOADER names a copy, else build/loader/ota.bin from a vendor build"""
+    path = Path(os.environ.get("WZ_LOADER") or build.LDR / "ota.bin")
+    if not path.is_file():
+        raise SystemExit(f"{path} missing: set WZ_LOADER to the pinned update loader (ota.bin of any vendor "
+                         "build, docs/experiments/llvm.md)")
+    loader = path.read_bytes()
+    if hashlib.sha256(loader).hexdigest() != build.loader_pin():
+        raise SystemExit(f"{path} is not the pinned update loader (tools/frozen_base.txt)")
+    return loader
 
 
 def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz", wifi=False):
@@ -144,45 +164,54 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     if hashlib.sha256(energy.read_bytes()).hexdigest() != "b17bb8872b47b1e1c68025b9a5308ddd9f4e9fd90a98ad5a2f5fdbdb49d29df3":
         raise SystemExit("lib_sbc_eng.a differs from the pinned SDK")
     objects = sdk_config(wifi)
+    open_cc = build.llvm()
+    newlib = (ble_libs.SDK / "include_lib/newlib/include").as_posix()
     flags = ["-Oz", "-flto", "-ffunction-sections", "-fdata-sections", "-fno-builtin",
              "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1",
              "-DBLE_CONSOLE=0", f'-DFELUCCA_ID="{build.PRODUCT}"',
              f'-DFELUCCA_VERSION="{build.drum_version.firmware_string(build.drum_version.read())}-{EDITION}"',
-             "-Ifirmware/src", "-Ifirmware/hal", "-I" + str(OUT), "-Ibuild/gen"]
+             "-Ifirmware/src", "-Ifirmware/hal", "-I" + OUT.as_posix(), "-Ibuild/gen"]
+    # the open compiler's options (docs/experiments/llvm.md): long calls everywhere (RAM __wrap_memcpy is out of
+    # reach otherwise); the core shares one text section with no inlining, which is what fits the slot
+    large = ["-mllvm", "-pi32v2-large-program" + ("" if open_cc else "=true")]
     if audio_profile:
         flags.append("-DFELUCCA_AUDIO_PROFILE=1")
     commands = []
     if wifi:
         flags.append("-DWZ_WIFI_SESSION=1")
         dest = OUT / "wz_wifi.o"
-        commands.append(("cc", *[f for f in flags if f != "-flto"], "-mllvm", "-pi32v2-large-program=true", "-DFM1B_WIFI_AP=1", *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
-                         "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c",
+        commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
+                         *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
+                         "-I" + newlib, "-c",
                          build.FW / "src/wifi/wz_wifi.c", "-o", dest))
         objects.append(dest)
     for src in ("felucca", "ble/ble"):
         dest = OUT / (Path(src).stem + ".o")
-        extra = ["-mllvm", "-pi32v2-large-program=true"] if src == "ble/ble" else []
+        extra = large if src == "ble/ble" or open_cc else []
         # A native core is required for the release's update-path comparison:
         # link this exact object again against an empty radio.
         unit_flags = [f for f in flags if f != "-flto"] if src == "felucca" else flags
-        if src == "felucca":
+        if src == "felucca" and open_cc:
+            unit_flags += ["-DFELUCCA_PACK_MODEL_EDITS=1", "-Werror=bitfield-constant-conversion",
+                           "-fno-function-sections", "-mllvm", "-inline-threshold=0"]
+        elif src == "felucca":
             unit_flags += ["-DFELUCCA_PACK_MODEL_EDITS=1", "-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
                            "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true",
                            "-mllvm", "-tail-merge-size=1"]
-        else:
+        elif not open_cc:
             unit_flags += ["-mllvm", "-enable-global-merge=false"]
         commands.append(("cc", *unit_flags, *extra, "-c", build.FW / "src" / (src + ".c"), "-o", dest))
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
         commands.append(("cc", "-" + codec_opt, *codec_defines(src, wifi),
-                 "-ffunction-sections", "-fdata-sections", "-mllvm", "-pi32v2-large-program=true", "-I" + str(codec / "include"),
-                 "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c", str(src), "-o", dest))
+                 "-ffunction-sections", "-fdata-sections", *large, "-I" + (codec / "include").as_posix(),
+                 "-I" + newlib, "-c", src, "-o", dest))
         objects.append(dest)
     build.tc_all(*commands)
     # AC79 btctler_lib_bss.ld keeps both ACL pools in the 15-bit DMA window
     # based at bd_base. Emitter mode uses the nominal RX pool for transmit.
-    script = (build.FW / "app_ble.ld").read_text()
+    script = (build.FW / "app_ble.ld").read_text(encoding="utf-8")
     old = "acl_tx_pool = .; acl_tx_pool_end = .; acl_rx_pool = .; acl_rx_pool_end = .;"
     controller = "*(.bd_base) *(.*_bulk)"
     pool = "_pool_start = .;"
@@ -201,19 +230,36 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
             script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
                        f'"{name} outside Wi-Fi DMA memory");\n')
-    linker.write_text(script)
-    tc = build.toolchain() / "pi32v2/bin"
-    cmd = [tc / "ld", "--plugin", tc / "LLVMgold.so", "--plugin-opt=mcpu=r3", "--plugin-opt=-inline-threshold=-40",
-           "--plugin-opt=-pi32v2-large-program=true", "--plugin-opt=-pi32v2-always-use-itblock=false",
-           "--plugin-opt=-pi32v2-enable-rep-memop=true", "--plugin-opt=-tail-merge-size=1",
-           "--plugin-opt=-dont-used-symbol-list=" + ",".join(ble_libs.LOG_FUNCS), "--orphan-handling=error",
-           "-e", "_start", "--gc-sections", "--wrap=memcpy", "-Map", OUT / "fit.map", "-T", linker,
-           *(build.OUT / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")), *objects,
-           build.OUT / "blecfg/ble_lto_stubs.o", *ble_libs.members(OUT),
-           "--start-group", energy,
-           *sdk_archives, "--end-group", "-o", OUT / "fit.elf"]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    (OUT / "fit.log").write_text(result.stdout)
+    linker.write_text(script, encoding="utf-8", newline="\n")
+    startup = [(OUT if open_cc else build.OUT) / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")]
+    stubs = (OUT if open_cc else build.OUT / "blecfg") / "ble_lto_stubs.o"
+    inputs = [*startup, *objects, stubs, *ble_libs.members(OUT), "--start-group", energy, *sdk_archives]
+    if open_cc:
+        import llvm_tc
+        builtins = llvm_tc.root() / llvm_tc.BUILTINS
+        # LTO compiles the SDK's bitcode with the open compiler; no XIP switch tables for the RAM-only RF trim
+        cmd = [llvm_tc.exe("ld"), "-mllvm=-pi32v2-large-program", "-mllvm=-switch-to-lookup=false",
+               "-mllvm=-data-sections", "--orphan-handling=warn", "-e", "_start", "--gc-sections",
+               "--wrap=memcpy", "-Map", OUT / "fit.map", "-T", linker, *inputs, builtins, "--end-group",
+               "-o", OUT / "fit.elf"]
+        cmd = [str(cmd[0]), *(Path(c).relative_to(build.SRC).as_posix() if isinstance(c, Path) and
+                              c.is_relative_to(build.SRC) else str(c) for c in cmd[1:])]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=build.SRC)
+        # every input section placed on purpose, as --orphan-handling=error does for JieLi's ld (lld also names
+        # its own symbol and string tables there)
+        orphans = [ln for ln in result.stdout.splitlines() if "is being placed in" in ln and "<internal>" not in ln]
+        if orphans and not result.returncode:
+            result = subprocess.CompletedProcess(cmd, 1, result.stdout + "orphan sections, see above\n")
+    else:
+        tc = build.toolchain() / "pi32v2/bin"
+        cmd = [tc / "ld", "--plugin", tc / "LLVMgold.so", "--plugin-opt=mcpu=r3", "--plugin-opt=-inline-threshold=-40",
+               "--plugin-opt=-pi32v2-large-program=true", "--plugin-opt=-pi32v2-always-use-itblock=false",
+               "--plugin-opt=-pi32v2-enable-rep-memop=true", "--plugin-opt=-tail-merge-size=1",
+               "--plugin-opt=-dont-used-symbol-list=" + ",".join(ble_libs.LOG_FUNCS), "--orphan-handling=error",
+               "-e", "_start", "--gc-sections", "--wrap=memcpy", "-Map", OUT / "fit.map", "-T", linker,
+               *inputs, "--end-group", "-o", OUT / "fit.elf"]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (OUT / "fit.log").write_text(result.stdout, encoding="utf-8", newline="\n")
     print(result.stdout, end="")
     if result.returncode:
         return result.returncode
@@ -223,8 +269,9 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     ref = OUT / "reference.elf"
     # Even the core-only reference contains the BLE core's .ram_bss. Use
     # its actual memory map so that bank stays in RAMTEXT in both links.
+    runtime = [(llvm_tc.root() / llvm_tc.BUILTINS).as_posix()] if open_cc else []
     build.tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", "-T", build.FW / "app_ble.ld",
-             *(build.OUT / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr")), OUT / "felucca.o", stub, "-o", ref)
+             *startup[:3], OUT / "felucca.o", stub, *runtime, "-o", ref)
     ref_dis = build.tc("common/bin/objdump", "-d", ref)
     img, syms, dis, rt = build.app_image(OUT / "fit.elf", OUT)
     errors, notes = build.check(img, syms, dis, rt, ble=True)
@@ -232,12 +279,12 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     selected = check_update_path.selected(check_update_path.functions(ref_dis))
     errors += check_update_path.compare(dis, check_update_path.render(selected))
     errors += check_ble_boot.reachable_starts(dis)
-    linked = (OUT / "fit.map").read_text()
+    linked = (OUT / "fit.map").read_text(encoding="utf-8")
     errors += vendor_trim.errors(linked, syms)
     errors += ["unplaced radio RAM code: " + s for s in set(re.findall(r"^\s*(\.\S*ram_code\S*)", linked, re.M))
                - {".volatile_ram_code", ".bt_updata_ram_code"}]
     errors += ["10-channel USB audio linked"] if re.search(r"\s(?:uac8_service|ua8_ring|usb_mode_service|usbaud|usb8_tap)$", syms, re.M) else []
-    loader = (build.LDR / "ota.bin").read_bytes()
+    loader = pinned_loader()
     if hashlib.sha256(loader).hexdigest() != build.loader_pin():
         errors.append("loader hash differs from the pinned update loader")
     for note in notes + errors:
@@ -257,13 +304,16 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
             "sha256": digest,
             "firmware_bytes": len(img),
             "loader_sha256": hashlib.sha256(loader).hexdigest(),
-            "target_compiler_sha256": hashlib.sha256((tc / "clang").read_bytes()).hexdigest(),
+            "target_compiler_sha256": hashlib.sha256(
+                (llvm_tc.exe("cc") if open_cc else tc / "clang").read_bytes()).hexdigest(),
+            "target_toolchain": f"pi32v2-llvm {llvm_tc.RELEASE}" if open_cc else "JieLi 20260730.1",
             "codec_optimization": codec_opt,
             "audio_profile": audio_profile,
             "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "app_sha256": hashlib.sha256(img).hexdigest(),
             "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"])),
         }
-        (OUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
+        (OUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(path, digest)
     return 0
 
@@ -280,10 +330,24 @@ def main():
     parser.add_argument("--codec-opt", choices=("Oz", "Os", "O2"), default="Oz",
                         help="optimization level for the SBC encoder translation units")
     parser.add_argument("--energy", type=Path, default=ble_libs.SDK / "cpu/wl82/liba/lib_sbc_eng.a")
+    parser.add_argument("--toolchain", choices=("jieli", "llvm"), default=build.TOOLCHAIN,
+                        help="target compiler: JieLi's (the release reference) or the pinned open pi32v2 LLVM")
     args = parser.parse_args()
+    build.TOOLCHAIN = args.toolchain
     if args.wifi:
         EDITION = WIFI_EDITION
         OUT = OUT.with_name("headphone-session-" + EDITION.lower())
+    if build.llvm():
+        if args.host_only or args.sanitize:
+            parser.error("--toolchain llvm builds the target only; run the host checks with the host compiler")
+        if not args.standalone:
+            parser.error("--toolchain llvm needs --standalone (it builds its own start-up objects)")
+        import llvm_tc
+        import wz_report
+        llvm_tc.check()
+        if wz_report.export_sha(ble_libs.SDK) != wz_report.SDK_SHA:   # headers too: one radio input on every host
+            raise SystemExit(f"AC79_BT_SDK={ble_libs.SDK} is not the pinned radio export (tools/wz_bootstrap.sh)")
+        OUT = OUT.with_name(OUT.name + "-llvm")
     if args.sanitize:
         if not args.host_only:
             parser.error("--sanitize requires --host-only")
@@ -302,18 +366,24 @@ def main():
             if hashlib.sha256(fm1pkg_make.sdk_file(name)).hexdigest() != digest:
                 raise SystemExit(f"unexpected packaging SDK file: {name}")
         build.generate()
-        build.build_loader()
-        stubs = build.OUT / "blecfg"
+        if build.llvm():            # the loader is pinned, not rebuilt: check it before anything is compiled
+            pinned_loader()
+            startup = OUT           # the open compiler's start-up objects stay with its build
+        else:
+            build.build_loader()
+            startup = build.OUT
+        stubs = startup if build.llvm() else build.OUT / "blecfg"
         stubs.mkdir(exist_ok=True)
-        build.tc_all(*build.startup_commands(),
-                     ("cc", "-c", build.FW / "hal/fm1_ctx.S", "-o", build.OUT / "fm1_ctx.o"),
+        build.tc_all(*[(tool, *a[:-1], startup / Path(a[-1]).name) for tool, *a in build.startup_commands()],
+                     ("cc", "-c", build.FW / "hal/fm1_ctx.S", "-o", startup / "fm1_ctx.o"),
                      ("cc", "-mcpu=r3", "-Os", "-flto", "-Wall", "-c", build.SRC / ble_libs.LTO_STUBS,
                       "-o", stubs / "ble_lto_stubs.o"))
     gen_tables.main(OUT / "felucca_tables.h")
     gen_font.main(OUT / "felucca_font.h")
     pack_factory_samples.pack(build.OUT / "gen/felucca_samples.h", OUT / "felucca_samples.h")
     pack_model_edits.pack(build.FW / "src", OUT / "felucca_model_edits.h")
-    host_test(codec, sources, args.sanitize)
+    if not build.llvm():
+        host_test(codec, sources, args.sanitize)
     return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile, args.codec_opt, args.wifi)
 
 

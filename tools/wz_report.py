@@ -39,17 +39,22 @@ def canonical(report):
     return (json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
 
 
-def inputs(sdk):
-    """Identify the exact exported SDK, including headers, without hashing local .git files."""
-    ref.verify(Path(os.environ["JIELI_TOOLCHAIN"]), ref.TC)
-    ref.verify(Path(os.environ["AC79_SDK"]) / "cpu/wl82/tools", ref.PACK)
+def export_sha(sdk):
+    """SHA-256 of the exported radio SDK tree: a sha256sum listing of every file, sorted by path"""
     def line(path):
         name = path.relative_to(sdk).as_posix()
         return f"{digest(path.read_bytes())}  ./{name}\n".encode()
     paths = sorted((p for p in sdk.rglob("*") if p.is_file()), key=lambda p: p.as_posix().encode())
     with ThreadPoolExecutor(max_workers=8) as pool:
-        if digest(b"".join(pool.map(line, paths))) != SDK_SHA:
-            raise ValueError("unexpected radio SDK export, use the reference sdk directory")
+        return digest(b"".join(pool.map(line, paths)))
+
+
+def inputs(sdk):
+    """Identify the exact exported SDK, including headers, without hashing local .git files."""
+    ref.verify(Path(os.environ["JIELI_TOOLCHAIN"]), ref.TC)
+    ref.verify(Path(os.environ["AC79_SDK"]) / "cpu/wl82/tools", ref.PACK)
+    if export_sha(sdk) != SDK_SHA:
+        raise ValueError("unexpected radio SDK export, use the reference sdk directory")
     return {"compiler": "JieLi pi32v2 20260730.1", "toolchain": ref.TC,
             "packaging": ref.PACK, "radio_commit": ref.RADIO, "radio_export_sha256": SDK_SHA}
 
