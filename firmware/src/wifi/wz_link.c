@@ -378,6 +378,9 @@ void wz_wifi_service(int enabled, int host)
 #if WZ_LINK_DIAG
     diag_pass(k);
 #endif
+    /* Receiving can take milliseconds (key agreement, HMACs) and stamps times
+     * with core_ms(): read the clock again, so no elapsed time below is negative. */
+    now = core_ms();
     if (pairing) sas_service(now);
     if (pairing && role == HOST && due(now, beacon_at)) {
         send_clear(any, ANNOUNCE, sas.host[0].ssid, sas.host[0].n, 0, 0);

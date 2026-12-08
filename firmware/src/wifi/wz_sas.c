@@ -160,6 +160,8 @@ static void sas_seen(const uint8_t id[6], const uint8_t *ssid, unsigned n)
     sas.host[i].n = (uint8_t)n;
     sas.host[i].seen = core_ms();
 }
+/* Time since t, 0 if t is later than now (stamped after now was read). */
+static uint32_t sas_since(uint32_t now, uint32_t t) { return (int32_t)(now - t) < 0 ? 0u : now - t; }
 static void sas_service(uint32_t now)
 {
     unsigned st = sas.state;
@@ -168,7 +170,7 @@ static void sas_service(uint32_t now)
         sas.at = now;
     }
     for (unsigned i = 0; st == WZ_SAS_SEARCH && i < sas.hosts;) {
-        if (now - sas.host[i].seen > SAS_SEEN_MS) sas.host[i] = sas.host[--sas.hosts];
+        if (sas_since(now, sas.host[i].seen) > SAS_SEEN_MS) sas.host[i] = sas.host[--sas.hosts];
         else i++;
     }
     if (st < WZ_SAS_LINK || st > WZ_SAS_WAIT) return;
@@ -180,7 +182,7 @@ static void sas_service(uint32_t now)
         else sas_fail(WZ_SAS_LOST);
         return;
     }
-    if (now - sas.at > (st == WZ_SAS_LINK ? SAS_LINK_MS : SAS_CHECK_MS)) {
+    if (sas_since(now, sas.at) > (st == WZ_SAS_LINK ? SAS_LINK_MS : SAS_CHECK_MS)) {
         sas_fail(WZ_SAS_TIMEOUT);
         return;
     }
