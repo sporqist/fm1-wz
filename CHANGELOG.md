@@ -5,6 +5,20 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Not yet safe to power off**: in the Wi-Fi edition the top bar shows an inverted `!` tag after the track number
+  whenever the working state differs from what a power cut would restore (the last committed recovery checkpoint or the
+  loaded slot's saved image). Automatic recovery only snapshots while stopped, so edits made while playing were
+  silently at risk; the tag appears within about 0.25 s of an edit and goes out once the stopped checkpoint is committed
+  or a SAVE is written. It reuses the recovery digest (no export, no flash write).
+- **SAVE glows once when it is safe**: after the stopped checkpoint has been committed, and after an explicit SAVE, the
+  SAVE LED fades out once over about half a second. It never shows while SAVE is held (the cue map keeps the LED), and
+  a safe start keeps every LED dark. LED meanings are in the manual (Panel).
+- **SESSION > WIRELESS**: the radio page is now titled WIRELESS (SESSION's entry and the page title), no longer AUDIO
+  OUT, which was too close to MENU > AUDIO OUTPUT. Its rows are unchanged.
+- **Tests**: the Grids and Streams table checks in `tests/run_drum_tests.sh` failed in checkouts with CRLF line endings
+  (`core.autocrlf=true`, as on Windows) although the committed tables equal the generators' output byte for byte. The
+  check now ignores carriage returns, and `.gitattributes` keeps `firmware/src/*_tables.h` in LF.
+
 ## 1.3.0 - 2026-12-08
 
 - **The FM-1 shows up as WZ FM-1, with a serial number of its own**: on USB the units were called Hortator and had no
