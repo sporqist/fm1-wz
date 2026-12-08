@@ -770,7 +770,6 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
 #define HP_EXTRA_START 0
 #endif
 #include "remote_panel.c"          /* command 0x13: the remote panel (injected input, screen text) */
-static uint8_t ed_diag[7 + 880] __attribute__((section(".pool"))), ed_diag_wire[2 + 1016] __attribute__((section(".pool")));
 /* After the link's body, the headphone stream's counters, the console's `phones stats`
  * (docs/experiments/headphone-queues.md): 'H', the length, then little-endian u32s: now (ms), the HP_COUNT
  * hp_audio_stats() values (hz frame_b pcm_f sbc_b pcm_max sbc_max drops full early source age_ms pull_ms
@@ -842,6 +841,14 @@ static uint32_t ed_diag_reset(uint8_t *o)
         o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
     return 2u + 4u * ED_RESET_N;
 }
+/* The whole reply always fits: the link's body (WZ_LINK_DIAG_BYTES), then 'H' and 'R' (hardware, 2026-12-08: the 'H'
+ * fields had grown past the old 880-byte buffer and the reset record was left out without a word). The wire buffer
+ * holds the reply packed seven bits a byte, between F0 and F7. */
+enum { ED_DIAG_H = 2 + 4 * ED_PHONES_N + 16, ED_DIAG_R = 2 + 4 * ED_RESET_N,
+       ED_DIAG_BODY = WZ_LINK_DIAG_BYTES + ED_DIAG_H + ED_DIAG_R, ED_DIAG_WIRE = 2 + ((7 + ED_DIAG_BODY) * 8 + 6) / 7 };
+_Static_assert(ED_DIAG_BODY >= RP_BODY && ED_DIAG_BODY < 65536, "ed_diag holds either reply");
+static uint8_t ed_diag[7 + ED_DIAG_BODY] __attribute__((section(".pool"))),
+               ed_diag_wire[ED_DIAG_WIRE] __attribute__((section(".pool")));
 static int ed_link_diag(const uint8_t *p, uint32_t n)
 {
     uint8_t q[16];
@@ -860,11 +867,11 @@ static int ed_link_diag(const uint8_t *p, uint32_t n)
         const char *ack = rp_cmd(q + 6, d - 7u);
         n = rp_reply(ed_diag + 6, RP_BODY, ack);
     } else {
-        n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
-        if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
+        n = wz_link_diag(ed_diag + 6, WZ_LINK_DIAG_BYTES, q + 6, d - 7u);
+        if (n) {
             n += ed_diag_phones(ed_diag + 6 + n);
-        if (n && n + 2u + 4u * ED_RESET_N <= sizeof ed_diag - 7u)
             n += ed_diag_reset(ed_diag + 6 + n);
+        }
     }
     ed_diag[0] = 0;
     ed_diag[1] = 0x59;

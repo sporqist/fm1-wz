@@ -47,6 +47,7 @@ enum { DG_RING = 8, DG_SNAP = 28, DG_COUNTERS = 152, DG_FRAMES = DG_COUNTERS + 4
 enum { DX_STALE, DX_B2B, DX_TX_MIN, DX_TX_MAX, DX_GAP, DX_PEND, DX_QUEUED, DX_BUSY, DX_STARTED, DX_DONE,
        DX_WAITED, DX_ABANDONED, DX_QMAX, DX_COST, DX_PCNT, DX_STA, DX_PBF, DX_WALL, DX_N };
 _Static_assert(DG_FRAMES == 316, "tools/linkdiag.py's layout");
+_Static_assert(DG_BYTES + 2 + 4 * DX_N == WZ_LINK_DIAG_BYTES, "wz_wifi.h WZ_LINK_DIAG_BYTES (editor.c sizes its reply)");
 static struct {
     uint32_t c[DG_N], mac[10], bad_word, filter, x[DX_N], tx_ms, pass_ms;
     uint8_t burst_max, ring_at;

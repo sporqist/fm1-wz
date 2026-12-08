@@ -121,6 +121,14 @@ def main():
         assert r["reset"]["wdt_pc"] == 0x2012345 and r["reset"]["boots"] == 9
         rows = dict(linkdiag.rows(r, None))
         assert "WATCHDOG" in rows["last reset"] and "pc 0x2012345" in rows["watchdog record"], rows
+        # without the 'R' section the table says so instead of leaving the rows out
+        assert dict(linkdiag.rows(p1, p0))["last reset"] == "reset record missing"
+        assert "reset record missing" in linkdiag.table([type("U", (), {"name": "host", "prev": None})()], {"host": p1})
+        # the reply's whole length as editor.c sizes it (ed_diag: WZ_LINK_DIAG_BYTES, then 'H', then 'R')
+        full = raw(h) + phones(hp_now=1) + bytes([ord("R"), 4 * len(words)]) + struct.pack(f"<{len(words)}I", *words)
+        assert len(raw(h)) == 678 and len(full) == 678 + 2 + 4 * len(names) + 16 + 2 + 4 * 13, len(full)
+        d = linkdiag.decode(full)
+        assert "tx_stale_done" in d and "phones" in d and d["reset"]["boots"] == 9, sorted(d)
         if "-v" in sys.argv:
             print(text)
     print("Raw link diagnostics passed")

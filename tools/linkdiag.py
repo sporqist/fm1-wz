@@ -320,6 +320,10 @@ def rows(d, prev):
                                       f"frames {r['prev_frames']}"),
                 ("watchdog record", f"boot {r['wdt_boot']} op {r['wdt_op']} task {r['wdt_task']} pc {r['wdt_pc']:#x} "
                                     f"frame {r['wdt_frame']}" if r["wdt_boot"] else "none")]
+    else:
+        # (editor.c appends it to every reply since 2026-12-08; an older diagnostics build left it out once the
+        # headphone section had grown)
+        out += [("last reset", "reset record missing")]
     return out + phones_rows(d, prev)
 
 
