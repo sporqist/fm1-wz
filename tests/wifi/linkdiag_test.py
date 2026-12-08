@@ -60,6 +60,15 @@ def main():
         assert hd["rx_t6"] > 0 and hd["tx_t7"] > 0 and gd["rx_t7"] > 0 and gd["tx_t6"] > 0 and hd["rx_t8"] > 0
         assert gd["rx_t9"] >= hd["tx_t9"] - 1 and hd["rx_t9"] >= gd["tx_t9"] - 1
         assert linkdiag.frame_str(gd["frames"][-1], gd["now"]).endswith("sealed")
+        # a burst from other networks: up to RX_BURST frames a pass (flags bit 2: more than one)
+        before = diag(h)
+        for _ in range(20):
+            air.inject(h, b"\x80\x00" + bytes(22) + bytes(40))
+        h.lib.endpoint_tick(air.now + 1, 1, 1)
+        after = diag(h)
+        assert after["rx"] - before["rx"] == (8 if before["flags"] & 2 else 1), (before["rx"], after["rx"])
+        assert after["not_data"] - before["not_data"] == after["rx"] - before["rx"]
+        air.until(lambda: not h.frames, 100)
         # refused frames: another BSSID, our own address, unicast to someone else
         base = bytearray(air.log[-1][2])
         for change, counter in ((lambda f: f.__setitem__(slice(16, 22), b"\x02" * 6), "not_wild_bssid"),

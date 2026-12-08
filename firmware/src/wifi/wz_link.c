@@ -49,8 +49,12 @@ static struct {
 } sess;
 static uint8_t tag[4], keyed;
 static uint16_t seq;
-/* Frames taken from the RX DMA per service pass. */
-enum { RX_BURST = 1 };
+/* Frames taken from the RX DMA per service pass. The STA filter keeps every
+ * network's beacons and group frames on the channel, and a main-loop pass
+ * comes only every few milliseconds: one frame a pass lets the MAC's receive
+ * FIFO fill and drop frames, the partner's among them. Draining stops at the
+ * first empty or failed read. */
+enum { RX_BURST = 8 };
 #ifndef WZ_LINK_DIAG
 #define WZ_LINK_DIAG 0
 #endif

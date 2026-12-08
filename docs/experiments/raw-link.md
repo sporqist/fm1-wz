@@ -83,7 +83,7 @@ From `rawlink.py`. Each simulated millisecond, every radio services once and rec
 
 | Transport | Join | Join frames | Join bytes | 20-byte FM-Link MPDU | Airtime with ACK | Rejoin after outage | Guest restart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Raw link | 3 ms | 5 | 203 | 58 B | 1,002 µs | 103 ms | 3 ms |
+| Raw link | 3 ms | 5 | 203 | 58 B | 1,002 µs | 104 ms | 3 ms |
 | WPA2 and UDP | 55 ms | 11 | 1,007 | 97 B | 1,314 µs | 55 ms | 100 ms |
 
 Per-frame overhead falls from 77 to 38 bytes before the FCS. Raw uses 24 bytes of header, the sealed type, a 4-byte PN, the payload type and an 8-byte MIC. WPA2 and UDP used 24 bytes of header, 8 of CCMP header, 8 of LLC/SNAP, 20 of IPv4, 8 of UDP, the type and an 8-byte MIC. A 20-byte FM-Link frame takes 312 µs less airtime, 24%. Joining needs no beacon wait, authentication, association or 4-way handshake. HELLO1 repeats every 102 ms, the old beacon interval, so a rejoin after an outage waits up to one interval once the 3.5 s link timeout has passed. The WPA2 guest was already listening for beacons. A restarted guest relinks while the host keeps its session, because the host installs new keys only after HELLO3.
