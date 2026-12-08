@@ -5,6 +5,40 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Pairing no longer fails with TIMED OUT**: right after the two units exchanged their keys, the pairing could give up
+  within a second (seen on two units, in both directions), and a host could drop out of the JOIN list. Times measured
+  just after receiving no longer come out wrong.
+- **The pairing number is shown again**: the pairing page showed the question and took OCT+ / OCT-, but neither the six
+  digits nor the partner's name, and the host page never showed VISIBLE AS. Pages with no row selected now start at
+  the top.
+- **Wi-Fi keeps receiving in busy places**: one large broadcast from another network on the same channel (common with
+  phones and laptops nearby) could stop a unit from receiving anything until it restarted, while it kept sending; a
+  host stuck like this still showed up but never heard its guest. A unit also took only one message from the radio per
+  pass, so in a busy place the radio dropped messages, the partner's among them. Any message the radio passes is now
+  read, and several per pass.
+- **Wi-Fi sends no damaged messages**: when the air was busy, a message could be overwritten while it was still being
+  sent, and the partner rejected it; each send could also hold up the panel for about 10 ms. Messages now wait in a
+  short queue of their own and the panel never waits for the radio.
+- **Two paired units find each other again after a restart**: two units that had been in a session could both come up
+  as HOST and wait for minutes, because each remembered its own role. Units that are not linked now announce
+  themselves and agree on who hosts, so a pair relinks within about a second whatever each one saved (JOIN AT BOOT,
+  either one switched on first, RECONNECT on one or both). A unit that waits alone announces itself less often after
+  10 seconds; a partner switched on later still links within about a second. A unit with this version can still join
+  a host with an older one.
+- **A busy host no longer drops its guest**: while the host was sending a lot (a project transfer, for instance) the
+  guest could decide the link was lost, leave the session, go back to its own kit and keep playing it, while the host
+  still showed the session as shared. The guest now stays in the session with the host's kit. Its PLAY and STOP reach
+  the host reliably, also after a reconnect: the panel shows PLAY: ASKING HOST or STOP: ASKING HOST until the host
+  confirms, or HOST DID NOT ANSWER.
+- **Fewer headphone dropouts**: the Bluetooth radio sent to the headphones at its lowest power; it now uses the power
+  the vendor's own firmware uses. The sound waiting for the headphones can now cover about 200 ms (was about 95 ms),
+  and when the headphones take it more slowly than it is made, the sound quality steps down a little instead of
+  skipping. Wi-Fi and the headphones also share the radio the way the vendor recommends while the headphones play.
+- **K1 VOLUME on the HEADPHONES page follows your turns**: with headphones that do not confirm a volume change (seen
+  with Pixel Buds Pro) the row did not move and a turn was undone after about two seconds. The row now shows the
+  volume you set, and keeps it when the headphones do not answer.
+- **Diagnostics builds only** (not in the release package): link and headphone diagnostics and a remote panel (keys,
+  knobs and the screen as text over USB-MIDI) for testing with tools/linkdiag.py and tools/fm1_remote.py.
 - **Wi-Fi edition pages follow the v1 menu style**: every SESSION, pairing, LEAVE / FORGET, HEADPHONES, AUDIO
   OUTPUT, DISPLAY, CONTROLS, RECOVERY, PROJECTS and WIRELESS (radio) page is drawn as the MENU page is: the top bar
   stays, a window with the page title in its tab, one status line under the tab, rows 14 px apart (label left, value
