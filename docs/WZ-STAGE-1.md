@@ -72,7 +72,7 @@ Open the [sound browser](WZ-PANEL-FLOWS.md#sound-browser) from the first PRESETS
 
 The [panel flow specification](WZ-PANEL-FLOWS.md) covers discovery, pairing, errors and recovery. Keep track colours consistent across panels. Distinguish partner activity, local focus, pending edits and locks with shapes as well as colour. Use the WZ glyph at small sizes and the seal where it remains readable. Synchronize LEDs and playheads to musical time. Skip decorative frames before delaying an input or audio block.
 
-Preserve sampler, slicer and current kits. Qualify LAYER and its presets first. Keep the previously planned sound-engine experiments separate from the new panel work. Independent delay and reverb engines per track belong to Stage 2.
+Keep the sampler, slicer and current kits as features. Their implementation and exact sound may change, for example a smaller delay line or a slicer that replays saved voice state instead of a recording. Projects must open without data loss but need not render identically (owner decision, 8 December 2026). Qualify LAYER and its presets first. Keep the previously planned sound-engine experiments separate from the new panel work. Independent delay and reverb engines per track belong to Stage 2.
 
 ### Musical improvements (approved 7 December 2026)
 
