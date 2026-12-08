@@ -62,7 +62,8 @@ static uint32_t ed_diag_phones(uint8_t *o)
 /* ... then the CPU exception record (fm1_irq.h fm1_crash, .noinit: fm1_fault_c fills it, main.c fm1_fault shows it
  * red for 4 s and reboots "soft"; the console was its only reader): count, vector, PC, RETS, EMU_MSG, DBG_MSG, SP,
  * uptime at the fault, the last four branch-trace PCs; all 0 when no exception was ever recorded. */
-enum { ED_RESET_N = 39 };
+enum { ED_RESET_N = 63 };   /* at most 63: the length byte */
+_Static_assert(4 * ED_RESET_N <= 255, "the R section's length is one byte");
 /* (lcd.c lcd_vecscan: the vector table as the last exception found it) */
 static uint32_t ed_diag_reset(uint8_t *o)
 {
@@ -110,6 +111,18 @@ static uint32_t ed_diag_reset(uint8_t *o)
             w[36 + k / 4u] |= (uint32_t)fm1_p33_read(k < 10u ? k : 0x11u) << 8u * (k % 4u);
         fm1_irq_on();
     }
+#if defined(__PI32V2__) && FELUCCA_BLE
+    {   /* the attached interrupt vectors now (fm1_ble_hal.h fm1_vec_read): index << 24 | the low 24 bits of the
+         * handler, the unattached ones (fm1_irq.h fatal stubs, 6 bytes each) left out; up to 24 */
+        uint32_t k, n = 0, stubs = (uint32_t)(uintptr_t)fm1_fatal_stubs;
+        for (k = 0; k < 128u && n < 24u; k++) {
+            uint32_t v = fm1_vec_read(k);
+            if (v >= stubs && v < stubs + 6u * 128u)
+                continue;
+            w[39 + n++] = k << 24 | (v & 0xFFFFFFu);
+        }
+    }
+#endif
     o[0] = 'R';
     o[1] = (uint8_t)(4u * ED_RESET_N);
     for (i = 0; i < 4u * ED_RESET_N; i++)

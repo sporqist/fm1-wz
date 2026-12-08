@@ -35,6 +35,27 @@ static inline void fm1_ldo13_force(void)
     fm1_p33_write(0x00u, (uint8_t)((c0 | 0x04u) & ~0x08u));
 }
 
+/* Test builds (WZ_RAILS_STOCK, 2026-12-08): the supply levels M-VAVE's own firmware sets before its radio starts,
+ * VDC14 level 7 (1.60 V, P3_ANA_CON6 bits 0-2) and SYSVDD level 15 (1.38 V, the core and SRAM rail, P3_ANA_CON9 bits
+ * 0-3), raised one level at a time with ~100 us between steps; never lowered. The boot loader leaves 3 and 11, where
+ * values loaded into the PC come back with flipped bits while the radio transmits at higher power. Interrupts off. */
+static inline void fm1_rail_step_up(uint32_t reg, uint32_t mask, uint32_t level)
+{
+    uint32_t v = fm1_p33_read(reg) & mask;
+    volatile uint32_t d;
+    while (v < level) {
+        v++;
+        fm1_p33_write(reg, (uint8_t)((fm1_p33_read(reg) & ~mask) | v));
+        for (d = 0; d < 20000u; d++)
+            ;
+    }
+}
+static inline void fm1_rails_stock(void)
+{
+    fm1_rail_step_up(0x06u, 7u, 7u);
+    fm1_rail_step_up(0x09u, 15u, 15u);
+}
+
 /* diagnostics (lcd.c lcd_vecscan): one entry of the interrupt vector table as it is now */
 static inline uint32_t fm1_vec_read(uint32_t n) { return FM1_VEC[n & 127u]; }
 

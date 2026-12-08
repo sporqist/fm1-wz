@@ -121,7 +121,7 @@ RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", 
          "cpu_count", "cpu_vec", "cpu_pc", "cpu_rets", "cpu_emu", "cpu_dbg", "cpu_sp", "cpu_uptime_ms",
          "cpu_etm0", "cpu_etm1", "cpu_etm2", "cpu_etm3",
          "cpu_psr_icfg",
-         "vec_bad", "vec_first", "vec_val", "vec_prev", "vec_next", "vec_count", "ana0", "ana1", "ana2")
+         "vec_bad", "vec_first", "vec_val", "vec_prev", "vec_next", "vec_count", "ana0", "ana1", "ana2") + tuple(f"irqv{i}" for i in range(24))
 BT_FAULTS = {0: "none", 1: "library assert", 2: "library reset request", 3: "task stack overflow"}
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
@@ -342,6 +342,9 @@ def rows(d, prev):
             out += [("P33 ANA_CON0..9 / VLVD", " ".join(f"{v:02x}" for v in a[:10]) + f" / {a[10]:02x}  "
                      f"(SYSVDD sel {a[9] & 15} = {0.93 + 0.03 * (a[9] & 15):.2f} V, VDC14 sel {a[6] & 7} = "
                      f"{1.25 + 0.05 * (a[6] & 7):.2f} V, VDDIOM sel {a[5] & 7} = {2.8 + 0.1 * (a[5] & 7):.1f} V)")]
+        if "irqv0" in r:
+            vs = [r[f"irqv{i}"] for i in range(24) if r.get(f"irqv{i}")]
+            out += [("IRQ vectors attached", " ".join(f"{v >> 24}:{v & 0xFFFFFF:06x}" for v in vs))]
         if "cpu_etm3" in r:
             out += [("CPU exception", "none recorded" if not r["cpu_count"] else
                      f"#{r['cpu_count']} vec {r['cpu_vec']} pc {r['cpu_pc']:#x} rets {r['cpu_rets']:#x} "

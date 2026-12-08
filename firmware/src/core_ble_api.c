@@ -18,6 +18,11 @@ void core_irq_attach(uint32_t n, void (*h)(void), uint32_t prio)   /* IRQs off (
 }
 void core_ble_stack_window(void)                /* the BLE tasks' stacks are in .pool, below the main stacks */
 {
+#if WZ_RAILS_STOCK
+    fm1_irq_off();
+    fm1_rails_stock();                          /* (test builds: fm1_ble_hal.h) */
+    fm1_irq_on();
+#endif
 #if WZ_FORCE_LDO13
     fm1_irq_off();
     fm1_ldo13_force();                          /* (test builds: fm1_ble_hal.h) */
