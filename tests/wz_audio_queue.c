@@ -129,8 +129,42 @@ static struct run simulate(unsigned extra, int workload)
     return r;
 }
 
+#if HP_EXTRA_START
+/* The firmware's own startup threshold: no pull before 1 + HP_EXTRA_START
+ * packets, then every pull on time, the extra packets still queued. */
+static void extra_start(void)
+{
+    now = 0;
+    assert(!a2dp_sbc_encoder_init(cfg));
+    unsigned h, start = 0;
+    for (h = 1; h <= 400; h++) {
+        now = h * 256000u / 44100u;
+        for (unsigned k = 0; k < 512; k++) mix[k] = (int)((h * 317 + k) % 20000) - 10000;
+        half();
+        headphone_audio_service();
+        if (h % 2) continue;
+        hp_audio_stats(v);
+        unsigned queued = v[HP_SBC];
+        int got = pull();
+        if (!start) {
+            assert(!got == (queued < (1 + HP_EXTRA_START) * 476u));
+            if (got) start = h;
+        } else {
+            assert(got && queued >= (1 + HP_EXTRA_START) * 476u);
+        }
+    }
+    hp_audio_stats(v);
+    assert(start == 2 * (1 + HP_EXTRA_START) && !v[HP_DROP] && !v[HP_FULL]);
+    printf("extra_start %u: first packet after %u PCM frames\n", HP_EXTRA_START, start * 256);
+}
+#endif
+
 int main(void)
 {
+#if HP_EXTRA_START
+    extra_start();
+    return 0;
+#endif
     quiet();
     outage(0);
     outage(1);

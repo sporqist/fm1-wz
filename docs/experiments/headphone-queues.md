@@ -2,6 +2,8 @@
 
 **Keep one full SBC packet as the release startup threshold.** In the deterministic delay experiment, waiting for two more packets removed two missed service opportunities but delayed output by 23.22 ms. With a downstream outage it lost another 1,024 PCM frames. Simple startup padding cannot fix a blocked radio. These are software measurements. The headset, radio, DMA and physical sound have not been measured in this experiment.
 
+`HP_EXTRA_START` ([`headphone_audio.h`](../../firmware/src/ble/headphone_audio.h)) puts that threshold in the firmware for a test build. The first pull of an encoder session waits for that many more whole packets, if the encoded ring can still take two frames then. Each packet adds its duration to the headphone latency for the whole session: 11.61 ms with four 119-byte frames. The release keeps 0. `WZ_HP_EXTRA=n` builds a package with n and runs the host queue test with it.
+
 ## How to diagnose
 
 On the Wi-Fi candidate, **Can you hear it?** and **No sound?** show BT Input separately from packet movement. OFF means the encoder is closed. SIGNAL means the input recently crossed the probe threshold. QUIET includes normal rests, zero volume, a muted guest and signals the small sampler missed. The probe inspects two rotating stereo positions per 32-frame render block for values outside −32…31 and holds activity for 500 ms. It samples the actual headset tap after monitor gain, including local auditions, even when a full PCM queue rejects the block. It never changes the sound. No device counter confirms that the user heard it.

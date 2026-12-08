@@ -74,6 +74,11 @@ def host_test(codec, sources, sanitize=False):
     subprocess.run([*cc, "-I" + str(codec / "include"), "tests/wz_audio_queue.c",
                     *sources[1:], "-o", queue], check=True)
     subprocess.run([queue], check=True)
+    extra = os.environ.get("WZ_HP_EXTRA", "0")
+    if extra != "0":                     # the startup threshold the package is built with (headphone_audio.h)
+        subprocess.run([*cc, f"-DHP_EXTRA_START={int(extra)}", "-I" + str(codec / "include"),
+                        "tests/wz_audio_queue.c", *sources[1:], "-o", queue], check=True)
+        subprocess.run([queue], check=True)
 
 
 def sdk_config(wifi=False):
@@ -181,6 +186,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         flags.append("-DWZ_WIFI_SESSION=1")
         if os.environ.get("WZ_LINK_DIAG") == "1":   # the raw link's USB-MIDI diagnostics (tools/linkdiag.py)
             flags.append("-DWZ_LINK_DIAG=1")
+        if os.environ.get("WZ_HP_EXTRA", "0") != "0":   # extra startup packets (headphone_audio.h HP_EXTRA_START)
+            flags.append(f"-DHP_EXTRA_START={int(os.environ['WZ_HP_EXTRA'])}")
         dest = OUT / "wz_wifi.o"
         commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
                          *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",

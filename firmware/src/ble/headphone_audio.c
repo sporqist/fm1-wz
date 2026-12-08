@@ -306,7 +306,12 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
     if (bytes > 15 * frame_bytes)
         bytes = 15 * frame_bytes; /* Four bits for frame count in an SBC media payload. */
     bytes -= bytes % frame_bytes;
-    if (encoded_write - encoded_read < bytes) {
+    unsigned need = bytes;
+    /* The first pull waits for HP_EXTRA_START more packets, if the ring can
+     * still take two more frames then. The queue keeps that depth after. */
+    if (!packets && (1u + HP_EXTRA_START) * bytes + 2u * frame_bytes <= ENCODED_BYTES)
+        need = (1u + HP_EXTRA_START) * bytes;
+    if (encoded_write - encoded_read < need) {
 #if WZ_WIFI_SESSION
         ++trace.empty; /* An early poll is not necessarily an underrun. */
 #endif

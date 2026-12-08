@@ -13,6 +13,13 @@ void headphone_audio_retry_wake(uint32_t now);
 unsigned headphone_audio_active(void);
 /* Nonempty SBC payloads pulled by the SDK in this encoder session. */
 unsigned headphone_audio_packets(void);
+#ifndef HP_EXTRA_START
+/* Whole packets held back before the first pull of an encoder session, on top
+ * of the one packet every pull needs. Each adds one packet of latency for the
+ * whole session (4 x 119-byte frames: 11.61 ms) and as much slack against a
+ * late encoder. 0 in the release (docs/experiments/headphone-queues.md). */
+#define HP_EXTRA_START 0
+#endif
 #if WZ_WIFI_SESSION
 enum { HP_TAP = 32 }; /* frames per audio_block() */
 enum { HP_HZ, HP_BYTES, HP_PCM, HP_SBC, HP_PCM_MAX, HP_SBC_MAX, HP_DROP, HP_FULL,
