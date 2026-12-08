@@ -62,7 +62,7 @@ Both backends also need:
 - **Reception.** Do the STA filter and own-address registers deliver unicast data with a wildcard BSSID, and broadcast data, while unassociated? Does the MAC acknowledge them?
 - **Coexistence.** Delivery rate, retries and A2DP underruns with both headsets streaming.
 - **CPU time.** Software CCM expands the AES key for every block. A 20-byte payload takes 8 block encryptions and a 192-byte file reply 30. The WL82 time is unmeasured.
-- **Oversized frames.** A frame over the 1,024-byte RX buffer makes `fm1_wifi_rx` return −1 without draining it. That behaviour is inherited from the WPA2 path. Check whether a long broadcast frame from another network stalls reception.
+- **Oversized frames.** A frame longer than the RX buffer makes `fm1_wifi_rx` return −1 without fetching it, so it stays at the head of the MAC's queue and every later read fails the same way. The STA filter passes other networks' group frames, so the raw link's buffer now holds 2,400 bytes: any non-HT MPDU (2,346 bytes) with its RXWI, for 1,368 bytes of static RAM. The IP build keeps 1,024. Whether the MAC really keeps the frame, and how often such frames arrive, the diagnostics build shows as RX errors with the length word.
 
 ## Size
 

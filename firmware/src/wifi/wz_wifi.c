@@ -33,8 +33,13 @@ static uint32_t last_rx, beacon_at, retry_at, started, hello_at;
 static uint8_t pairing, sas_reset;
 static void sas_rx(const uint8_t *p, unsigned n);
 int wz_wifi_ready(void) { return connected && !pairing; }
-/* Map-checked against the MAC DMA ceiling. A raw frame never exceeds 238 bytes. */
-enum { TX_MAX = WZ_WIFI_IP ? 576 : 240, RX_MAX = 1024 };
+/* Map-checked against the MAC DMA ceiling. A raw frame never exceeds 238 bytes.
+ * fm1_wifi_rx leaves a frame longer than its buffer in the MAC and fails on
+ * it at every later call, so the raw link's buffer holds any frame its RX
+ * filter lets through from other networks: a group-addressed non-HT MPDU of
+ * up to 2,346 bytes (802.11 frame body 2,312) plus the 16-byte RXWI, with a
+ * margin for security headers. The IP build keeps its 1,024 bytes. */
+enum { TX_MAX = WZ_WIFI_IP ? 576 : 240, RX_MAX = WZ_WIFI_IP ? 1024 : 2400 };
 uint32_t wz_wifi_tx_dma[(FM1_WIFI_TX_HDR + TX_MAX) / 4];
 uint32_t wz_wifi_rx_dma[(RX_MAX + 8) / 4 + 1];
 
