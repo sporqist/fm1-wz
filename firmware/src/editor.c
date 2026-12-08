@@ -758,6 +758,44 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
     ed.hush_ms = now;
 }
 /* main.c: every main-loop pass before ota_service(), and in its 15 ms wait. FELUCCA_BLE: the BT stack's slice first */
+#if WZ_LINK_DIAG
+/* WZ_LINK_DIAG=1 (a Wi-Fi diagnostics build): the raw link's diagnostics query, in the update protocol's framing
+ * with command 0x12, next to its handshake 0x11 (ota.c): F0 pack7(00 59 12 len24 [01 filter32] chk) F7, answered in
+ * the same framing and command with wz_link_diag()'s body (wz_link_diag.c, tools/linkdiag.py). Taken before
+ * ed_ota_frame() would read it as update traffic, so the editor stays awake. */
+#include "wifi/wz_wifi.h"
+static uint8_t ed_diag[7 + 640] __attribute__((section(".pool"))), ed_diag_wire[2 + 740] __attribute__((section(".pool")));
+static int ed_link_diag(const uint8_t *p, uint32_t n)
+{
+    uint8_t q[16];
+    uint32_t d, i, s = 0;
+    if (n < 8u || n > 20u || !ed_ota_frame(p, n))
+        return 0;
+    d = ota_unpack7(p, n, q, sizeof q);
+    if (d < 7u || d > sizeof q || q[1] != 0x59u || q[2] != 0x12u || ota_rd24(q + 3) + 7u != d)
+        return 0;
+    for (i = 6; i + 1u < d; i++)
+        s += q[i];
+    if ((uint8_t)~s != q[d - 1u])
+        return 0;
+    ota_frame_done();                      /* decoded: the slot is free while the reply goes out */
+    n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
+    ed_diag[0] = 0;
+    ed_diag[1] = 0x59;
+    ed_diag[2] = 0x12;
+    ed_diag[3] = (uint8_t)n;
+    ed_diag[4] = (uint8_t)(n >> 8);
+    ed_diag[5] = 0;
+    for (i = 0, s = 0; i < n; i++)
+        s += ed_diag[6 + i];
+    ed_diag[6 + n] = (uint8_t)~s;
+    ed_diag_wire[0] = 0xF0;
+    i = 1u + ota_pack7(ed_diag, 7u + n, ed_diag_wire + 1);
+    ed_diag_wire[i++] = 0xF7;
+    ota_wire_send(ed_diag_wire, i);
+    return 1;
+}
+#endif
 static void ed_service(void)
 {
     const uint8_t *p;
@@ -774,6 +812,11 @@ static void ed_service(void)
     if (usb.ota_req)
         ed_hush(now);                      /* the upgrade command (main.c takes it after this) */
     if (ota_frame_get(&p, &n)) {
+#if WZ_LINK_DIAG
+        if (ed_link_diag(p, n))
+            ;                              /* the link diagnostics query: answered, freed */
+        else
+#endif
         if (p[0] != ED_H0) {
             if (ed_ota_frame(p, n))
                 ed_hush(now);              /* update traffic: left for ota_take() */

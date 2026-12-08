@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Raw Wi-Fi link diagnostics: poll FM-1s running a WZ_LINK_DIAG=1 Wi-Fi build over USB-MIDI and print their link
+state side by side (docs/experiments/raw-link.md, "Diagnostics build").
+
+The query is the update protocol's framing (ota.c) with command 0x12, next to its handshake 0x11:
+    F0 pack7(00 59 12 len24 [01 filter32] chk) F7      chk = ~(sum of the body bytes) & 0xFF
+With no body it only reads; with 01 and a little-endian RX filter value the unit also writes that value to the MAC's
+RX filter (0x1400) now and after every role change, until it powers off (0 = the link's own filter again). The answer
+uses the same framing and command; its body is wz_link_diag()'s (firmware/src/wifi/wz_link_diag.c).
+
+    python linkdiag.py                       every unit whose port name has Hortator / WZ FM-1, once a second
+    python linkdiag.py --list                the MIDI ports
+    python linkdiag.py --ports "Hortator 0" "2 - Hortator 1"
+    python linkdiag.py --filter 0x17F93      also set the RX filter on every unit (here: keep unicast to others)
+    python linkdiag.py --filter default      back to the link's own filter
+    python linkdiag.py --once --log run.jsonl
+
+Uses python-rtmidi when it is installed (pip install python-rtmidi), else Windows' winmm through ctypes.
+Every answer is also appended, with its raw bytes, to --log (default linkdiag-<time>.jsonl in the current folder).
+Only reads the units, except --filter. Never sends anything else."""
+import argparse
+import ctypes
+import json
+import os
+import re
+import struct
+import sys
+import threading
+import time
+
+CMD = 0x12
+MATCH = ("hortator", "wz fm-1", "fm-1")
+
+
+# ---- framing (ota.c ota_pack7 / ota_unpack7: 8-to-7, LSB first)
+def pack7(data):
+    acc = nb = 0
+    out = bytearray()
+    for b in data:
+        acc |= b << nb
+        nb += 8
+        while nb >= 7:
+            out.append(acc & 0x7F)
+            acc >>= 7
+            nb -= 7
+    if nb:
+        out.append(acc & 0x7F)
+    return bytes(out)
+
+
+def unpack7(data):
+    acc = nb = 0
+    out = bytearray()
+    for b in data:
+        acc |= (b & 0x7F) << nb
+        nb += 7
+        if nb >= 8:
+            out.append(acc & 0xFF)
+            acc >>= 8
+            nb -= 8
+    return bytes(out)
+
+
+def frame(cmd, body=b""):
+    msg = bytes([0x00, 0x59, cmd]) + len(body).to_bytes(3, "little") + body + bytes([~sum(body) & 0xFF])
+    return bytes([0xF0]) + pack7(msg) + bytes([0xF7])
+
+
+def query(filter_value=None):
+    return frame(CMD, b"" if filter_value is None else bytes([1]) + filter_value.to_bytes(4, "little"))
+
+
+def answer(sysex):
+    """the body of a 0x12 answer, else None"""
+    if len(sysex) < 3 or sysex[0] != 0xF0 or sysex[-1] != 0xF7:
+        return None
+    m = unpack7(sysex[1:-1])
+    if len(m) < 7 or m[0] != 0 or m[1] != 0x59 or m[2] != CMD:
+        return None
+    n = int.from_bytes(m[3:6], "little")
+    if len(m) < n + 7:
+        return None
+    body = m[6:6 + n]
+    if (~sum(body) & 0xFF) != m[6 + n]:
+        return None
+    return body
+
+
+# ---- the body (wz_link_diag.c, version 1)
+REGS = ("MAC_SYS_CTRL", "MAC_ADDR_DW0", "MAC_ADDR_DW1", "MAC_BSSID_DW0", "MAC_BSSID_DW1", "MAX_LEN_CFG",
+        "RX_FILTR_CFG", "AUTO_RSP_CFG", "TX_RTY_CFG", "WL_EN", "WIFI_CHAN")
+MACC = ("crc_err", "phy_err", "false_cca", "plcp_err", "rx_dup", "rx_overflow", "tx_fail", "tx_beacon", "tx_ok",
+        "tx_retry")
+FIFO = ("fifo_n", "fifo_ok", "fifo_ackreq", "fifo_ackreq_ok", "fifo_last")
+COUNTERS = ("passes", "rx", "rx_err", "rx_short", "backlog",
+            "not_data", "hdr_flags", "not_wild_bssid", "group_src", "self", "other_ucast",
+            "bcast", "to_us", "pair_role", "pair_peer", "unseal_fail",
+            "tx_bcast", "tx_ucast", "tx_err") + \
+    tuple(f"rx_t{i}" for i in range(10)) + ("rx_tother",) + tuple(f"tx_t{i}" for i in range(10)) + ("tx_tother",)
+RING, SNAP = 8, 28
+ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
+SAS = {0: "OFF", 1: "SEARCH", 2: "LINK", 3: "CHECK", 4: "WAIT", 5: "DONE", 6: "FAIL"}
+REASON = {0: "-", 1: "LOST", 2: "DECLINED", 3: "CANCELLED", 4: "MISMATCH", 5: "TIMEOUT"}
+TYPES = {0: "ping", 4: "sas", 5: "announce", 6: "hello1", 7: "hello2", 8: "hello3", 9: "sealed"}
+FILTER_BITS = ("crc", "phy", "not_to_me", "not_my_bssid", "ver", "mcast", "bcast", "dup", "cfend_ack", "cfend",
+               "ack", "cts", "rts", "pspoll", "ba", "bar", "ctrl")
+
+
+def mac_str(b):
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def decode(body):
+    if len(body) < 316 + RING * (8 + SNAP) or body[0] != 1:
+        raise ValueError(f"unknown diagnostics body (version {body[0] if body else None}, {len(body)} bytes)")
+    d = {"version": body[0], "flags": body[1], "role": body[2], "pairing": body[3], "connected": body[4],
+         "keyed": body[5], "sas_state": body[6], "sas_reason": body[7], "sas_target": body[8],
+         "sas_hosts": body[9], "have_pk": body[10], "hello_step": body[11], "burst_max": body[12],
+         "channel": body[13], "rx_bytes": struct.unpack_from("<H", body, 14)[0],
+         "mac": mac_str(body[16:22]), "peer": mac_str(body[22:28])}
+    d["now"], d["since_rx"], d["since_start"], d["bad_word"], d["filter_override"] = struct.unpack_from("<5I", body, 28)
+    d["regs"] = dict(zip(REGS, struct.unpack_from("<11I", body, 48)))
+    d.update(zip(MACC, struct.unpack_from("<10I", body, 92)))
+    d.update(zip(FIFO, struct.unpack_from("<5I", body, 132)))
+    d.update(zip(COUNTERS, struct.unpack_from(f"<{len(COUNTERS)}I", body, 152)))
+    frames = []
+    for k in range(RING):
+        at = 316 + k * (8 + SNAP)
+        ms, length, rssi, wcid = struct.unpack_from("<IHbB", body, at)
+        if length:
+            frames.append({"ms": ms, "len": length, "rssi": rssi, "wcid": wcid,
+                           "head": body[at + 8:at + 8 + SNAP].hex()})
+    d["frames"] = frames
+    return d
+
+
+def addr_reg(dw0, dw1):
+    return mac_str(dw0.to_bytes(4, "little") + (dw1 & 0xFFFF).to_bytes(2, "little"))
+
+
+def filter_str(v):
+    kept = [n for i, n in enumerate(FILTER_BITS) if not v >> i & 1 and i < 8]
+    return f"{v:#07x} keeps {'+'.join(kept) or '-'}"
+
+
+def frame_str(f, now):
+    h = bytes.fromhex(f["head"])
+    fc, flags = h[0], h[1]
+    seq = int.from_bytes(h[22:24], "little") >> 4
+    body = h[24:28]
+    kind = TYPES.get(body[0], f"t{body[0]}") if f["len"] > 24 and fc == 0x08 else "-"
+    return (f"-{now - f['ms']:>6} ms {f['len']:>4} B {f['rssi']:>4} dBm wcid {f['wcid']:>3} fc {fc:02x}{flags:02x} "
+            f"a1 {mac_str(h[4:10])} a2 {mac_str(h[10:16])} a3 {mac_str(h[16:22])} seq {seq:>4} {kind}")
+
+
+def rows(d, prev):
+    """(label, text) rows for one unit; prev: its previous answer, for per-second rates"""
+    r = d["regs"]
+    hw = d["flags"] & 16
+    dt = (d["now"] - prev["now"]) / 1000 if prev and d["now"] > prev["now"] else 0
+
+    def rate(k):
+        return f"{d[k]}" + (f" (+{(d[k] - prev[k]) / dt:.0f}/s)" if dt and d[k] >= prev[k] else "")
+
+    own_reg = addr_reg(r["MAC_ADDR_DW0"], r["MAC_ADDR_DW1"]) if hw else "?"
+    out = [
+        ("build", f"diag v{d['version']} flags {d['flags']:#04x}" + (" rx-fixes" if d["flags"] & 2 else "") +
+         (" filter-override" if d["flags"] & 8 else "") + (f" rx buffer {d['rx_bytes']} B")),
+        ("role / pairing", f"{ROLES.get(d['role'], d['role'])} pairing={d['pairing']} connected={d['connected']} "
+                           f"keyed={d['keyed']}"),
+        ("SAS", f"{SAS.get(d['sas_state'], d['sas_state'])} reason={REASON.get(d['sas_reason'], d['sas_reason'])} "
+                f"target={d['sas_target']} hosts={d['sas_hosts']} have_pk={d['have_pk']} hello={d['hello_step']}"),
+        ("own address", f"{d['mac']}  register {own_reg}" + (" OK" if hw and own_reg == d["mac"] else
+                                                              " MISMATCH" if hw else "")),
+        ("U2ME mask / BSSID", (f"{r['MAC_ADDR_DW1'] >> 16 & 0xFF:#04x} / {addr_reg(r['MAC_BSSID_DW0'], r['MAC_BSSID_DW1'])}"
+                               f" mode {r['MAC_BSSID_DW1'] >> 16 & 3}" if hw else "?")),
+        ("partner", d["peer"]),
+        ("RX filter", filter_str(r["RX_FILTR_CFG"]) if hw else "?"),
+        ("override", f"{d['filter_override']:#07x}" if d["filter_override"] else "-"),
+        ("channel / RF", (f"ch {d['channel']} (reg {r['WIFI_CHAN']:#010x}) WL_EN {r['WL_EN']:#x}" if hw else "?")),
+        ("SYS_CTRL / AUTO_RSP", (f"{r['MAC_SYS_CTRL']:#x} (tx {r['MAC_SYS_CTRL'] >> 2 & 1} rx {r['MAC_SYS_CTRL'] >> 3 & 1})"
+                                 f" / {r['AUTO_RSP_CFG']:#x}" if hw else "?")),
+        ("TX_RTY / MAX_LEN", f"{r['TX_RTY_CFG']:#010x} / {r['MAX_LEN_CFG']:#x}" if hw else "?"),
+        ("ms now / rx / role", f"{d['now']} / {d['since_rx']} / {d['since_start']}"),
+        ("service passes", rate("passes")),
+        ("RX frames", rate("rx")),
+        ("RX errors / short", f"{d['rx_err']} (last word {d['bad_word']:#010x}) / {d['rx_short']}"),
+        ("backlog / burst max", f"{d['backlog']} passes / {d['burst_max']}"),
+        ("drop: not data", rate("not_data")),
+        ("drop: FC flags/BSSID", f"{d['hdr_flags']} / {d['not_wild_bssid']}"),
+        ("drop: grp src/self", f"{d['group_src']} / {d['self']}"),
+        ("drop: other unicast", rate("other_ucast")),
+        ("RX broadcast", rate("bcast")),
+        ("RX to us", rate("to_us")),
+        ("pairing drop role/peer", f"{d['pair_role']} / {d['pair_peer']}"),
+        ("unseal failed", str(d["unseal_fail"])),
+        ("RX by type", " ".join(f"{TYPES.get(i, i)}={d[f'rx_t{i}']}" for i in range(10) if d[f"rx_t{i}"]) +
+         (f" other={d['rx_tother']}" if d["rx_tother"] else "") or "-"),
+        ("TX bcast / ucast+ACK", f"{rate('tx_bcast')} / {rate('tx_ucast')}"),
+        ("TX DMA errors", str(d["tx_err"])),
+        ("TX by type", " ".join(f"{TYPES.get(i, i)}={d[f'tx_t{i}']}" for i in range(10) if d[f"tx_t{i}"]) +
+         (f" other={d['tx_tother']}" if d["tx_tother"] else "") or "-"),
+        ("MAC TX ok/retry/fail", f"{d['tx_ok']} / {d['tx_retry']} / {d['tx_fail']}"),
+        ("MAC TX status FIFO", f"{d['fifo_n']} ok {d['fifo_ok']} ack-req {d['fifo_ackreq']} ack-req-ok "
+                               f"{d['fifo_ackreq_ok']} last {d['fifo_last']:#010x}"),
+        ("MAC RX crc/phy/plcp", f"{d['crc_err']} / {d['phy_err']} / {d['plcp_err']}"),
+        ("MAC RX dup/overflow", f"{d['rx_dup']} / {d['rx_overflow']}"),
+        ("MAC false CCA", str(d["false_cca"])),
+    ]
+    return out
+
+
+# ---- MIDI backends: python-rtmidi, else winmm
+def strip_index(name):
+    return re.sub(r"\s+\d+$", "", name)
+
+
+class Rtmidi:
+    def __init__(self):
+        import rtmidi
+        self.rtmidi = rtmidi
+
+    def ports(self):
+        return self.rtmidi.MidiIn().get_ports(), self.rtmidi.MidiOut().get_ports()
+
+    def open(self, in_index, out_index, sink):
+        mi, mo = self.rtmidi.MidiIn(), self.rtmidi.MidiOut()
+        mi.ignore_types(sysex=False, timing=True, active_sense=True)
+        buf = bytearray()
+
+        def cb(event, _):
+            msg = event[0]
+            if msg and msg[0] == 0xF0:
+                buf.clear()
+            if buf or (msg and msg[0] == 0xF0):
+                buf.extend(msg)
+                if buf[-1] == 0xF7:
+                    sink(bytes(buf))
+                    buf.clear()
+        mi.set_callback(cb)
+        mi.open_port(in_index)
+        mo.open_port(out_index)
+        return mi, mo
+
+    @staticmethod
+    def send(handle, data):
+        handle[1].send_message(list(data))
+
+    @staticmethod
+    def close(handle):
+        handle[0].close_port()
+        handle[1].close_port()
+
+
+class Winmm:
+    MIM_LONGDATA, CALLBACK_FUNCTION, MHDR_DONE = 0x3C4, 0x30000, 1
+
+    def __init__(self):
+        import ctypes.wintypes as W
+        self.W = W
+        self.mm = ctypes.WinDLL("winmm")
+
+        class CAPS(ctypes.Structure):
+            _fields_ = [("wMid", W.WORD), ("wPid", W.WORD), ("vDriverVersion", W.UINT), ("szPname", W.WCHAR * 32),
+                        ("dwSupport", W.DWORD)]
+
+        class OCAPS(ctypes.Structure):
+            _fields_ = [("wMid", W.WORD), ("wPid", W.WORD), ("vDriverVersion", W.UINT), ("szPname", W.WCHAR * 32),
+                        ("wTechnology", W.WORD), ("wVoices", W.WORD), ("wNotes", W.WORD), ("wChannelMask", W.WORD),
+                        ("dwSupport", W.DWORD)]
+
+        class HDR(ctypes.Structure):
+            pass
+        HDR._fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", W.DWORD), ("dwBytesRecorded", W.DWORD),
+                        ("dwUser", ctypes.c_void_p), ("dwFlags", W.DWORD), ("lpNext", ctypes.c_void_p),
+                        ("reserved", ctypes.c_void_p), ("dwOffset", W.DWORD), ("dwReserved", ctypes.c_void_p * 8)]
+        self.CAPS, self.OCAPS, self.HDR = CAPS, OCAPS, HDR
+        self.PROC = ctypes.WINFUNCTYPE(None, W.HANDLE, W.UINT, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        self.keep = []
+
+    def ports(self):
+        ins, outs = [], []
+        for i in range(self.mm.midiInGetNumDevs()):
+            c = self.CAPS()
+            self.mm.midiInGetDevCapsW(i, ctypes.byref(c), ctypes.sizeof(c))
+            ins.append(c.szPname)
+        for i in range(self.mm.midiOutGetNumDevs()):
+            c = self.OCAPS()
+            self.mm.midiOutGetDevCapsW(i, ctypes.byref(c), ctypes.sizeof(c))
+            outs.append(c.szPname)
+        return ins, outs
+
+    def open(self, in_index, out_index, sink):
+        W, mm = self.W, self.mm
+        hin, hout = W.HANDLE(), W.HANDLE()
+        state = {"buf": bytearray(), "hdrs": [], "closing": False}
+
+        def requeue(hdr):
+            if not state["closing"]:
+                mm.midiInUnprepareHeader(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+                hdr.dwBytesRecorded = 0
+                hdr.dwFlags = 0
+                mm.midiInPrepareHeader(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+                mm.midiInAddBuffer(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+
+        def proc(handle, msg, inst, p1, p2):
+            if msg != self.MIM_LONGDATA or not p1 or state["closing"]:
+                return
+            hdr = ctypes.cast(p1, ctypes.POINTER(self.HDR)).contents
+            data = ctypes.string_at(hdr.lpData, hdr.dwBytesRecorded)
+            # a long answer may span buffers: collect from F0 to F7
+            if data[:1] == b"\xF0":
+                state["buf"].clear()
+            state["buf"].extend(data)
+            if state["buf"][-1:] == b"\xF7":
+                sink(bytes(state["buf"]))
+                state["buf"].clear()
+            threading.Thread(target=requeue, args=(hdr,), daemon=True).start()   # winmm calls: not in the callback
+        cb = self.PROC(proc)
+        rc = mm.midiInOpen(ctypes.byref(hin), in_index, ctypes.cast(cb, ctypes.c_void_p), None, self.CALLBACK_FUNCTION)
+        if rc:
+            raise OSError(f"midiInOpen({in_index}) failed: {rc}")
+        for _ in range(4):
+            mem = ctypes.create_string_buffer(2048)
+            hdr = self.HDR()
+            hdr.lpData = ctypes.cast(mem, ctypes.c_void_p)
+            hdr.dwBufferLength = len(mem)
+            mm.midiInPrepareHeader(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            mm.midiInAddBuffer(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            state["hdrs"].append((mem, hdr))
+        mm.midiInStart(hin)
+        rc = mm.midiOutOpen(ctypes.byref(hout), out_index, None, None, 0)
+        if rc:
+            mm.midiInStop(hin)
+            mm.midiInClose(hin)
+            raise OSError(f"midiOutOpen({out_index}) failed: {rc}")
+        handle = (hin, hout, cb, state)
+        self.keep.append(handle)
+        return handle
+
+    def send(self, handle, data):
+        mm, hout = self.mm, handle[1]
+        mem = ctypes.create_string_buffer(bytes(data), len(data))
+        hdr = self.HDR()
+        hdr.lpData = ctypes.cast(mem, ctypes.c_void_p)
+        hdr.dwBufferLength = len(data)
+        mm.midiOutPrepareHeader(hout, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        mm.midiOutLongMsg(hout, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        t = time.time()
+        while not hdr.dwFlags & self.MHDR_DONE and time.time() - t < 1:
+            time.sleep(0.002)
+        mm.midiOutUnprepareHeader(hout, ctypes.byref(hdr), ctypes.sizeof(hdr))
+
+    def close(self, handle):
+        hin, hout, _, state = handle
+        state["closing"] = True
+        self.mm.midiInStop(hin)
+        self.mm.midiInReset(hin)
+        for _, hdr in state["hdrs"]:
+            self.mm.midiInUnprepareHeader(hin, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        self.mm.midiInClose(hin)
+        self.mm.midiOutClose(hout)
+
+
+def backend(name):
+    if name in ("auto", "rtmidi"):
+        try:
+            return Rtmidi()
+        except ImportError:
+            if name == "rtmidi":
+                raise
+    if os.name != "nt":
+        raise SystemExit("no python-rtmidi, and winmm is Windows only: pip install python-rtmidi")
+    return Winmm()
+
+
+class Unit:
+    def __init__(self, midi, name, in_index, out_index):
+        self.midi, self.name = midi, name
+        self.event = threading.Event()
+        self.reply = None
+        self.handle = midi.open(in_index, out_index, self.sink)
+        self.prev = self.last = None
+
+    def sink(self, sysex):
+        body = answer(sysex)
+        if body is not None:
+            self.reply = (time.time(), sysex, body)
+            self.event.set()
+
+    def ask(self, data, timeout):
+        self.event.clear()
+        self.reply = None
+        self.midi.send(self.handle, data)
+        return self.reply if self.event.wait(timeout) else None
+
+
+def pick_ports(midi, wanted):
+    ins, outs = midi.ports()
+    pairs = []
+    if wanted:
+        for w in wanted:
+            i = next((k for k, n in enumerate(ins) if n == w), None)
+            o = next((k for k, n in enumerate(outs) if n == w), None)
+            if i is None or o is None:
+                base = strip_index(w)
+                i = next((k for k, n in enumerate(ins) if strip_index(n) == base), i)
+                o = next((k for k, n in enumerate(outs) if strip_index(n) == base), o)
+            if i is None or o is None:
+                raise SystemExit(f"no MIDI in/out pair named {w!r}; inputs {ins}, outputs {outs}")
+            pairs.append((w, i, o))
+        return pairs
+    for i, n in enumerate(ins):
+        if any(m in n.lower() for m in MATCH):
+            o = next((k for k, m in enumerate(outs) if strip_index(m) == strip_index(n)), None)
+            if o is not None:
+                pairs.append((n, i, o))
+    return pairs
+
+
+def table(units, answers):
+    cols = []
+    for u in units:
+        a = answers.get(u.name)
+        if a is None:
+            cols.append([("port", u.name), ("answer", "none (not a diagnostics build, or busy)")])
+            continue
+        cols.append([("port", u.name)] + rows(a, u.prev))
+    labels = []
+    for c in cols:
+        for k, _ in c:
+            if k not in labels:
+                labels.append(k)
+    width = max(len(k) for k in labels)
+    colw = [max(len(v) for _, v in c) for c in cols]
+    lines = []
+    for k in labels:
+        cells = [dict(c).get(k, "") for c in cols]
+        lines.append(f"{k:<{width}} | " + " | ".join(f"{v:<{w}}" for v, w in zip(cells, colw)).rstrip())
+    for u in units:
+        d = answers.get(u.name)
+        if d and d["frames"]:
+            lines.append(f"-- {u.name}: last frames to us or with the wildcard BSSID")
+            lines += ["   " + frame_str(f, d["now"]) for f in d["frames"]]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ports", nargs="+", help="MIDI port names (default: every Hortator / WZ FM-1 port)")
+    ap.add_argument("--list", action="store_true", help="list the MIDI ports and exit")
+    ap.add_argument("--interval", type=float, default=1.0, help="seconds between polls (default 1)")
+    ap.add_argument("--count", type=int, default=0, help="stop after this many polls (default: until Ctrl-C)")
+    ap.add_argument("--once", action="store_true", help="one poll")
+    ap.add_argument("--timeout", type=float, default=0.5, help="seconds to wait for each answer")
+    ap.add_argument("--filter", help="set the RX filter on every unit: a number (0x17F93) or 'default'")
+    ap.add_argument("--log", help="JSON lines log (default linkdiag-<time>.jsonl)")
+    ap.add_argument("--backend", choices=("auto", "rtmidi", "winmm"), default="auto")
+    ap.add_argument("--no-clear", action="store_true", help="do not clear the screen between polls")
+    a = ap.parse_args(argv)
+    midi = backend(a.backend)
+    if a.list:
+        ins, outs = midi.ports()
+        print("inputs: ", *[f"\n  {i}: {n}" for i, n in enumerate(ins)])
+        print("outputs:", *[f"\n  {i}: {n}" for i, n in enumerate(outs)])
+        return 0
+    pairs = pick_ports(midi, a.ports)
+    if not pairs:
+        print("no Hortator / WZ FM-1 MIDI ports found (--list shows them, --ports names them)", file=sys.stderr)
+        return 1
+    units = []
+    for name, i, o in pairs:
+        try:
+            units.append(Unit(midi, name, i, o))
+        except OSError as e:
+            print(f"{name}: {e} (is another program using the port?)", file=sys.stderr)
+    if not units:
+        return 1
+    log = open(a.log or time.strftime("linkdiag-%Y%m%d-%H%M%S.jsonl"), "a", encoding="utf-8")
+    filt = None
+    if a.filter is not None:
+        filt = 0 if a.filter == "default" else int(a.filter, 0)
+    n = 0
+    try:
+        while True:
+            t0 = time.time()
+            answers = {}
+            for u in units:
+                q = query(filt)
+                r = u.ask(q, a.timeout)
+                rec = {"t": time.time(), "port": u.name, "query": q.hex()}
+                if r:
+                    d = decode(r[2])
+                    answers[u.name] = d
+                    rec.update(answer=r[1].hex(), decoded=d)
+                log.write(json.dumps(rec) + "\n")
+            log.flush()
+            filt = None                             # the filter is written once
+            text = table(units, answers)
+            if not a.no_clear and not a.once:
+                sys.stdout.write("\x1b[2J\x1b[H")
+            print(time.strftime("%H:%M:%S"), f"poll {n + 1}")
+            print(text, flush=True)
+            for u in units:
+                if u.name in answers:
+                    u.prev = answers[u.name]
+            n += 1
+            if a.once or (a.count and n >= a.count):
+                break
+            time.sleep(max(0.0, a.interval - (time.time() - t0)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for u in units:
+            midi.close(u.handle)
+        log.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -34,9 +34,9 @@ static uint8_t pairing, sas_reset;
 static void sas_rx(const uint8_t *p, unsigned n);
 int wz_wifi_ready(void) { return connected && !pairing; }
 /* Map-checked against the MAC DMA ceiling. A raw frame never exceeds 238 bytes. */
-enum { TX_MAX = WZ_WIFI_IP ? 576 : 240 };
+enum { TX_MAX = WZ_WIFI_IP ? 576 : 240, RX_MAX = 1024 };
 uint32_t wz_wifi_tx_dma[(FM1_WIFI_TX_HDR + TX_MAX) / 4];
-uint32_t wz_wifi_rx_dma[(1024 + 8) / 4 + 1];
+uint32_t wz_wifi_rx_dma[(RX_MAX + 8) / 4 + 1];
 
 static int due(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
 static uint8_t *frame(void) { return (uint8_t *)wz_wifi_tx_dma + FM1_WIFI_TX_HDR; }

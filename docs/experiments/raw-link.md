@@ -111,6 +111,28 @@ WZ_WIFI_DEFS=-DWZ_LINK_HW_CCMP=1 python3 tests/wifi/guided.py # the MAC backend,
 
 `pair.py`, `guided.py`, `save.py` and `wz_bulk.py` pass unchanged at the session-service layer on all three builds: raw software, raw MAC CCMP and `WZ_WIFI_IP=1`. Their harnesses now install the simulated HMAC and pass `WZ_WIFI_DEFS`. `guided.py`'s byte-offset tamper cases hold because pairing messages keep their type bytes at the end of the frame. `rawlink.py` and `guided.py` also passed under `WZ_SAN="-fsanitize=address,undefined -fno-sanitize-recover=all"`.
 
+## Diagnostics build
+
+The first run on two units (1.2.0, LLVM build) listed the host on the guest, so broadcast announcements arrived. The guest then showed CONNECTING / KEYS for 8 s and TIMED OUT. No individually addressed clear frame got through in at least one direction. A diagnostics build reports what each unit sends, receives and refuses, without changing the link:
+
+```sh
+WZ_LINK_DIAG=1 make wifi      # -DWZ_LINK_DIAG=1 for felucca.c and wz_wifi.c; package identity and USB descriptors unchanged
+```
+
+**Query.** The update protocol's framing ([`ota.c`](../../firmware/src/ota.c)) with command 0x12, next to its 0x11 handshake: `F0 pack7(00 59 12 len24 body chk) F7`, where `chk` is the inverted low byte of the body's sum. The plain query is `F0 00 32 49 00 00 00 40 7F F7`. A body of `01` and a little-endian 32-bit value also writes that value to the RX filter (0x1400), at once and after every role change, until power-off. A value of 0 restores the link's own filter. [`editor.c`](../../firmware/src/editor.c) answers before it would treat the frame as update traffic, so the web editor stays awake. The answer has the same framing and command. Its 604-byte body is laid out in [`wz_link_diag.c`](../../firmware/src/wifi/wz_link_diag.c). It holds:
+
+- role, pairing, link and SAS state, our address and the partner's;
+- readbacks of MAC_SYS_CTRL, MAC_ADDR_DW0/1, MAC_BSSID_DW0/1, MAX_LEN_CFG, RX_FILTR_CFG, AUTO_RSP_CFG, TX_RTY_CFG, the RF path enable and the channel register;
+- the MAC's clear-on-read RX_STA_CNT0–2 and TX_STA_CNT0–1, summed since power-on, and the TX status FIFO (entries, success, ACK required);
+- per service pass: frames taken, RX DMA errors with the last length word, passes that left a frame waiting, and the largest burst;
+- each refusal reason of `receive()` (not data, frame-control flags, BSSID, group sender, own address, unicast to another address), broadcast and to-us counts, pairing frames dropped for role or partner, failed unseals;
+- received and sent frames by body type, sent broadcast and unicast-with-ACK, TX DMA errors;
+- the last 8 received frames addressed to us or carrying the wildcard BSSID: time, length, RSSI, RXWI WCID and the first 28 bytes.
+
+The counters cost a few increments per frame in the main loop. Registers are read only when a query arrives and only while the link owns the MAC.
+
+**Host script.** [`tools/linkdiag.py`](../../tools/linkdiag.py) polls every port named Hortator or WZ FM-1 once a second. It prints the units side by side with per-second rates and logs every answer as JSON lines. It uses python-rtmidi when installed, else winmm through ctypes. Run `python tools/linkdiag.py --list` to see the ports, `--ports "Hortator 0" "2 - Hortator 1"` to choose them, and `--filter 0x17F93` / `--filter default` for the RX filter. [`tests/wifi/linkdiag_test.py`](../../tests/wifi/linkdiag_test.py) checks the framing and the counters on the simulated air.
+
 ## Risks
 
 - **No IP interoperability.** The default build cannot reach a phone, laptop or Link peer. An IP edition must build with `WZ_WIFI_IP=1` and accept the larger image. The two transports cannot talk to each other. Units must run the same edition to pair or reconnect.

@@ -67,4 +67,9 @@ int wz_sas_pick(const uint8_t id[6]) { (void)id; return 0; }
 void wz_sas_decide(int approve) { (void)approve; }
 void wz_sas_view(wz_sas_view_t *v) { *v = (wz_sas_view_t){0}; }
 int wz_sas_bond(uint8_t code[8]) { (void)code; return 0; }
+unsigned wz_link_diag(uint8_t *out, unsigned max, const uint8_t *arg, unsigned an)
+{
+    (void)out; (void)max; (void)arg; (void)an;
+    return 0;
+}
 #endif

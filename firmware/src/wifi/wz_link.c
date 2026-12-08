@@ -49,6 +49,17 @@ static struct {
 } sess;
 static uint8_t tag[4], keyed;
 static uint16_t seq;
+/* Frames taken from the RX DMA per service pass. */
+enum { RX_BURST = 1 };
+#ifndef WZ_LINK_DIAG
+#define WZ_LINK_DIAG 0
+#endif
+#if WZ_LINK_DIAG
+#include "wz_link_diag.c"
+#else
+#define send_frame transmit
+#define DIAG(i) ((void)0)
+#endif
 
 static int differ(const uint8_t *a, const uint8_t *b, unsigned n)
 {
@@ -77,7 +88,7 @@ static int send_clear(const uint8_t *to, unsigned type, const uint8_t *a, unsign
     p[0] = (uint8_t)type;
     if (an) memcpy(p + 1, a, an);
     if (bn) memcpy(p + 1 + an, b, bn);
-    return transmit(HDR + 1 + an + bn, PLAIN, to[0] != 255);
+    return send_frame(HDR + 1 + an + bn, PLAIN, to[0] != 255);
 }
 
 #if !WZ_LINK_HW_CCMP
@@ -198,7 +209,7 @@ static int link_send(unsigned type, const uint8_t *a, unsigned an, const uint8_t
     p[0] = (uint8_t)type;
     if (an) memcpy(p + 1, a, an);
     if (bn) memcpy(p + 1 + an, b, bn);
-    return transmit(seal(1 + an + bn), WZ_LINK_HW_CCMP ? KEYED : PLAIN, 1);
+    return send_frame(seal(1 + an + bn), WZ_LINK_HW_CCMP ? KEYED : PLAIN, 1);
 }
 
 /* HKDF-SHA-256: extract with salt Nj || Nh and the bond, then expand 64 bytes. */
@@ -257,6 +268,9 @@ static void change_role(int next, uint32_t now)
     fm1_wifi_addr_wr(FM1_WIFI_ADDR_BSSID, any, 0);
     fm1_wifi_set_channel(CHANNEL);
     fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, FM1_WIFI_RX_FILTER_STA);
+#if WZ_LINK_DIAG
+    if (dg.filter) fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, dg.filter);
+#endif
     if (pairing) {
         if (role == JOIN && sas.target) memcpy(peer, sas.host[0].id, 6);
         return;
@@ -325,7 +339,7 @@ static void receive(uint8_t *p, unsigned len)
     }
     if (b[0] == SEALED && to_us) {
         unsigned m = unseal(p, len);
-        if (!m) return;
+        if (!m) { DIAG(DG_UNSEAL); return; }
         if (!connected) link_up();                  /* the guest's first frame under the new keys */
         payload_rx(b + 5, m);
     } else if (b[0] >= HELLO1 && b[0] <= HELLO3 && (to_us || b[0] == HELLO1))
@@ -334,13 +348,31 @@ static void receive(uint8_t *p, unsigned len)
 void wz_wifi_service(int enabled, int host)
 {
     uint32_t now = core_ms();
+    unsigned k = 0;
+    DIAG(DG_PASS);
     if (!prepare(enabled, host, now)) return;
-    int n = fm1_wifi_rx(wz_wifi_rx_dma, 1024);
-    if (n >= (int)FM1_WIFI_RXWI && n <= 1024) {
+    while (k < RX_BURST) {
+        int n = fm1_wifi_rx(wz_wifi_rx_dma, RX_MAX);
+        if (n <= 0) {
+#if WZ_LINK_DIAG
+            if (n) { DIAG(DG_RX_ERR); dg.bad_word = wz_wifi_rx_dma[0]; }
+#endif
+            break;
+        }
+        ++k;
+        DIAG(DG_RX);
         uint8_t *hdr = (uint8_t *)wz_wifi_rx_dma + 4, *p = hdr + FM1_WIFI_RXWI;
-        unsigned len = fm1_wifi_rx_mpdu_len(hdr);
-        if (len > HDR && len + FM1_WIFI_RXWI <= (unsigned)n) receive(p, len);
+        unsigned len = n >= (int)FM1_WIFI_RXWI ? fm1_wifi_rx_mpdu_len(hdr) : 0;
+        if (len > HDR && len + FM1_WIFI_RXWI <= (unsigned)n) {
+#if WZ_LINK_DIAG
+            diag_rx(hdr, p, len);
+#endif
+            receive(p, len);
+        } else DIAG(DG_RX_SHORT);
     }
+#if WZ_LINK_DIAG
+    diag_pass(k);
+#endif
     if (pairing) sas_service(now);
     if (pairing && role == HOST && due(now, beacon_at)) {
         send_clear(any, ANNOUNCE, sas.host[0].ssid, sas.host[0].n, 0, 0);

@@ -11,6 +11,8 @@ void endpoint_code(const uint8_t *value)
     if (value) memcpy(code, value, 8);
 }
 void endpoint_paired(void (*hook)(void)) { paired_hook = hook; }
+/* Record the MAC register writes (linkdiag_test.py). */
+void endpoint_mac_wr(void (*fn)(uint32_t r, uint32_t v)) { fm1_fake_mac_wr = fn; }
 int core_wifi_code(uint8_t out[8]) { memcpy(out, code, 8); return have_code; }
 void core_wifi_paired(void) { if (paired_hook) paired_hook(); }
 static uint32_t clock_ms, identity, rng;

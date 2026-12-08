@@ -25,3 +25,6 @@ int wz_sas_pick(const uint8_t id[6]);
 void wz_sas_decide(int approve);
 void wz_sas_view(wz_sas_view_t *v);
 int wz_sas_bond(uint8_t code[8]);
+/* WZ_LINK_DIAG=1 builds: the raw link's diagnostics (wz_link_diag.c) into out,
+ * 0 if max is too small. arg: none, or 01 and a little-endian RX filter. */
+unsigned wz_link_diag(uint8_t *out, unsigned max, const uint8_t *arg, unsigned an);

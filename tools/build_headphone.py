@@ -179,6 +179,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     commands = []
     if wifi:
         flags.append("-DWZ_WIFI_SESSION=1")
+        if os.environ.get("WZ_LINK_DIAG") == "1":   # the raw link's USB-MIDI diagnostics (tools/linkdiag.py)
+            flags.append("-DWZ_LINK_DIAG=1")
         dest = OUT / "wz_wifi.o"
         commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
                          *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
