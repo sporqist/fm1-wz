@@ -866,7 +866,7 @@ static void bt_page_draw(void)
 #endif
     char st[40], err[24], lb[24], t[8];
 #if WZ_WIFI_SESSION
-    const char *title = "RADIO SETTINGS", *e, *const *keys = KEYS;
+    const char *title = "HEADPHONES", *e, *const *keys = KEYS;
 #else
     const char *title = "BLUETOOTH", *e, *const *keys = KEYS;
 #endif

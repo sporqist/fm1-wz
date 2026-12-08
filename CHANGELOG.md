@@ -8,7 +8,7 @@ released yet are listed under Unreleased.
 ## 1.2.0 - 2026-12-08
 
 - **Wi-Fi edition: HEADPHONES is its own menu item**: MENU's BLUETOOTH row is now HEADPHONES, and the page behind
-  SESSION > RADIO SETTINGS holds only the radio and the headphone rows: BLUETOOTH ON/OFF, AUTOSTART, HEADPHONES,
+  SESSION > RADIO SETTINGS (a page titled HEADPHONES too) holds only the radio and the headphone rows: BLUETOOTH ON/OFF, AUTOSTART, HEADPHONES,
   BT VOL, SPEAKER, AUDIO SYNC and DELAY MS. The BLUETOOTH row says that the one switch carries both the headphones
   and the session link (OFF ends both; Bluetooth LE is not used in this edition). The session rows that sat there
   (ROLE, MODE, SESSION, RECOVERY, LAYOUT) are on the SESSION page: HOST and JOIN are the roles, TIME SYNC and MODE set

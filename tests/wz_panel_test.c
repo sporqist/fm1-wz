@@ -130,7 +130,7 @@ int main(void)
     assert(ui.menu == 3 && bt_page_rows() == BT_SET_ROWS && btp.sel == BTR_ON);
     btp.msg = 0;                                    /* (an earlier step's message) */
     btp.msg_t = 0;
-    capture("build/radio.ppm");
+    capture("build/radio.ppm");                    /* (titled HEADPHONES: see shots/radio.png) */
     select_by(1);
     assert(btp.sel == BTR_AUTO);
     capture("build/radio-autostart.ppm");
