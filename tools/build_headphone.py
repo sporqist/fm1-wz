@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the common eight-track FM-1 firmware with FM-Link and local A2DP.
+"""Build the Wanderzirkus 1.0 firmware: eight tracks, the Wi-Fi session link and local A2DP headphones.
 
 Run on Linux after a normal FELUCCA_BLE build, or with --standalone. With --toolchain llvm (or WZ_TOOLCHAIN=llvm)
 the open pi32v2 LLVM compiles and links natively on Linux or Windows into headphone-session-<edition>-llvm, with
@@ -29,8 +29,7 @@ import pack_model_edits
 import vendor_trim
 
 
-EDITION = "WZ26"
-WIFI_EDITION = "WZ1.0-RC1"
+EDITION = "WZ1.0-RC1"                                  # the one edition: the Wi-Fi session with Classic headphones
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
     "include/sbc.h": "12ead46db002be85ba056d350741957e44d14a2013860cb81d3d40468e366aa6",
@@ -76,12 +75,11 @@ def host_test(codec, sources, sanitize=False):
     subprocess.run([queue], check=True)
 
 
-def sdk_config(wifi=False):
+def sdk_config():
     header = (build.FW / "src/ble/sdkcfg/app_config.h").read_text(encoding="utf-8")
     settings = {"TCFG_USER_BT_CLASSIC_ENABLE": 1, "TCFG_USER_EMITTER_ENABLE": 1,
-                       "TRANS_MULTI_BLE_MASTER_NUMS": 1, "TRANS_MULTI_BLE_SLAVE_NUMS": 1}
-    if wifi:
-        settings.update(TCFG_USER_BLE_ENABLE=0, TRANS_MULTI_BLE_EN=0)
+                "TRANS_MULTI_BLE_MASTER_NUMS": 1, "TRANS_MULTI_BLE_SLAVE_NUMS": 1,
+                "TCFG_USER_BLE_ENABLE": 0, "TRANS_MULTI_BLE_EN": 0}
     for key, value in settings.items():
         header, n = re.subn(r"(#define " + key + r"\s+)\d+", r"\g<1>" + str(value), header)
         if n != 1:
@@ -103,7 +101,6 @@ def sdk_config(wifi=False):
         subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
                         *("-I" + str(d) for d in includes), "tests/headphone_radio_test.c", "-o", test], check=True)
         subprocess.run([test], check=True)
-    if wifi and not build.llvm():
         subprocess.run([os.environ.get("CC", "cc"), "-O2", "-D__GCC_PI32V2__", "-DCONFIG_CPU_WL82",
                         *("-I" + str(d) for d in includes), "tests/wz_phones_radio.c", "-o", test], check=True)
         subprocess.run([test], check=True)
@@ -130,7 +127,7 @@ def sdk_config(wifi=False):
         build.tc("cc", "-I" + OUT.as_posix(), *flags, "-c", path.as_posix(), "-o", dest)
         objects.append(dest)
     radio = OUT / "headphone_radio.o"
-    build.tc("cc", "-I" + OUT.as_posix(), *flags, *(["-DWZ_WIFI_SESSION=1"] if wifi else []),
+    build.tc("cc", "-I" + OUT.as_posix(), *flags, "-DWZ_WIFI_SESSION=1",
              "-ffunction-sections", "-fdata-sections", "-c",
              build.FW / "src/ble/headphone_radio.c", "-o", radio)
     objects.append(radio)
@@ -140,8 +137,8 @@ def sdk_config(wifi=False):
     return objects
 
 
-def codec_defines(src, wifi):
-    return ["-DWZ_WIFI_SESSION=1"] if wifi and src.name == "headphone_audio.c" else []
+def codec_defines(src):
+    return ["-DWZ_WIFI_SESSION=1"] if src.name == "headphone_audio.c" else []
 
 
 def pinned_loader():
@@ -157,13 +154,13 @@ def pinned_loader():
     return loader
 
 
-def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz", wifi=False):
+def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"):
     if build.use_docker():
         raise SystemExit("the headphone fit experiment needs the native Linux JieLi toolchain")
     sdk_archives = ble_libs.libs()
     if hashlib.sha256(energy.read_bytes()).hexdigest() != "b17bb8872b47b1e1c68025b9a5308ddd9f4e9fd90a98ad5a2f5fdbdb49d29df3":
         raise SystemExit("lib_sbc_eng.a differs from the pinned SDK")
-    objects = sdk_config(wifi)
+    objects = sdk_config()
     open_cc = build.llvm()
     newlib = (ble_libs.SDK / "include_lib/newlib/include").as_posix()
     flags = ["-Oz", "-flto", "-ffunction-sections", "-fdata-sections", "-fno-builtin",
@@ -177,14 +174,13 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     if audio_profile:
         flags.append("-DFELUCCA_AUDIO_PROFILE=1")
     commands = []
-    if wifi:
-        flags.append("-DWZ_WIFI_SESSION=1")
-        dest = OUT / "wz_wifi.o"
-        commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
-                         *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
-                         "-I" + newlib, "-c",
-                         build.FW / "src/wifi/wz_wifi.c", "-o", dest))
-        objects.append(dest)
+    flags.append("-DWZ_WIFI_SESSION=1")
+    dest = OUT / "wz_wifi.o"
+    commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
+                     *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
+                     "-I" + newlib, "-c",
+                     build.FW / "src/wifi/wz_wifi.c", "-o", dest))
+    objects.append(dest)
     for src in ("felucca", "ble/ble"):
         dest = OUT / (Path(src).stem + ".o")
         extra = large if src == "ble/ble" or open_cc else []
@@ -204,7 +200,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
-        commands.append(("cc", "-" + codec_opt, *codec_defines(src, wifi),
+        commands.append(("cc", "-" + codec_opt, *codec_defines(src),
                  "-ffunction-sections", "-fdata-sections", *large, "-I" + (codec / "include").as_posix(),
                  "-I" + newlib, "-c", src, "-o", dest))
         objects.append(dest)
@@ -226,18 +222,17 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         ASSERT(acl_rx_pool_end - _classic_dma_start <= 0x7fff, "Classic ACL buffers exceed 15-bit DMA window");
         *(.*_bulk)""")
     linker = OUT / "fit.ld"
-    if wifi:
-        for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
-            script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
-                       f'"{name} outside Wi-Fi DMA memory");\n')
+    for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
+        script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
+                   f'"{name} outside Wi-Fi DMA memory");\n')
     linker.write_text(script, encoding="utf-8", newline="\n")
     startup = [(OUT if open_cc else build.OUT) / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")]
     stubs = (OUT if open_cc else build.OUT / "blecfg") / "ble_lto_stubs.o"
-    # the Wi-Fi edition links the same bytes without these three (docs/experiments/vendor-libs.md V5/V6; only BLE
-    # encryption in Classic reaches the first two, and nothing keeps bytes of the energy archive)
-    unused = ("lib_ccm_aes.a", "circular_buf.c.o") if wifi else ()
+    # the edition links without these three (docs/experiments/vendor-libs.md V5/V6; only BLE encryption reaches the
+    # first two, and nothing keeps bytes of the energy archive)
+    unused = ("lib_ccm_aes.a", "circular_buf.c.o")
     inputs = [*startup, *objects, stubs, *(m for m in ble_libs.members(OUT) if m.name not in unused),
-              "--start-group", *([] if wifi else [energy]), *(a for a in sdk_archives if a.name not in unused)]
+              "--start-group", *(a for a in sdk_archives if a.name not in unused)]
     if open_cc:
         import llvm_tc
         builtins = llvm_tc.root() / llvm_tc.BUILTINS
@@ -269,7 +264,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         return result.returncode
     stub = OUT / "ble_stub.o"
     build.tc("cc", "-Oz", "-fno-builtin", "-Ifirmware/src", "-DFELUCCA_HEADPHONE_AUDIO=1", "-DBLE_CONSOLE=0",
-             *(["-DWZ_WIFI_SESSION=1"] if wifi else []), "-c", build.FW / "src/ble/ble_stub.c", "-o", stub)
+             "-DWZ_WIFI_SESSION=1", "-c", build.FW / "src/ble/ble_stub.c", "-o", stub)
     ref = OUT / "reference.elf"
     # Even the core-only reference contains the BLE core's .ram_bss. Use
     # its actual memory map so that bank stays in RAMTEXT in both links.
@@ -323,9 +318,9 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
 
 
 def main():
-    global OUT, EDITION
+    global OUT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wifi", action="store_true", help="panel-paired WPA2 FM-Link with Classic headphones")
+    parser.add_argument("--wifi", action="store_true", help=argparse.SUPPRESS)   # (the only edition now: old command lines still run)
     parser.add_argument("--sanitize", action="store_true", help="run host checks with AddressSanitizer")
     parser.add_argument("--standalone", action="store_true", help="build loader and startup objects from source")
     parser.add_argument("--host-only", action="store_true")
@@ -338,9 +333,6 @@ def main():
                         help="target compiler: JieLi's (the release reference) or the pinned open pi32v2 LLVM")
     args = parser.parse_args()
     build.TOOLCHAIN = args.toolchain
-    if args.wifi:
-        EDITION = WIFI_EDITION
-        OUT = OUT.with_name("headphone-session-" + EDITION.lower())
     if build.llvm():
         if args.host_only or args.sanitize:
             parser.error("--toolchain llvm builds the target only; run the host checks with the host compiler")
@@ -388,7 +380,7 @@ def main():
     pack_model_edits.pack(build.FW / "src", OUT / "felucca_model_edits.h")
     if not build.llvm():
         host_test(codec, sources, args.sanitize)
-    return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile, args.codec_opt, args.wifi)
+    return 0 if args.host_only else measure(codec, sources, energy, args.package, args.audio_profile, args.codec_opt)
 
 
 if __name__ == "__main__":

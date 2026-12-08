@@ -14,8 +14,8 @@ import check_update_path
 
 
 def main():
-    from build_headphone import WIFI_EDITION
-    out = build.OUT / ("headphone-session-" + WIFI_EDITION.lower())
+    from build_headphone import EDITION
+    out = build.OUT / ("headphone-session-" + EDITION.lower())
     tc = build.toolchain() / "pi32v2/bin"
     libs = ble_libs.libs()
     energy = ble_libs.SDK / "cpu/wl82/liba/lib_sbc_eng.a"

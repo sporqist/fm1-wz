@@ -4,9 +4,11 @@
 
 **Testing the Wi-Fi edition?** Start with the [Wanderzirkus 1.0 RC1 player guide](docs/WZ-CANDIDATE.md), [build instructions](docs/experiments/report.md) and [qualification checklist](docs/WZ-PROGRESS.md). The candidate has dedicated Session, Bluetooth and Audio Output pages. Physical testing is pending.
 
-## WZ26 · Bluetooth edition
+## Wanderzirkus 1.0 · Wi-Fi edition
 
-Install the same **WZ26** firmware on two M-VAVE FM-1s to share an eight-track project. Choose **Host** on one and **Join** on the other. Split gives the host tracks 1–4 and the guest tracks 5–8. Choose **BLUETOOTH → LAYOUT → SHARED** on the host to edit all eight from either panel. For two independent projects at the same tempo, choose **BLUETOOTH → MODE → TIME SYNC** on either panel. From TRACKS on either unit, turn **SELECT** for tempo, press **PLAY** to start or stop both, and turn **PRESETS** to change the selected sound. Each player can browse a different track or menu and save the shared project to a slot on either instrument. The host keeps an additional automatic recovery copy. The pair reconnects when both units are available again. If the host is playing, the guest catches up silently and joins on the next bar. FM-Link carries project data, missing samples and timed edits. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker. For silent local outputs, choose **MENU → BLUETOOTH → SPEAKER → DIGITAL ONLY** on each unit. [Align speakers with Bluetooth](WANDERZIRKUS.md#align-the-speaker-or-wired-output-with-bluetooth) · [WZ26 setup and controls](WANDERZIRKUS.md)
+Install the same **Wanderzirkus 1.0** firmware (the Wi-Fi edition, `Wanderzirkus-FM1-WZ1.0-RC1.fwsc`) on two M-VAVE FM-1s to share an eight-track project. Choose **SESSION → HOST** on one and **SESSION → JOIN** on the other; the host shows a pairing code and the joining unit enters it. The units then link over a WPA2 Wi-Fi network the host provides. Split gives the host tracks 1–4 and the guest tracks 5–8; **SESSION → LAYOUT → SHARED** lets either panel edit all eight. For two independent projects at the same tempo, choose **SESSION → MODE → TIME SYNC**. Each FM-1 renders its own 44.1 kHz stereo mix and can send it to its own Bluetooth headphones or speaker (**MENU → HEADPHONES**, **SESSION → AUDIO OUT**). [Wanderzirkus setup and controls](WANDERZIRKUS.md) · [Align speakers with Bluetooth](WANDERZIRKUS.md#align-the-speaker-or-wired-output-with-bluetooth)
+
+On USB each unit shows as **WZ FM-1** with its own serial number, so two connected units can be told apart (see the [changelog](CHANGELOG.md), 1.3.0).
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -14,7 +16,7 @@ Install the same **WZ26** firmware on two M-VAVE FM-1s to share an eight-track p
 compressor, LFOs, resonators and live effects, all on the FM-1's own keys, knobs and screen. By DEADACTIVE, built
 on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita.
 
-The links below point to the upstream Hortator simulator, manual and tools. For the WZ26 build and installer, see the [Wanderzirkus guide](WANDERZIRKUS.md#install-on-each-unit).
+The links below point to the upstream Hortator simulator, manual and tools. For the Wanderzirkus build and installer, see the [Wanderzirkus guide](WANDERZIRKUS.md#install-on-each-unit).
 
 On a Roman galley, the *hortator* beat the drum that kept the rowers in time. Felucca is a Nile sailing boat; this
 is its drummer.
@@ -538,7 +540,7 @@ The FM-1 is a USB audio input as well as a MIDI port: a DAW, AUM or Audio MIDI S
 - **10 CH MIX**: channels 1-8 the tracks **T1..T8**, one mono channel each: the track as the mix gets it (its RESON,
   FILTER, SRR, DIST, INSERT, SLICER, mute, COMP duck and LEVEL), before PAN, the CHOR / DLY / REV sends and the master's effects and
   limiter, at the MASTER level (or full level with USB LEVEL FIXED); channels 9-10 the master L R (with every effect,
-  as in 2 CH). The device is **Hortator 8ch**; hosts that read channel names show T1 .. T8, Main L, Main R.
+  as in 2 CH). The device is **WZ FM-1 8ch** (before 1.3.0: Hortator 8ch); hosts that read channel names show T1 .. T8, Main L, Main R.
 - **10 CH FX**: the same, but channels 9-10 carry only the **send effects**: what the chorus, delay and reverb return
   (THROW's share too), at the MASTER level. The FM-1's effect buses are mono, so L = R, except the delay in PING,
   whose echoes go left and right here too, and the HALL reverb, stereo here too. T1 .. T8 panned in the DAW plus this pair make the whole mix, each part on
@@ -556,7 +558,7 @@ KNOB 1 on the row steps 2 CH, 10 CH MIX, 10 CH FX; OCT+ steps on and wraps. MIX 
 (a 6 ms cross-fade, no reconnect: the same device). 2 CH <-> 10 CH reaches the computer when the menu closes: the
 FM-1 leaves USB for a second (`USB RECONNECT: 10 CH` in the top bar) and comes back as the other device. The
 sequencer and the sound play on; MIDI in and out work again once the computer has found the device (a DAW may list
-Hortator and Hortator 8ch as two devices: choose the one shown). Following **CLK USB**, the clock pauses with the
+WZ FM-1 and WZ FM-1 8ch as two devices: choose the one shown). Following **CLK USB**, the clock pauses with the
 cable (`CLK USB PAUSED`): the steps wait up to 2 s after the reconnect for the clock to come back, then stop as when
 the cable is pulled. A device setting: saved, not part of projects. A **safe start** (SEQ held at power-on) is always
 2 CH, and the installers and the editor find the FM-1 under both names.

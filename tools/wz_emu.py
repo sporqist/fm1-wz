@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check packaged WZ26 or Wi-Fi panel workflows and SAFE START with pinned fm1-emu."""
+"""Check the packaged Wi-Fi edition's panel workflow and SAFE START with pinned fm1-emu."""
 import argparse
 import array
 from hashlib import sha256
@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/emu0"
 SOURCE = OUT / "fm1-emu"
 REV = "badaa012777a7d395c7af4a254abedffe622556c"
-# the packages the checkpoints below were taken from, 2026-12-08 (repinned for 1.2.0): (open LLVM release build, JieLi fallback build). Both
-# make the same frames and the same audio; compare them with tools/wz_emu_diff.py
-REFERENCE = ("35bb7ec3b62f18c2e485dbe2a66a1020fd59c8c740e0faf4ef02d38540715b94",
-             "3e55e2cf7b757385d885fc86721b084dfb2e8cca7976d8e4a381e2955e219dea")
-PACKAGE = ROOT / "build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc"
+# the packages the checkpoints below were taken from (repinned for 1.3.0): (open LLVM release build, JieLi fallback build).
+# Both make the same frames and the same audio; compare them with tools/wz_emu_diff.py
+REFERENCE = ("@@LLVM@@",
+             "@@VENDOR@@")
+PACKAGE = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc"
 PPM = b"P6\n240 240\n255\n"
 SIZE = len(PPM) + 240 * 240 * 3
 RATE = 44118  # fm1-live --record timebase, distinct from nominal USB audio
@@ -32,29 +32,9 @@ RATE = 44118  # fm1-live --record timebase, distinct from nominal USB audio
 # upstream PPM and raw PCM, never the output of a PNG or WAV encoder. The splash
 # is checked at 192 ms: the LCD's power-on waits are timed (lcd.c), not a counted
 # loop, so it shows from ~150 ms with either compiler (the reference: 128-656 ms).
-NORMAL = (
-    6350,
-    "500:pot:512,1400:C4@110,1570:C4^,1700:PLAY,1820:PLAY^,2300:PLAY,2420:PLAY^,"
-    "2750:HOME,3500:HOME^,3700:e0:+8,4150:OCTUP,4250:OCTUP^,4500:e0:+9,"
-    "5030:OCTUP,5140:OCTUP^,5790:HOME,5920:HOME^",
-    {
-        "splash": (12, "85677615798edc2a251420ff11bb85cab5e4f7efc3596ba7af9006297a003ddd"),
-        "tracks": (80, "ae4df6c5b031a5e695ce7842d92163184c29799b728c6ce4eed3a339afa78f8f"),
-        "play": (118, "99b68eb0098aa490fb5b8cfb2434acce8b8967d1587bc23a9efddb30e816aa66"),
-        "advance": (136, "a28dcf0fb76f7ecd8a66c824c484a17063303f0f84d0ad06b2c93f7d82807ca0"),
-        "menu": (225, "1d590f543fd937933ff89faa3ee09c0e0a0d92d25d0962dbdb2eccab6af0b81e"),
-        "select-bt": (251, "b2b9b3c76829f5cae0d828b36383f4f268152a73eddcce7966e3b0850b60d1bb"),
-        "select-recovery": (300, "dd34eb9448f13e60c7a0aede8cddfabd67c5670805b522dcce1ed0770b671556"),
-        "no-backup": (345, "4b8cc3b047c1bd396f4d1f030c254bfb2c17e2b09c98292d2260f580809c0d88"),
-        "return": (390, "3129174872b7a1be38cac5378e0b34eba18cec09649b7598706acf01f56fa1cd"),
-    },
-    "4e14c0b504bc21853a028ae4efa154623e825382050604191cb8b549fd33eaca",
-)
 # Session is the first item on the Wi-Fi panel. Use single detents to
 # separate navigation from the emulator's burst-input timing experiment.
-WIFI_REFERENCE = ("09202505504ae95411f92f8d57080a845d415a979b474b3e7d88d9ef7572a4f8",
-                  "7e8df0e223cf94e9426ab1b09a492d0e1f6b6c1c92a12d69ed2d064e672e0fa7")
-WIFI_NORMAL = (
+NORMAL = (
     11962,
     "500:pot:512,1400:C4@110,1570:C4^,1700:PLAY,1820:PLAY^,2300:PLAY,2420:PLAY^,2750:HOME,3500:HOME^,"
     "3700:e0:+1,3840:e0:+1,3980:e0:+1,4120:e0:+1,4450:e2:-1,4850:e0:-1,4990:e0:-1,5130:e0:-1,"
@@ -172,12 +152,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="download pinned emulator if missing")
     parser.add_argument("--package", type=Path)
-    parser.add_argument("--wifi", action="store_true", help="exercise the Wi-Fi Session, Recovery, Sounds and Mixer pages")
     parser.add_argument("--observe", action="store_true", help="allow another image and record differences only")
     args = parser.parse_args()
-    default = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc" if args.wifi else PACKAGE
-    package = (args.package or default).resolve(strict=True)
-    expected = WIFI_REFERENCE if args.wifi else REFERENCE
+    package = (args.package or PACKAGE).resolve(strict=True)
+    expected = REFERENCE
     digest = sha256(package.read_bytes()).hexdigest()
     if digest not in expected and not args.observe:
         sys.exit("Wrong reference hash. Use --observe to capture another build without certifying it.")
@@ -186,7 +164,7 @@ def main():
     folder = Path(tempfile.mkdtemp(dir=OUT, prefix="capture-"))
     print(folder, flush=True)
     runs = {name: capture(exe, package, folder / name, case)
-            for name, case in (("normal", WIFI_NORMAL if args.wifi else NORMAL), ("safe", SAFE))}
+            for name, case in (("normal", NORMAL), ("safe", SAFE))}
     usb = safe_identity(exe, package, folder / "usb")
     passed = digest in expected and usb["matches"] and not any(r["differences"] for r in runs.values())
     status = "observation" if args.observe else ("pass" if passed else "fail")

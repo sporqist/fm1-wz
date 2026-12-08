@@ -24,9 +24,9 @@ import build
 import check_ble_boot
 import check_update_path
 import wz_radio
-from build_headphone import WIFI_EDITION
+from build_headphone import EDITION
 
-OUT = build.OUT / ("headphone-session-" + WIFI_EDITION.lower())
+OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 WORK = build.OUT / "vendor-replace"
 FLASH = (".text", ".ram_text", ".data")
 ADAPTER = build.SRC / "experiments/own-radio/wz_own_radio.c"

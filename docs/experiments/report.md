@@ -1,6 +1,6 @@
 # Vendor build reports and detached signatures
 
-The [report tool](../../tools/wz_report.py) checks the WZ26 and Wi-Fi vendor builds and compares builds with matching settings. It does not flash hardware, hold a signing key or change the installer. A detached signature lets a recipient check the release on another computer. The FM-1 loader does not verify this report.
+The [report tool](../../tools/wz_report.py) checks the Wi-Fi vendor build and compares builds with matching settings. It does not flash hardware, hold a signing key or change the installer. A detached signature lets a recipient check the release on another computer. The FM-1 loader does not verify this report.
 
 ## Wi-Fi release candidate
 

@@ -1,5 +1,5 @@
 name: WZ open LLVM firmware
-# The release build: both editions with the open pi32v2 LLVM (tools/llvm_tc.py pins its archives and binaries per host)
+# The release build: the Wi-Fi edition with the open pi32v2 LLVM (tools/llvm_tc.py pins its archives and binaries per host)
 # on Linux and natively on Windows, byte-compared, rebuilt once to prove it reproducible, and compared with the vendor
 # fallback build in the emulator. Public inputs only: the JieLi toolchain and AC79 SDKs that `make bootstrap`
 # fetches by hash and commit, and the open LLVM release. The Linux job builds the vendor reference (and with it the
@@ -39,35 +39,28 @@ jobs:
         run: |
           python3 tools/llvm_tc.py fetch
           python3 -B tests/wz_rom_guard_test.py -v
-      - name: Release build, both editions with the open toolchain (host suites, gates, region headroom)
+      - name: Release build with the open toolchain (host suites, gates, region headroom)
         run: |
-          make firmware wifi CC=gcc
-          sha256sum build/headphone-session-wz26-llvm/felucca.bin build/headphone-session-wz1.0-rc1-llvm/felucca.bin \
-            build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc \
+          make wifi CC=gcc
+          sha256sum build/headphone-session-wz1.0-rc1-llvm/felucca.bin \
             build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc | tee llvm-linux.sha256
       - name: Rebuild from nothing and compare (the release build is reproducible)
         run: |
-          rm -rf build/headphone-session-wz26-llvm build/headphone-session-wz1.0-rc1-llvm
-          make firmware wifi CC=gcc
+          rm -rf build/headphone-session-wz1.0-rc1-llvm
+          make wifi CC=gcc
           sha256sum -c llvm-linux.sha256
-      - name: Fallback build, both editions with the vendor compiler
+      - name: Fallback build with the vendor compiler
         run: |
-          make firmware-vendor wifi-vendor CC=gcc
-          sha256sum build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc \
-            build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
+          make wifi-vendor CC=gcc
+          sha256sum build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
       - name: Emulator comparison, vendor and open build, at 1x, 2x and 3x knob speed
         run: |
           sudo apt-get update -q && sudo apt-get install -y libasound2-dev
-          for edition in wz26-llvm wz26; do
-            python3 tools/wz_emu.py --fetch --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ26.fwsc
-          done
           for edition in wz1.0-rc1-llvm wz1.0-rc1; do
-            python3 tools/wz_emu.py --wifi --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
+            python3 tools/wz_emu.py --fetch --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
           done
           for speed in 1 2 3; do
-            python3 tools/wz_emu_diff.py --speed $speed build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc \
-              build/headphone-session-wz26-llvm/Wanderzirkus-FM1-WZ26.fwsc
-            python3 tools/wz_emu_diff.py --wifi --speed $speed build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc \
+            python3 tools/wz_emu_diff.py --speed $speed build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc \
               build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
           done
       - name: Stage the Windows job's inputs
@@ -105,7 +98,7 @@ jobs:
         with:
           name: llvm-inputs
           path: ${{ runner.temp }}/llvm-inputs
-      - name: Build both editions natively with the open toolchain and compare with Linux
+      - name: Build natively with the open toolchain and compare with Linux
         run: |
           $in = "$env:RUNNER_TEMP\llvm-inputs"
           $env:AC79_SDK = "$in\pack"; $env:AC79_BT_SDK = "$in\radio-export"; $env:WZ_LOADER = "$in\loader\ota.bin"
@@ -113,8 +106,6 @@ jobs:
           python -B tests/wz_rom_guard_test.py -v
           if ($LASTEXITCODE) { exit 1 }
           python tools/build.py --toolchain llvm
-          if ($LASTEXITCODE) { exit 1 }
-          python tools/build.py --toolchain llvm --wifi
           if ($LASTEXITCODE) { exit 1 }
           $bad = 0
           foreach ($line in Get-Content "$in\llvm-linux.sha256") {

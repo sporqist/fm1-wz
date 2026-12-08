@@ -7,11 +7,11 @@ every screen that stays at least five 16 ms frames (80 ms) in one build is shown
 and the last frame is the same. The fast knob case compares the screen 200 ms after the last click of every burst. Two compilers' code draws at
 different speeds, so a redraw may finish one 16 ms frame earlier or later and a frame caught half way through it
 differs; those in-between frames and the time shift are reported, not compared. A misread knob, a lost click, a
-wrong page or row shows as a different screen. The cases: wz_emu's panel workflow (Classic or Wi-Fi), SAFE START, and fast knob input
+wrong page or row shows as a different screen. The cases: wz_emu's panel workflow, SAFE START, and fast knob input
 (detents 20-140 ms apart, bursts of 8 and 9, both directions, the SELECT knob and a track knob) on the menu, where
 every click moves a row.
 
-  wz_emu_diff.py [--wifi] [--speed N] REFERENCE.fwsc CANDIDATE.fwsc     exit 1 on any difference
+  wz_emu_diff.py [--speed N] REFERENCE.fwsc CANDIDATE.fwsc     exit 1 on any difference
 
 --speed N turns the knobs N times faster: the time between knob events, counted from the first, is divided by N (2 and
 3 turn a 20 ms detent spacing into 10 and 6.7 ms). Buttons keep their times."""
@@ -131,7 +131,6 @@ def compare(name, a, b, script=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--wifi", action="store_true")
     ap.add_argument("--speed", type=float, default=1.0, help="turn the knobs N times faster (default 1)")
     ap.add_argument("--fetch", action="store_true", help="download the pinned emulator if missing")
     ap.add_argument("reference", type=Path)
@@ -139,7 +138,7 @@ def main():
     args = ap.parse_args()
     wz_emu.OUT.mkdir(parents=True, exist_ok=True)
     exe = wz_emu.build(args.fetch)
-    normal = wz_emu.WIFI_NORMAL if args.wifi else wz_emu.NORMAL
+    normal = wz_emu.NORMAL
     cases = {"panel": (normal[0], normal[1]), "safe": (wz_emu.SAFE[0], wz_emu.SAFE[1]), "fast-knobs": (FAST_MS, FAST)}
     problems = []
     for name, (ms, script) in cases.items():

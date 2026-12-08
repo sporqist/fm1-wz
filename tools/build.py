@@ -4,7 +4,7 @@
 """Build Felucca: the app, the update loader and an installable .fwsc package.
 
   tools/build.py [--release X.Y[-suffix]]
-  tools/build.py --toolchain llvm [--wifi]     the Wanderzirkus firmware with the open pi32v2 LLVM, natively on
+  tools/build.py --toolchain llvm              the Wanderzirkus firmware with the open pi32v2 LLVM, natively on
                                                Linux or Windows (tools/build_headphone.py --standalone)
 
 Outputs in build/: felucca.bin (app), loader/ota.bin (update loader),
@@ -527,9 +527,8 @@ def main():
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     ap.add_argument("--gen-only", action="store_true", help="only the generated headers (host tests)")
     ap.add_argument("--toolchain", choices=("jieli", "llvm"),
-                    help="llvm: the Wanderzirkus firmware (Classic, or --wifi) with the pinned open pi32v2 LLVM, "
+                    help="llvm: the Wanderzirkus firmware with the pinned open pi32v2 LLVM, "
                          "natively on Linux or Windows, into build/headphone-session-<edition>-llvm")
-    ap.add_argument("--wifi", action="store_true", help="with --toolchain llvm: the Wi-Fi edition")
     ap.add_argument("--loader", action="store_true",
                     help="only the update loader, with the JieLi compiler, checked against its pin (the open "
                          "build carries that loader unchanged: build/loader/ota.bin)")
@@ -545,14 +544,12 @@ def main():
         return 0
     if a.toolchain == "llvm":       # one entry point for both hosts: build_headphone.py --standalone --package
         if a.release:
-            ap.error("--release is the original Felucca package; the open build makes the Wanderzirkus editions")
+            ap.error("--release is the original Felucca package; the open build makes the Wanderzirkus edition")
         os.environ["WZ_TOOLCHAIN"] = "llvm"
         fm1pkg_make.SDK = a.sdk
         import build_headphone
-        sys.argv = [sys.argv[0], "--standalone", "--package", "--toolchain", "llvm", *(["--wifi"] if a.wifi else [])]
+        sys.argv = [sys.argv[0], "--standalone", "--package", "--toolchain", "llvm"]
         return build_headphone.main()
-    if a.wifi:
-        ap.error("--wifi goes with --toolchain llvm (the vendor Wi-Fi build is `make wifi-vendor`)")
     ble = os.environ.get("FELUCCA_BLE") == "1"
     measure = ble and os.environ.get("BLE_MEASURE") == "1"
     if measure and os.environ.get("DRUM_PACKAGE") == "1":

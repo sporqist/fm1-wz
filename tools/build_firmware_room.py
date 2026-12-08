@@ -19,8 +19,6 @@ VM_URL = "https://joakimeriksson.github.io/fm1-emu/fm1_web.wasm"
 VM_SHA = "4b5a993a50be27742954318e2c783c944bcc0b5e7f959ab7cbf6d1d726e7a5a0"
 WORKLET_SHA = "33fabc20a8b823a550ab9b2064b5904d87d5f3d6ad6eaeced90562fb0b77bd75"
 LICENSE_SHA = "de303af17a9bed9ac5ab105f33ef72b3aa5c658d30132d13609db45f7fc7f257"
-WZ26 = "43d42a74af23894eb5c02e4e162009830354df59ee0c9118ffc9937e434d8285"
-WZ26_SOURCE = "14d2468daf7162eb58153c6865b20b6b4d280aeb"
 
 
 def checked(data, expected, name):
@@ -55,7 +53,7 @@ def write_sources(out, revision):
 
 
 def packages(out, zip_bundle):
-    for stem, label in [("wz1.0-rc1", "WZ1.0-RC1"), ("wz26-wifi", "WZ26-WIFI"), ("wz26", "WZ26")]:
+    for stem, label in [("wz1.0-rc1", "WZ1.0-RC1")]:
         directory = BUILD / ("headphone-session-" + stem)
         package = directory / f"Wanderzirkus-FM1-{label}.fwsc"
         if not package.exists():
@@ -68,10 +66,6 @@ def packages(out, zip_bundle):
                 raise SystemExit(f"{report} names a different package")
             checked(data, meta["sha256"], package.name)
             revision = meta["source_commit"] if meta["source_dirty"] is False else None
-        elif stem == "wz26":
-            # The released WZ26 predates the cloud build report.
-            checked(data, WZ26, package.name)
-            revision = WZ26_SOURCE
         else:
             raise SystemExit(f"Missing {report}")
         if revision is None and zip_bundle:
@@ -80,7 +74,7 @@ def packages(out, zip_bundle):
         digest = hashlib.sha256(data).hexdigest()
         name = f"{stem}-{digest[:16]}.fwsc"
         (out / "packages" / name).write_bytes(data)
-        transport = "Bluetooth" if stem == "wz26" else "Wi-Fi"
+        transport = "Wi-Fi"
         yield dict(id=stem, name=f"{label} · Wanderzirkus",
                    description=f"Eight-track drum machine · {transport} session build for the FM-1." +
                                ("" if source else " Local preview only. Do not redistribute."),
@@ -92,17 +86,17 @@ def packages(out, zip_bundle):
 def gallery(out, folder):
     """Re-encode only the verified native reference images and stereo samples."""
     from PIL import Image
-    from wz_emu import NORMAL, SAFE, PPM, RATE, REV
+    from wz_emu import NORMAL, REFERENCE, SAFE, PPM, RATE, REV
 
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-    if (report["status"], report["emulator"], report["package_sha256"], report["mhz"]) != ("pass", REV, WZ26, 240):
-        raise SystemExit("Expected a passing 240 MHz WZ26 reference capture from tools/wz_emu.py")
+    if (report["status"], report["emulator"], report["mhz"]) != ("pass", REV, 240) or report["package_sha256"] not in REFERENCE:
+        raise SystemExit("Expected a passing 240 MHz reference capture from tools/wz_emu.py")
     dest = out / "captures"
     dest.mkdir()
     html = ['<!doctype html><html lang="en"><meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            '<title>WZ26 reference</title><link rel="stylesheet" href="../room.css">',
-            '<main><p><a href="../">Return to Firmware Room</a></p><h1>WZ26 reference</h1>',
+            '<title>Wanderzirkus reference</title><link rel="stylesheet" href="../room.css">',
+            '<main><p><a href="../">Return to Firmware Room</a></p><h1>Wanderzirkus reference</h1>',
             '<p>Recorded in the 240 MHz native emulator. The interactive browser runs a separate 120 MHz demo.</p>']
     for run, fixture in (("normal", NORMAL), ("safe", SAFE)):
         html.append("<h2>" + ("Normal startup" if run == "normal" else "Safe start") + "</h2>")
@@ -167,7 +161,7 @@ def assemble(out, args):
                     shutil.copyfile(directions / file, out / "directions" / file)
     if args.capture:
         gallery(out, args.capture)
-        html = html.replace("</main>", '<p><a href="captures/">WZ26 LCD and audio reference</a></p></main>')
+        html = html.replace("</main>", '<p><a href="captures/">Wanderzirkus LCD and audio reference</a></p></main>')
     (out / "index.html").write_text(html, encoding="utf-8")
     entries.extend(json.loads((APP / "community.json").read_text(encoding="utf-8")))
     (out / "catalog.json").write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
@@ -179,10 +173,10 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="download the digest-pinned VM if absent")
     parser.add_argument("--community-only", action="store_true", help="exclude local firmware packages")
     parser.add_argument("--zip", action="store_true", help="create a portable static site ZIP")
-    parser.add_argument("--capture", type=Path, help="embed a passing native WZ26 capture directory")
+    parser.add_argument("--capture", type=Path, help="embed a passing native capture directory")
     args = parser.parse_args()
     if args.community_only and args.capture:
-        parser.error("Local WZ26 captures are excluded from the community-only site")
+        parser.error("Local captures are excluded from the community-only site")
     BUILD.mkdir(exist_ok=True)
     out = BUILD / ("firmware-room-community" if args.community_only else "firmware-room")
     if out.is_symlink() or out.resolve().parent != BUILD.resolve():

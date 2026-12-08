@@ -43,7 +43,7 @@ def regions(folder):
 
 
 def main():
-    for folder in sys.argv[1:] or ["build/headphone-session-wz26"]:
+    for folder in sys.argv[1:] or ["build/headphone-session-wz1.0-rc1"]:
         print(folder)
         for name, used, limit, spare, gate in regions(folder):
             extra = f"  (BLE RAM gate {gate}: {gate - used} B left)" if gate else ""

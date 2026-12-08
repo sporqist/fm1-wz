@@ -1,8 +1,10 @@
 # Packaged emulator baselines
 
+> Since 1.3.0 the runner checks the Wi-Fi edition only: the WZ26 fixture and the `--wifi` option are gone (the text below is the record of 1.0 to 1.2).
+
 ## Wi-Fi edition
 
-Run `python tools/wz_emu.py --wifi` on the [002214f build](https://github.com/sporqist/fm1-wz/commit/002214f). For a later installer use `--wifi --observe --package PATH` and inspect the differences. Keep the older WZ26 fixture for rollback checks.
+Run `python tools/wz_emu.py` on the [002214f build](https://github.com/sporqist/fm1-wz/commit/002214f). For a later installer use `--observe --package PATH` and inspect the differences. Keep the older WZ26 fixture for rollback checks.
 
 Two clean vendor builds gave the same application SHA-256 `aa350adef1fa063a6b8651fa90cef7233a890e62310b03b276438cf46af6910b` and installer SHA-256 `a99d9fb84e0ecf09581bb703cc0eb47631499fb058a860c389ed406307e12851`. The application used 577,860 bytes. Neither installer was flashed.
 

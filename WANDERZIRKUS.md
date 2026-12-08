@@ -4,16 +4,20 @@ Two players can work on one eight-track Hortator project. The leader can program
 
 ## Install on each unit
 
-Install the **same WZ26 file on both FM-1s**. Choose **Host** on the unit with the project and **Join** on the other. The host advertises over Bluetooth, and the joining unit discovers it. Each unit remembers its own role and headset and uses its own Bluetooth address.
+Install the **same Wi-Fi edition file on both FM-1s** (`Wanderzirkus-FM1-WZ1.0-RC1.fwsc`; see [Wi-Fi Host / Join](#wi-fi-host--join-with-classic-headphones) for the pairing). Choose **SESSION → HOST** on the unit with the project and **SESSION → JOIN** on the other. The host shows a code, the joining unit enters it, and the units link over a WPA2 Wi-Fi network the host provides. Each unit remembers its own role and headset.
 
 Back up projects, presets and user samples, stop playback, and connect one unit at a time by USB data cable. Run the same command for each unit.
 
 ```sh
 python tools/fm1_install.py --info
-python tools/fm1_install.py build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc
+python tools/fm1_install.py build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
 ```
 
-WZ26 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+Every unit appears on USB as **WZ FM-1** (the MIDI ports and the audio device carry that name) with a serial number of its own: the Bluetooth address the stock M-VAVE firmware stored in the unit, as twelve hexadecimal digits. It stays the same across restarts and updates, so two connected units are two different devices to the computer. A unit that never held that record has no serial number. The USB vendor and product ID are unchanged (1209:0001), and the installer finds a unit by the name WZ FM-1 or by an older name (Hortator, Felucca, the stock firmware's).
+
+The Wi-Fi edition supports eight tracks, one FM-1 peer, one local A2DP headset, the USB editor, backups, stereo USB audio and the serial console. Bluetooth MIDI controller support and the on-device developer benchmark are available in the regular firmware.
+
+> **Older text in this guide.** Several sections below were written for the Bluetooth-session edition (WZ26), which is no longer built or offered: Wanderzirkus 1.0 links the two units over Wi-Fi, and **SESSION** holds the roles, the mode, sharing, layout and recovery. Where a section speaks of pairing or advertising "over Bluetooth", read the Wi-Fi code pairing instead; the panel behaviour of a linked pair (edits, saving, recovery, FM-Link timing) is the same. The current controls are in the [player guide](docs/WZ-CANDIDATE.md).
 
 ## Read the colour display
 
@@ -222,7 +226,7 @@ WZ13 doubles the Bluetooth input buffer to 2,048 stereo frames and services the 
 
 ## Build from source
 
-WZ26 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
+Wanderzirkus 1.0 is based on Hortator commit `44c9ad4`. The build compares the update code with tag `drum-v1.0.1`.
 
 On native x86-64 Linux, use a full checkout with tags. Install GNU Make, a C compiler, Python 3 with Pillow, Git, curl, xz, and flock. From the repository root, run:
 
@@ -230,15 +234,14 @@ On native x86-64 Linux, use a full checkout with tags. Install GNU Make, a C com
 make -j2 release
 ```
 
-This downloads a checksum-pinned JieLi compiler and two commit-pinned SDKs into `build/wz-deps`, runs the host audio and two-instrument simulations, builds the loader and startup objects, and links and checks the WZ26 firmware. The installer is `build/headphone-session-wz26/Wanderzirkus-FM1-WZ26.fwsc`. Set `WZ_DEPS` to an absolute path to reuse the vendor downloads across checkouts. For a clean comparison build twice in separate working directories and verify the installer hashes.
+This downloads a checksum-pinned JieLi compiler and two commit-pinned SDKs into `build/wz-deps`, runs the host audio and two-instrument simulations, builds the loader and startup objects, and links and checks the Wi-Fi firmware with the open pi32v2 LLVM. The installer is `build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc`. Set `WZ_DEPS` to an absolute path to reuse the vendor downloads across checkouts. For a clean comparison build twice in separate working directories and verify the installer hashes.
 
 | Command | Result |
 | --- | --- |
 | `make -j2 check` | Tests the audio ISR, codec, sample packing, two panels, two headsets, replication, and split sessions using a host C compiler. |
-| `make sanitize` | Runs the native WZ26 audio and packing checks under AddressSanitizer. |
+| `make sanitize` | Runs the native audio and packing checks under AddressSanitizer. |
 | `make compare` | Compiles the host DSP at O2, Os, and O3, verifies identical PCM across profiles, and writes median host CPU time per frame for each workload to `build/wz-compare/report.json`. |
-| `make bootstrap` then `make firmware` | Builds the production WZ26 installer with the open pi32v2 LLVM and the pinned loader, with the RAM, flash, Bluetooth boot, and update checks. `make firmware-vendor` builds it with the JieLi compiler (the fallback) and writes the link map. |
-| `make candidate CODEC_OPT=Os` | After bootstrap, compiles the target SBC path with Os. O2 is also available. Each candidate gets its own directory under `build/` and passes through the production linker and package checks. |
+| `make bootstrap` then `make wifi` | Builds the production installer with the open pi32v2 LLVM and the pinned loader, with the RAM, flash, Bluetooth boot, and update checks. `make wifi-vendor` builds it with the JieLi compiler (the fallback) and writes the link map. |
 
 For incremental target compilation, install ccache. Make detects it automatically and keys compiler identity by content. The shipping SBC setting is Oz. Host timings apply to the selected host compiler and CPU. Set `CC` to choose another host compiler. The upstream Felucca build remains documented in [BUILDING.md](BUILDING.md).
 
@@ -248,7 +251,7 @@ The sequencer and FM-Link are from DEADACTIVE’s Hortator, derived from Hügelt
 
 ### Wi-Fi Host / Join with Classic headphones
 
-Install the WZ26-WIFI panel-pairing edition on each instrument (build with `make bootstrap` and `make wifi`; `make wifi-vendor` is the JieLi-compiler fallback). Independently built copies work together. Turn Bluetooth on (**MENU → HEADPHONES**, or **SESSION → RADIO SETTINGS → BLUETOOTH**: that one switch carries the headphones and the session link). Choose **SESSION → HOST** on one unit and **SESSION → JOIN** on the other. Session mode, sharing, layout and recovery are SESSION rows too; RADIO SETTINGS keeps only the radio and the headphone rows. The host displays four groups of four hexadecimal digits. On Join, turn K1 for each digit and press OCT+ to advance. OCT− moves back one digit, or cancels from the first digit. If the code was entered incorrectly, select Join again.
+Install the Wi-Fi (WZ1.0-RC1) panel-pairing edition on each instrument (build with `make bootstrap` and `make wifi`; `make wifi-vendor` is the JieLi-compiler fallback). Independently built copies work together. Turn Bluetooth on (**MENU → HEADPHONES**, or **SESSION → AUDIO OUT → BLUETOOTH**: that one switch carries the headphones and the session link). Choose **SESSION → HOST** on one unit and **SESSION → JOIN** on the other. Session mode, sharing, layout and recovery are SESSION rows too; AUDIO OUT (the page was RADIO SETTINGS) keeps only the radio and the headphone rows. The host displays four groups of four hexadecimal digits. On Join, turn K1 for each digit and press OCT+ to advance. OCT− moves back one digit, or cancels from the first digit. If the code was entered incorrectly, select Join again.
 
 The host provides a channel 6 WPA2 network. The code selects the host and derives the network credential. Keep the displayed code private. A successful link saves it on each instrument alongside its own headphone settings. The pair can reconnect after a restart. Selecting Host again generates a fresh code. Each instrument handles its own Classic headphones. Radio coexistence and playback timing on physical instruments still need validation.
 

@@ -8,9 +8,9 @@ import tempfile
 import ble_libs
 import build
 
-from build_headphone import WIFI_EDITION, codec_defines
+from build_headphone import EDITION, codec_defines
 
-OUT = build.OUT / ("headphone-session-" + WIFI_EDITION.lower())
+OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 FLASH = (".text", ".ram_text", ".data")
 
 
@@ -126,7 +126,7 @@ def main():
             replacements = {}
             for src in sources:
                 obj = scratch / src.with_suffix(".o").name
-                subprocess.run([*cc, "-" + level, *codec_defines(src, True), "-I" + str(codec / "include"), includes[-1],
+                subprocess.run([*cc, "-" + level, *codec_defines(src), "-I" + str(codec / "include"), includes[-1],
                                 "-c", src, "-o", obj], check=True)
                 replacements[obj.name] = obj
             trial("SBC path -" + level, replace=replacements)
