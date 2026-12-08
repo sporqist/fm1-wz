@@ -13,7 +13,8 @@ static void headphone_lost_drain(void)
     uint8_t packet[640];
     int size;
     assert(!a2dp_sbc_encoder_init(setup));
-    for (unsigned i = 0; i < 32; ++i) {
+    /* 128 blocks (371 ms) take the encoded queue to its 250 ms cap. */
+    for (unsigned i = 0; i < 128; ++i) {
         headphone_audio_tap(pcm, SBC_MAX_SAMPLES);
         headphone_audio_service();
     }

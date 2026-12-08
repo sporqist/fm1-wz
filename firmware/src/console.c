@@ -364,7 +364,8 @@ static void con_exec(const char *p)
             static const char *const key[] = {
                 "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "drops", "full",
                 "early", "source", "age_ms", "pull_ms", "pull_max_ms", "gap_ms", "encode_us", "prev_drops",
-                "prev_full", "prev_pull_ms"
+                "prev_full", "prev_pull_ms", "bitpool", "bitpool_min", "low_frames", "shed", "shed_events",
+                "drop_events", "queue_ms", "queue_max_ms"
             };
             _Static_assert(sizeof key / sizeof *key == HP_COUNT, "headphone counters");
             unsigned v[HP_COUNT];

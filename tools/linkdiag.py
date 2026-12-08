@@ -103,7 +103,10 @@ RING, SNAP = 8, 28
 PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "drops", "full", "early", "source",
           "age_ms", "pull_ms", "pull_max_ms", "gap_ms", "encode_us", "prev_drops", "prev_full", "prev_pull_ms",
           "radio_ms", "starts", "dma_late", "dma_gap_us", "mix_us", "mix_q_us", "cpu_q8", "halves", "packets",
-          "active", "rssi", "extra_start")
+          "active", "rssi", "extra_start",
+          # appended (hpfix): the rate match and whole-packet discards, then the BR/EDR power level
+          "bitpool", "bitpool_min", "low_frames", "shed", "shed_events", "drop_events", "queue_ms",
+          "queue_max_ms", "tx_level")
 XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending")
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
@@ -178,7 +181,8 @@ def phones_rows(d, prev):
         ("Wi-Fi while phones", ("ON: " if wifi else "off: ") + f"role {ROLES.get(d['role'], d['role'])} pairing "
                                f"{d['pairing']} radio {'up' if d['flags'] & 64 else 'never started'}"
                                + (f" WL_EN {d['regs']['WL_EN']:#x}" if d["flags"] & 48 else "")),
-        ("PCM / SBC queued", f"{p['pcm_f']} f / {p['sbc_b']} B (max {p['pcm_max']} / {p['sbc_max']} of 2048)"),
+        ("PCM / SBC queued", f"{p['pcm_f']} f / {p['sbc_b']} B (max {p['pcm_max']} / {p['sbc_max']}; PCM 2048 f, "
+                              f"SBC {'8192 or WZ_HP_SBC' if 'bitpool' in p else 2048} B)"),
         ("packets pulled", rate("packets")),
         ("pull now / max ms", f"{p['pull_ms']} / {p['pull_max_ms']}  age {p['age_ms']} ms"),
         ("drops / full / early", f"{rate('drops')} / {rate('full')} / {rate('early')}"),
@@ -188,6 +192,13 @@ def phones_rows(d, prev):
                       f"load {p['cpu_q8'] * 100 // 256}%   DMA gap {p['dma_gap_us']} us"),
         ("previous session", f"drops {p['prev_drops']} full {p['prev_full']} pull {p['prev_pull_ms']} ms"),
     ]
+    if "bitpool" in p:
+        out += [
+            ("bitpool now / min", f"{p['bitpool']} / {p['bitpool_min']}  frames below max {rate('low_frames')}  "
+                                  f"TX level {p.get('tx_level', '-')}"),
+            ("queued ms now / max", f"{p['queue_ms']} / {p['queue_max_ms']}"),
+            ("splices: tap / packet", f"{rate('drop_events')} / {rate('shed_events')}  (shed {rate('shed')} f)"),
+        ]
     hints = []
     if p["active"]:
         if p["pull_ms"] > 100 or p["pull_max_ms"] > 200 or (delta("full") or 0) > 0:

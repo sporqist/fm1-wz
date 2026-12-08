@@ -20,11 +20,22 @@ unsigned headphone_audio_packets(void);
  * late encoder. 0 in the release (docs/experiments/headphone-queues.md). */
 #define HP_EXTRA_START 0
 #endif
+#ifndef HP_BT_TX_LEVEL
+/* Classic BR/EDR transmit power ceiling, 0..11 (btctrler RF.c bt_max_pwr_set, applied in ble_port.c).
+ * The controller library's own default is level 0, its lowest. The SDK's user_cfg.c sets 8. */
+#define HP_BT_TX_LEVEL 8
+#endif
 #if WZ_WIFI_SESSION
 enum { HP_TAP = 32 }; /* frames per audio_block() */
+/* The first 18 keep the original wire order. The rest are appended (editor.c, console.c, tools/linkdiag.py):
+ * current and lowest SBC bitpool, SBC frames encoded below the negotiated bitpool, PCM frames discarded as whole
+ * queued packets and the number of those discards (each one splice), rejected tap blocks (each one splice), the
+ * queued SBC audio in ms and its maximum. */
 enum { HP_HZ, HP_BYTES, HP_PCM, HP_SBC, HP_PCM_MAX, HP_SBC_MAX, HP_DROP, HP_FULL,
        HP_EMPTY, HP_SOURCE, HP_AGE, HP_PULL, HP_PEAK_PULL, HP_GAP, HP_ENCODE, HP_LAST_DROP,
-       HP_LAST_FULL, HP_LAST_PULL, HP_COUNT };
+       HP_LAST_FULL, HP_LAST_PULL, HP_BITPOOL, HP_BITPOOL_MIN, HP_LOW_FRAMES, HP_SHED, HP_SHED_EVENTS,
+       HP_DROP_EVENTS, HP_QUEUE_MS, HP_QUEUE_MAX_MS, HP_COUNT };
+enum { HP_WIRE_OLD = HP_BITPOOL }; /* counters in the original wire position */
 void hp_audio_stats(unsigned out[HP_COUNT]);
 unsigned hp_audio_stuck(void);
 unsigned hp_audio_input(void);
