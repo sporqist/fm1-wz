@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Guided pairing: the numeric comparison of Bluetooth Secure Simple Pairing
- * (Core 5.4 Vol 2 Part H 7.2.1) carried over a WPA2 link with a public key.
+ * (Core 5.4 Vol 2 Part H 7.2.1) carried over a public link: clear raw frames,
+ * or with WZ_WIFI_IP=1 a WPA2 link whose key is public.
  * Fresh P-192 keys, a commitment to the host nonce before the guest reveals
  * its own, then six digits from SHA-256 of the transcript. Each panel must
  * approve. The bond is the first 8 bytes of HMAC-SHA-256(DHKey, transcript)
@@ -40,10 +41,8 @@ enum { SAS_KEYS_A = SAS_PK + SAS_NAME, SAS_KEYS_B = SAS_PK + 16 + SAS_NAME,
 
 static void sas_emit(unsigned kind, const uint8_t *a, unsigned n)
 {
-    uint8_t p[2 + SAS_KEYS_B] = {4, (uint8_t)kind};
-    if (!connected) return;
-    if (n) memcpy(p + 2, a, n);
-    send_udp(p, 2 + n);
+    uint8_t k = (uint8_t)kind;
+    if (connected) link_send(4, &k, 1, a, n);
 }
 static void sas_repeat(unsigned kind, const uint8_t *a, unsigned n)
 {
@@ -147,7 +146,8 @@ static void sas_rx(const uint8_t *p, unsigned n)
         }
     }
 }
-/* A guest lists hosts advertising "WZ2P-<name>". */
+/* A guest lists hosts announcing "WZ2P-<name>" (a raw announcement or, with
+ * WZ_WIFI_IP=1, a beacon SSID). */
 static void sas_seen(const uint8_t id[6], const uint8_t *ssid, unsigned n)
 {
     unsigned i = 0;
@@ -175,7 +175,7 @@ static void sas_service(uint32_t now)
     if (connected) sas.linked = 1;
     else if (sas.linked) {
         /* After a local approval only a partner holding the same key can
-         * complete WPA2 with the bond. Anything else fails closed. */
+         * complete the session hello with the bond. Anything else fails closed. */
         if (sas.local) sas_done();
         else sas_fail(WZ_SAS_LOST);
         return;
