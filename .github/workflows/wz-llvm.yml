@@ -57,7 +57,7 @@ jobs:
             build/headphone-session-wz1.0-rc1/Wanderzirkus-FM1-WZ1.0-RC1.fwsc
       - name: Emulator comparison, vendor and open build, at 1x, 2x and 3x knob speed
         run: |
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get update -q && sudo apt-get install -y libasound2-dev
           for edition in wz26-llvm wz26; do
             python3 tools/wz_emu.py --fetch --package build/headphone-session-$edition/Wanderzirkus-FM1-WZ26.fwsc
           done
