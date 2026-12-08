@@ -109,4 +109,6 @@ make wifi-test
 python3 tools/wz_space.py build/headphone-session-wz26
 ```
 
+At be68165 both target builds and all three host suites passed on WSL with GCC.
+
 Commits: 799c15b adds `firmware/src/ble/vendor_trim.c`, `tools/vendor_trim.py` and the `tools/build_headphone.py` hook. be68165 sets the HFP command flag.
