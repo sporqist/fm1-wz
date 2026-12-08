@@ -5,9 +5,9 @@ after linking, PLAY/STOP did nothing on a link that lost and corrupted many fram
 
 The guest's PLAY is a request to the host: bt_transport.c link_control() refuses it with SYNCING until the replica is
 ready and the clock offset known (bt_fml.off_ok), then every FM-Link ping ('P', every 100..150 ms) carries it until the
-host's acknowledgement ('Q' with the serial) arrives, for up to a second. The host's PLAY waits for a guest query that
-proves the guest holds the same project (bt_replica.c release_start). Here the first request pings and the first
-acknowledgements are lost, and one frame in seven of everything else; both transports must still start and stop
+host's acknowledgement ('Q' with the serial) arrives, for up to three seconds. The host's PLAY waits for a guest
+query that proves the guest holds the same project (bt_replica.c release_start). Here the first request pings and the
+first acknowledgements are lost, and one frame in seven of everything else; both transports must still start and stop
 together from either panel."""
 from pathlib import Path
 import sys

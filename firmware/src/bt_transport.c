@@ -1,19 +1,29 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Extend the existing clock PING/PONG with an optional operation and receipt.
  * One immutable operation in flight, one accumulated turn and desired
- * transport state behind it. A retry cannot toggle PLAY or add BPM twice. */
+ * transport state behind it. A retry cannot toggle PLAY or add BPM twice.
+ * Every ping repeats the operation until the receipt: on a radio whose transmit
+ * queue is full most of the time a ping is often refused, held for 50 ms and
+ * dropped (bt_fml_frame), so one second of pings may carry none. Give up only
+ * after CTL_LIFE, and say so. */
+enum { CTL_LIFE = 3000 };
 static struct {
     uint32_t since;
 #if WZ_WIFI_SESSION
     uint32_t scope;
 #endif
     int16_t turn, delta;
-    uint8_t play, target, sent, serial, ack;
+    uint8_t play, target, sent, serial, ack, lost;
 } ctl;
 
 static void link_control_reset(void)
 {
+    /* Keep the serial. A relink only this unit noticed (the peer's frames
+     * starved for 2 s) leaves the peer holding our last serial as answered,
+     * and serials restarting at 1 would be dropped there as repeats. */
+    uint8_t serial = ctl.serial;
     memset(&ctl, 0, sizeof ctl);
+    ctl.serial = serial ? serial : (uint8_t)(fm1_ticks() | 1u);
     tempo_out = tempo_peer = (tempo_sweep_t){0};
 }
 
@@ -86,6 +96,7 @@ static int link_control(int delta)
         if (ctl.target && (ctl.sent || fm1_ms - ctl.since < 150u)) active = ctl.target;
         if (ctl.play) active = ctl.play;
         ctl.play = 3 - active;
+        ui_message(ctl.play == 1 ? "PLAY: ASKING HOST" : "STOP: ASKING HOST");
     }
     ctl.since = fm1_ms;
     bt_fml.next_ping = fm1_ticks();
@@ -97,8 +108,14 @@ static unsigned link_ping(uint8_t *p)
 #if WZ_WIFI_SESSION
     if (ctl.scope != live_key()) ctl.sent = ctl.turn = ctl.play = ctl.target = 0;
 #endif
-    if (fm1_ms - ctl.since >= 1000u || (!bt_time_only() && ws.mode != WS_EDIT))
+    if (fm1_ms - ctl.since >= CTL_LIFE || (!bt_time_only() && ws.mode != WS_EDIT)) {
+        /* No receipt in time (bt_fml_frame tells the player), unless the
+         * transport the leader announces shows the request took effect. */
+        unsigned now = bt_fml.l_playing ? 1 : 2;
+        if (fm1_ms - ctl.since >= CTL_LIFE && (ctl.turn || (ctl.sent && ctl.delta) ||
+            (ctl.play && ctl.play != now) || (ctl.sent && ctl.target && ctl.target != now))) ctl.lost = 1;
         ctl.sent = ctl.play = ctl.turn = 0;
+    }
     if (!ctl.sent) {
         if (!ctl.turn && !ctl.play) return 6;
         ctl.sent = 1;
@@ -116,7 +133,10 @@ static unsigned link_ping(uint8_t *p)
 
 static void link_receive(const uint8_t *p)
 {
-    if (!p[6] || (ctl.ack && (int8_t)(p[6] - ctl.ack) <= 0)) return;
+    /* The link is in order and the follower repeats one serial until our
+     * receipt, so only that serial is a repeat. Its serial may be behind ours
+     * after a relink we did not see (link_control_reset). */
+    if (!p[6] || p[6] == ctl.ack) return;
     if (song.g[G_CLOCK] || safe_start || UI_RESTORING() || !ws_live() ||
         (!bt_time_only() && !(ws.mode == WS_SHARE && live.active))) return;
     int delta = (int16_t)(p[8] | p[9] << 8);
