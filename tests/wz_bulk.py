@@ -57,7 +57,7 @@ def build(folder, harness="tests/wz_bulk_device.c"):
     subprocess.run([sys.executable, "tools/pack_factory_samples.py", "build/gen/felucca_samples.h",
                     folder / "felucca_samples.h"], check=True, cwd=ROOT)
     def compile(name, *flags):
-        subprocess.run([os.getenv("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic",
+        subprocess.run([os.getenv("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic", *os.getenv("WZ_SAN", "").split(),
                         *flags, "-o", folder / (name + ".so")], cwd=ROOT, check=True)
 
     with ThreadPoolExecutor(4) as pool:

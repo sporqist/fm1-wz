@@ -236,7 +236,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         *(.*_bulk)""")
     linker = OUT / "fit.ld"
     if wifi:
-        for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
+        # wz_wifi.c: TXQ = 4 transmit buffers of 24 + TX_MAX bytes (2,400 with WZ_WIFI_IP=1, the larger), the RX buffer
+        for name, size in (("wz_wifi_tx_dma", 2400), ("wz_wifi_rx_dma", 2412)):
             script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
                        f'"{name} outside Wi-Fi DMA memory");\n')
     linker.write_text(script, encoding="utf-8", newline="\n")

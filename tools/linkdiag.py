@@ -104,7 +104,12 @@ PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "dr
           "age_ms", "pull_ms", "pull_max_ms", "gap_ms", "encode_us", "prev_drops", "prev_full", "prev_pull_ms",
           "radio_ms", "starts", "dma_late", "dma_gap_us", "mix_us", "mix_q_us", "cpu_q8", "halves", "packets",
           "active", "rssi", "extra_start")
-XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending")
+XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending",
+           # the transmit path (txfix builds; wz_wifi.c TXC_*)
+           "txq_queued", "txq_busy", "txq_started", "txq_done", "txq_waited_room", "txq_abandoned", "txq_depth_max",
+           "txq_cost_us_max", "txq_pcnt", "txq_sta", "txq_pbf")
+RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", "prev_frames", "wdt_boot",
+         "wdt_op", "wdt_task", "wdt_pc", "wdt_frame", "wdt_con")
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
 SAS = {0: "OFF", 1: "SEARCH", 2: "LINK", 3: "CHECK", 4: "WAIT", 5: "DONE", 6: "FAIL"}
@@ -151,6 +156,8 @@ def decode(body):
                 p["rssi"] = struct.unpack("<i", struct.pack("<I", p["rssi"]))[0]
             p["label"] = body[at + 4 * n:at + 4 * n + 16].split(b"\0")[0].decode("ascii", "replace")
             d["phones"] = p
+        elif tag == "R":
+            d["reset"] = dict(zip(RESET, struct.unpack_from(f"<{min(len(RESET), size // 4)}I", body, at)))
         at += size
     return d
 
@@ -270,7 +277,7 @@ def rows(d, prev):
         ("RX by type", " ".join(f"{TYPES.get(i, i)}={d[f'rx_t{i}']}" for i in range(10) if d[f"rx_t{i}"]) +
          (f" other={d['rx_tother']}" if d["rx_tother"] else "") or "-"),
         ("TX bcast / ucast+ACK", f"{rate('tx_bcast')} / {rate('tx_ucast')}"),
-        ("TX DMA errors", str(d["tx_err"])),
+        ("TX refused" if "txq_queued" in d else "TX DMA errors", str(d["tx_err"])),
         ("TX by type", " ".join(f"{TYPES.get(i, i)}={d[f'tx_t{i}']}" for i in range(10) if d[f"tx_t{i}"]) +
          (f" other={d['tx_tother']}" if d["tx_tother"] else "") or "-"),
         ("MAC TX ok/retry/fail", f"{d['tx_ok']} / {d['tx_retry']} / {d['tx_fail']}"),
@@ -284,6 +291,21 @@ def rows(d, prev):
         out += [("TX done-bit stale / b2b", f"{d['tx_stale_done']} / {d['tx_back_to_back']} (< 2 ms apart)"),
                 ("TX DMA wait us", f"{d['tx_dma_us_min']} .. {d['tx_dma_us_max']}"),
                 ("pass gap max / RX pend", f"{d['pass_gap_ms']} ms / {d['rx_pending']}")]
+    if "txq_queued" in d:
+        out += [("TXQ queued / refused", f"{rate('txq_queued')} / {d['txq_busy']} (queue full)"),
+                ("TXQ started / done", f"{d['txq_started']} / {d['txq_done']} (open {d['txq_started'] - d['txq_done'] - d['txq_abandoned']})"),
+                ("TXQ waited room / abandoned", f"{d['txq_waited_room']} / {d['txq_abandoned']}"),
+                ("TXQ depth max / cost max", f"{d['txq_depth_max']} / {d['txq_cost_us_max']} us per call"),
+                ("TXQ last wait PCNT/STA/PBF", f"{d['txq_pcnt']:#010x} / {d['txq_sta']:#010x} / {d['txq_pbf']:#x}")]
+    r = d.get("reset")
+    if r:
+        bits = r["rst_p33"]
+        why = ", ".join(n for i, n in ((0, "power-on"), (2, "WATCHDOG"), (6, "soft")) if bits >> i & 1) or "-"
+        out += [("last reset", f"{why} (P33 {bits:#04x}, RST_SRC {r['rst_src']:#x}) boots {r['boots']}"),
+                ("reset breadcrumbs", f"stage {r['prev_stage']} page {r['prev_page']} home {r['prev_home']} "
+                                      f"frames {r['prev_frames']}"),
+                ("watchdog record", f"boot {r['wdt_boot']} op {r['wdt_op']} task {r['wdt_task']} pc {r['wdt_pc']:#x} "
+                                    f"frame {r['wdt_frame']}" if r["wdt_boot"] else "none")]
     return out + phones_rows(d, prev)
 
 

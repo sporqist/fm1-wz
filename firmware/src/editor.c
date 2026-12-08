@@ -770,7 +770,7 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
 #define HP_EXTRA_START 0
 #endif
 #include "remote_panel.c"          /* command 0x13: the remote panel (injected input, screen text) */
-static uint8_t ed_diag[7 + 832] __attribute__((section(".pool"))), ed_diag_wire[2 + 960] __attribute__((section(".pool")));
+static uint8_t ed_diag[7 + 880] __attribute__((section(".pool"))), ed_diag_wire[2 + 1016] __attribute__((section(".pool")));
 /* After the link's body, the headphone stream's counters, the console's `phones stats`
  * (docs/experiments/headphone-queues.md): 'H', the length, then little-endian u32s: now (ms), the HP_COUNT
  * hp_audio_stats() values (hz frame_b pcm_f sbc_b pcm_max sbc_max drops full early source age_ms pull_ms
@@ -812,6 +812,30 @@ static uint32_t ed_diag_phones(uint8_t *o)
         o[2 + 4u * ED_PHONES_N + i] = (uint8_t)label[i];
     return 2u + 4u * ED_PHONES_N + 16u;
 }
+/* Then why the unit last restarted ('R', 52 bytes, little-endian u32s): the P33 reset source found at this boot (bit 0
+ * power-on, 2 watchdog, 6 soft), RST_SRC (bit 5 soft), the boot count, the main loop's breadcrumbs as the reset left
+ * them (stage, page, home, UI frames: felucca_dbg prev_*), and the watchdog record (audio.c wz_wdt: the boot that
+ * captured it, the radio step it was in, the BT task, the interrupted PC and its UI frame; 0 when none). */
+enum { ED_RESET_N = 13 };
+static uint32_t ed_diag_reset(uint8_t *o)
+{
+    uint32_t w[ED_RESET_N] = {felucca_dbg.prev_rst, fm1_boot.rst_src, felucca_dbg.boots, felucca_dbg.prev_stage,
+                              felucca_dbg.prev_page, felucca_dbg.prev_home, felucca_dbg.prev_frames};
+    uint32_t i;
+#if defined(__PI32V2__) && FELUCCA_BLE
+    w[7] = wz_wdt.boot;
+    w[8] = wz_wdt.saved_op;
+    w[9] = wz_wdt.saved_task;
+    w[10] = wz_wdt.saved_pc;
+    w[11] = wz_wdt.saved_frame;
+#endif
+    w[12] = fm1_boot.wdt_con;
+    o[0] = 'R';
+    o[1] = (uint8_t)(4u * ED_RESET_N);
+    for (i = 0; i < 4u * ED_RESET_N; i++)
+        o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
+    return 2u + 4u * ED_RESET_N;
+}
 static int ed_link_diag(const uint8_t *p, uint32_t n)
 {
     uint8_t q[16];
@@ -833,6 +857,8 @@ static int ed_link_diag(const uint8_t *p, uint32_t n)
         n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
         if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
             n += ed_diag_phones(ed_diag + 6 + n);
+        if (n && n + 2u + 4u * ED_RESET_N <= sizeof ed_diag - 7u)
+            n += ed_diag_reset(ed_diag + 6 + n);
     }
     ed_diag[0] = 0;
     ed_diag[1] = 0x59;

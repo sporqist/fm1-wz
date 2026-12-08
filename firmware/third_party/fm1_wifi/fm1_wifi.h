@@ -79,7 +79,11 @@ FM1_INLINE void fm1_wifi_tx_prepare(uint32_t *buf, uint32_t mpdu_len, uint32_t w
 {
     fm1_wifi_tx_prepare_rate(buf, mpdu_len, wcid, ack, FM1_WIFI_RATE_CCK1);
 }
-/* the frame fm1_wifi_tx_prepare set up, out; 0, or -1 if the DMA did not finish within 10 ms (one frame at a time) */
+/* the frame fm1_wifi_tx_prepare set up, out; 0, or -1 if the DMA did not finish within 10 ms (one frame at a time).
+ * Blocking, and unsafe after a -1: the DMA stays armed and reads buf whenever the MAC takes it, so buf must not change
+ * again. Without fm1_wifi_tx_room first the DMA stalls while the MAC's packet buffer is full (the air busy with
+ * retries or Bluetooth): measured 1 .. 10,691 us, and 45 % of a busy unit's frames ran into the 10 ms limit. The
+ * non-blocking path is fm1_wifi_tx_room, fm1_wifi_tx_start and fm1_wifi_tx_done (below) */
 FM1_INLINE int fm1_wifi_tx(uint32_t *buf)
 {
     volatile uint32_t *s = (volatile uint32_t *)(uintptr_t)FM1_WIFI_WDMA1;
@@ -107,6 +111,69 @@ FM1_INLINE uint32_t fm1_wifi_mac_rd(uint32_t r) { return FM1_WIFI_RD(FM1_WIFI_MA
 FM1_INLINE void fm1_wifi_mac_wr(uint32_t r, uint32_t v) { FM1_WIFI_WR(FM1_WIFI_MAC + r, v); }
 FM1_INLINE uint32_t fm1_wifi_rd(uint32_t a) { return FM1_WIFI_RD(a); }
 FM1_INLINE void fm1_wifi_wr(uint32_t a, uint32_t v) { FM1_WIFI_WR(a, v); }
+
+/* The TX path without waiting, as the SDK's usb_submit_urb (wl_usb_to_sdio.c, Apache-2.0) and wl30_mmc_io_rw_extended
+ * (wl_sdio.c, addr 0) run it. The SDK never hands the DMA a frame the MAC cannot take: before each transfer it reads
+ * the MAC's packet buffer (Ralink's PBF, 128-byte pages) and waits, yielding the task, until the frame's queue has room.
+ * Only then does it start the DMA and poll the done bit, which then comes within microseconds (no timeout on it). It
+ * copies each frame into its own staging buffer (tx_s_buf) first: the caller's buffer is never the DMA's.
+ *   PBF_MAX_PCNT (0x040C) the queues' page limits; the SDK keeps its own writes of it, byte 3 - q for queue q
+ *                (fm1_wifi_sta_init writes 0x1F3FBF9F: queue 2 may hold 0xBF pages)
+ *   TXRXQ_PCNT  (0x0438) the pages each queue holds now, byte q (byte 3 RX)
+ *   TXRXQ_STA   (0x0434) per queue (byte q): bit 2 set = the queue takes nothing now
+ *   PBF_DBG     (0x043C) [7:0] the free pages: the SDK sends only with 32 or more
+ * The queue is TX word 1's bits 1-2 (fm1_wifi_tx_prepare: 4, queue 2). The SDK runs both DMAs at once (RX in its
+ * interrupt handler under the host claim mutex, TX under another mutex), so a TX transfer may be open during an RX. */
+#define FM1_WIFI_PBF_MAX_PCNT 0x040Cu
+#define FM1_WIFI_PBF_MAX_SDK 0x1F3FBF9Fu
+#define FM1_WIFI_TXRXQ_STA 0x0434u
+#define FM1_WIFI_TXRXQ_PCNT 0x0438u
+#define FM1_WIFI_PBF_DBG 0x043Cu
+/* Ralink's TX_STA_FIFO: one entry per read, bit 0 valid, 5 success, 7 ACK required. The MAC adds one per frame it has
+ * finished on the air; read it often so it never fills (Ralink's NICUpdateFifoStaCounters drains it the same way) */
+#define FM1_WIFI_TX_STA_FIFO 0x1718u
+FM1_INLINE uint32_t fm1_wifi_tx_queue(const uint32_t *buf) { return buf[1] >> 1 & 3u; }
+/* 1 if the MAC's packet buffer takes the prepared frame in buf now: the SDK's checks, in its order */
+FM1_INLINE int fm1_wifi_tx_room(const uint32_t *buf)
+{
+    uint32_t q = fm1_wifi_tx_queue(buf), sh = 8u * q;
+    uint32_t max = FM1_WIFI_PBF_MAX_SDK >> (24u - sh) & 0xFFu, n = fm1_wifi_mac_rd(FM1_WIFI_TXRXQ_PCNT) >> sh & 0xFFu;
+    if (max <= n || (max - n) * 128u <= (buf[3] >> 16 & 0xFFFu))
+        return 0;
+    if (fm1_wifi_mac_rd(FM1_WIFI_TXRXQ_STA) >> sh & 4u)
+        return 0;
+    return (fm1_wifi_mac_rd(FM1_WIFI_PBF_DBG) & 0xE0u) != 0u;
+}
+/* 1 if the TX DMA's done bit is set now */
+FM1_INLINE int fm1_wifi_tx_done_bit(void) { return (fm1_wifi_rd(FM1_WIFI_WDMA1) & FM1_WIFI_TX_DONE) != 0u; }
+/* hands the prepared buf (4-aligned, below FM1_WIFI_DMA_TOP) to the TX DMA and returns at once. The DMA reads buf
+ * until fm1_wifi_tx_done has returned 1: nothing may write buf before. One transfer at a time */
+FM1_INLINE void fm1_wifi_tx_start(const uint32_t *buf)
+{
+    volatile uint32_t *s = (volatile uint32_t *)(uintptr_t)FM1_WIFI_WDMA1;
+    *s |= FM1_WIFI_TX_CLR;
+    __asm__ volatile("csync;");
+    *(volatile uint32_t *)(uintptr_t)FM1_WIFI_TX_ADDR = (uint32_t)(uintptr_t)buf + 4u;
+    *(volatile uint32_t *)(uintptr_t)FM1_WIFI_TX_LEN = buf[0] + 4u;
+    __asm__ volatile("csync;");
+}
+/* 1 once the transfer fm1_wifi_tx_start began is complete (the bit cleared again, as the SDK does), else 0 */
+FM1_INLINE int fm1_wifi_tx_done(void)
+{
+    volatile uint32_t *s = (volatile uint32_t *)(uintptr_t)FM1_WIFI_WDMA1;
+    if (!(*s & FM1_WIFI_TX_DONE))
+        return 0;
+    *s |= FM1_WIFI_TX_CLR;
+    __asm__ volatile("csync;");
+    return 1;
+}
+/* gives up on an open transfer: the clear bit, as before each transfer */
+FM1_INLINE void fm1_wifi_tx_abort(void)
+{
+    volatile uint32_t *s = (volatile uint32_t *)(uintptr_t)FM1_WIFI_WDMA1;
+    *s |= FM1_WIFI_TX_CLR;
+    __asm__ volatile("csync;");
+}
 
 /* the MAC's address and key tables (Ralink's layout; the SDK's AsicUpdateWcidAttributeEntry, RTMPSetWcidSecurityInfo):
  * a station is WCID 1 (its AP), an access point's clients WCID 1..N */

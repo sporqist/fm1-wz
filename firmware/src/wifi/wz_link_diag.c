@@ -22,14 +22,19 @@
  *            false CCA, PLCP errors, duplicates, RX FIFO overflows, TX failed, beacons,
  *            TX acknowledged, TX retransmissions
  *  132  u32  x 5 TX status FIFO: entries, success, ACK required, ACK required and success, last entry
+ *            (drained every service pass since the transmit fix, wz_wifi.c tx_service)
  *  152  u32  x DG_N software counters (the enum below, in order)
  *  316  8 x 36 bytes, oldest first: u32 ms, u16 MPDU length, i8 RSSI, u8 RXWI WCID, then the first
  *            28 bytes (the header and 4 body bytes) of a received frame addressed to us or carrying
  *            the wildcard BSSID
- *  604  'X', 24, then u32 x 6: transfers that found the TX DMA's done bit already set, transfers
- *            started < 2 ms after the previous one, the shortest and longest TX DMA wait (us, done
- *            transfers), the longest gap between two service passes with the link on since the
- *            previous query (ms; resets), the RX DMA's frame-waiting bit now (registers read only)
+ *  604  'X', 68, then u32 x 17: transfers that found the TX DMA's done bit already set, frames
+ *            sent < 2 ms after the previous one, the shortest and longest TX transfer (us, start to
+ *            the done bit seen), the longest gap between two service passes with the link on since the
+ *            previous query (ms; resets), the RX DMA's frame-waiting bit now (registers read only);
+ *            then the transmit path (wz_wifi.c TXC_*): frames queued, refused (queue full), transfers
+ *            started, completed, frames that waited for MAC room, transfers abandoned, the deepest
+ *            queue, the longest main-loop time in one transmit or service call (us; resets), and
+ *            TXRXQ_PCNT, TXRXQ_STA, PBF_DBG when a frame last waited for room
  * Later sections ('H', editor.c) follow as tag, length, data. */
 enum { DG_PASS, DG_RX, DG_RX_ERR, DG_RX_SHORT, DG_BACKLOG,
        DG_NOT_DATA, DG_FLAGS, DG_BSSID, DG_GROUP_SRC, DG_SELF, DG_OTHER_UC,   /* receive()'s header checks */
@@ -38,10 +43,11 @@ enum { DG_PASS, DG_RX, DG_RX_ERR, DG_RX_SHORT, DG_BACKLOG,
        DG_RX_TYPE, DG_TX_TYPE = DG_RX_TYPE + 11, DG_N = DG_TX_TYPE + 11 };
 enum { DG_RING = 8, DG_SNAP = 28, DG_COUNTERS = 152, DG_FRAMES = DG_COUNTERS + 4 * DG_N,
        DG_BYTES = DG_FRAMES + DG_RING * (8 + DG_SNAP) };
-enum { DX_STALE, DX_B2B, DX_TX_MIN, DX_TX_MAX, DX_GAP, DX_PEND, DX_N };
+enum { DX_STALE, DX_B2B, DX_TX_MIN, DX_TX_MAX, DX_GAP, DX_PEND, DX_QUEUED, DX_BUSY, DX_STARTED, DX_DONE,
+       DX_WAITED, DX_ABANDONED, DX_QMAX, DX_COST, DX_PCNT, DX_STA, DX_PBF, DX_N };
 _Static_assert(DG_FRAMES == 316, "tools/linkdiag.py's layout");
 static struct {
-    uint32_t c[DG_N], mac[10], fifo[5], bad_word, filter, x[DX_N], tx_ms, pass_ms;
+    uint32_t c[DG_N], mac[10], bad_word, filter, x[DX_N], tx_ms, pass_ms;
     uint8_t burst_max, ring_at;
     struct { uint32_t ms; uint16_t len; int8_t rssi; uint8_t wcid, h[DG_SNAP]; } ring[DG_RING];
 } dg __attribute__((section(".pool")));
@@ -53,18 +59,7 @@ static int send_frame(unsigned len, unsigned slot, int ack)
     uint32_t now = core_ms();
     if (dg.tx_ms && now - dg.tx_ms < 2u) ++dg.x[DX_B2B];
     dg.tx_ms = now | 1u;
-#ifndef WZ_WIFI_TEST
-    if (fm1_wifi_rd(FM1_WIFI_WDMA1) & FM1_WIFI_TX_DONE) ++dg.x[DX_STALE];
-    uint32_t t0 = FM1_T4_CNT;
-#endif
     int ok = transmit(len, slot, ack);
-#ifndef WZ_WIFI_TEST
-    if (ok) {
-        uint32_t us = (FM1_T4_CNT - t0) / FM1_TICKS_PER_US;
-        if (us > dg.x[DX_TX_MAX]) dg.x[DX_TX_MAX] = us;
-        if (!dg.x[DX_TX_MIN] || us < dg.x[DX_TX_MIN]) dg.x[DX_TX_MIN] = us ? us : 1u;
-    }
-#endif
     DIAG(DG_TX_TYPE + (t < 10 ? t : 10));
     DIAG(ack ? DG_TX_UC : DG_TX_BC);
     if (!ok) DIAG(DG_TX_ERR);
@@ -161,16 +156,7 @@ unsigned wz_link_diag(uint8_t *o, unsigned max, const uint8_t *arg, unsigned an)
             dg.mac[2 * i] += v & 0xFFFFu;
             dg.mac[2 * i + 1] += v >> 16;
         }
-        /* TX_STA_FIFO, one entry per read: bit 0 valid, 5 success, 7 ACK required */
-        for (unsigned i = 0; i < 32; ++i) {
-            v = fm1_wifi_mac_rd(0x1718u);
-            if (!(v & 1)) break;
-            dg.fifo[0]++;
-            dg.fifo[1] += v >> 5 & 1;
-            dg.fifo[2] += v >> 7 & 1;
-            dg.fifo[3] += v >> 5 & v >> 7 & 1;
-            dg.fifo[4] = v;
-        }
+        tx_service();                               /* (drains TX_STA_FIFO into txq) */
     } else {
 #ifndef WZ_WIFI_TEST
         if (ble_started()) put32(w + 36, fm1_wifi_rd(FM1_WL_EN));   /* RF paths: bit 0 BT, bit 1 Wi-Fi */
@@ -178,7 +164,7 @@ unsigned wz_link_diag(uint8_t *o, unsigned max, const uint8_t *arg, unsigned an)
         w += 44;
     }
     for (unsigned i = 0; i < 10; ++i) w = put32(w, dg.mac[i]);
-    for (unsigned i = 0; i < 5; ++i) w = put32(w, dg.fifo[i]);
+    for (unsigned i = 0; i < 5; ++i) w = put32(w, txq.c[TXC_FIFO + i]);
     for (unsigned i = 0; i < DG_N; ++i) w = put32(w, dg.c[i]);
     for (unsigned k = 0; k < DG_RING; ++k) {
         unsigned i = (dg.ring_at + k) % DG_RING;
@@ -193,9 +179,16 @@ unsigned wz_link_diag(uint8_t *o, unsigned max, const uint8_t *arg, unsigned an)
 #ifndef WZ_WIFI_TEST
     dg.x[DX_PEND] = hw ? (fm1_wifi_rd(FM1_WIFI_WDMA1) & FM1_WIFI_RX_PEND) != 0 : 0;
 #endif
+    static const uint8_t from_txq[DX_N] = {
+        [DX_STALE] = TXC_STALE + 1, [DX_TX_MIN] = TXC_US_MIN + 1, [DX_TX_MAX] = TXC_US_MAX + 1,
+        [DX_QUEUED] = TXC_QUEUED + 1, [DX_BUSY] = TXC_BUSY + 1, [DX_STARTED] = TXC_STARTED + 1,
+        [DX_DONE] = TXC_DONE + 1, [DX_WAITED] = TXC_WAITED + 1, [DX_ABANDONED] = TXC_ABANDONED + 1,
+        [DX_QMAX] = TXC_QMAX + 1, [DX_COST] = TXC_COST_US + 1, [DX_PCNT] = TXC_PCNT + 1, [DX_STA] = TXC_STA + 1,
+        [DX_PBF] = TXC_PBF + 1};
     *w++ = 'X';
     *w++ = 4u * DX_N;
-    for (unsigned i = 0; i < DX_N; ++i) w = put32(w, dg.x[i]);
+    for (unsigned i = 0; i < DX_N; ++i) w = put32(w, from_txq[i] ? txq.c[from_txq[i] - 1] : dg.x[i]);
     dg.x[DX_GAP] = 0;
+    txq.c[TXC_COST_US] = 0;
     return (unsigned)(w - o);
 }

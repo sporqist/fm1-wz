@@ -55,3 +55,14 @@ void bulk_codec_check(void)
     assert(raw && packed);
 }
 #endif
+
+#if WZ_WIFI_SESSION
+/* SESSION > LEAVE, confirmed (wz_panel.c WZ_LEAVE): 1 if it left, 0 if refused (a save in progress). */
+int device_leave(void)
+{
+    uint8_t before = ws.mode;
+    wz_quit(0);
+    return before && !ws.mode;
+}
+unsigned bulk_ready(void) { return replica.ready; }
+#endif

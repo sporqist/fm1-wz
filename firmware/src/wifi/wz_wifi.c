@@ -40,16 +40,123 @@ int wz_wifi_ready(void) { return connected && !pairing; }
  * up to 2,346 bytes (802.11 frame body 2,312) plus the 16-byte RXWI, with a
  * margin for security headers. The IP build keeps its 1,024 bytes. */
 enum { TX_MAX = WZ_WIFI_IP ? 576 : 240, RX_MAX = WZ_WIFI_IP ? 1024 : 2400 };
-uint32_t wz_wifi_tx_dma[(FM1_WIFI_TX_HDR + TX_MAX) / 4];
+/* The transmit path (docs/experiments/raw-link.md, "Transmit path"). The TX DMA reads a frame's buffer until its
+ * done bit comes, and the MAC takes a transfer only when its packet buffer has room: a transfer started into a full
+ * one stalls for as long as the air stays busy. So, as the vendor driver does (fm1_wifi.h fm1_wifi_tx_room), a
+ * transfer starts only when the MAC has room, and a buffer is written again only after its done bit came.
+ * TXQ buffers form a ring: frame() is always one that is neither queued nor the DMA's; transmit() queues it and
+ * returns; tx_pump() starts the oldest queued frame when no transfer is open and the MAC has room, and frees buffers
+ * when the open transfer completes. Nothing waits for the air: with TXQ - 1 frames queued or open, a frame is refused
+ * and counted. One call costs at most TXQ - 1 starts, each followed by TX_SPIN_US of done-bit polling (a transfer
+ * into a MAC with room takes microseconds), plus a few register reads. A transfer still open after TX_GIVE_UP_MS is
+ * abandoned and counted; its buffer is used again. */
+enum { TXQ = 4, TX_WORDS = (FM1_WIFI_TX_HDR + TX_MAX + 3) / 4, TX_SPIN_US = 40, TX_SPIN_POLLS = 400,
+       TX_GIVE_UP_MS = 100 };
+uint32_t wz_wifi_tx_dma[TXQ][TX_WORDS];
 uint32_t wz_wifi_rx_dma[(RX_MAX + 8) / 4 + 1];
+/* The transmit path's counters (since power-on; WZ_LINK_DIAG reports them): frames queued, refused (queue full),
+ * transfers started, completed, frames that waited for MAC room, transfers abandoned, starts that found the done bit
+ * set, the deepest queue, the shortest and longest transfer (us, start to the done bit seen), the longest main-loop
+ * time in one transmit or service call (us; the query resets it), the MAC's TXRXQ_PCNT, TXRXQ_STA and PBF_DBG when
+ * a frame last had to wait, then TX_STA_FIFO: entries, successes, ACK required, ACK required and success, the last. */
+enum { TXC_QUEUED, TXC_BUSY, TXC_STARTED, TXC_DONE, TXC_WAITED, TXC_ABANDONED, TXC_STALE, TXC_QMAX, TXC_US_MIN,
+       TXC_US_MAX, TXC_COST_US, TXC_PCNT, TXC_STA, TXC_PBF, TXC_FIFO, TXC_FIFO_OK = TXC_FIFO + 1,
+       TXC_FIFO_ACK, TXC_FIFO_ACK_OK, TXC_FIFO_LAST, TXC_N };
+static struct {
+    uint8_t put, start, free, open, waited;     /* ring positions (buffer = position % TXQ): [free, start) the open
+                                                 * transfer, [start, put) queued, put the frame being built */
+    uint32_t t0, ms0, c[TXC_N];
+} txq;
 
 static int due(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
-static uint8_t *frame(void) { return (uint8_t *)wz_wifi_tx_dma + FM1_WIFI_TX_HDR; }
+static uint8_t *frame(void) { return (uint8_t *)wz_wifi_tx_dma[txq.put % TXQ] + FM1_WIFI_TX_HDR; }
+/* 1 if no transfer is open: an open one is checked and, once done (or abandoned), its buffer freed */
+static int tx_idle(void)
+{
+    if (!txq.open) return 1;
+    if (fm1_wifi_tx_done()) {
+        uint32_t us = (fm1_ticks() - txq.t0) / 24u;
+        ++txq.c[TXC_DONE];
+        if (us > txq.c[TXC_US_MAX]) txq.c[TXC_US_MAX] = us;
+        if (!txq.c[TXC_US_MIN] || us < txq.c[TXC_US_MIN]) txq.c[TXC_US_MIN] = us ? us : 1u;
+    } else if (core_ms() - txq.ms0 >= TX_GIVE_UP_MS) {
+        fm1_wifi_tx_abort();
+        ++txq.c[TXC_ABANDONED];
+    } else return 0;
+    txq.open = 0;
+    txq.free = txq.start;
+    return 1;
+}
+static void tx_pump(void)
+{
+    while (tx_idle() && txq.start != txq.put) {
+        const uint32_t *b = wz_wifi_tx_dma[txq.start % TXQ];
+        if (!fm1_wifi_tx_room(b)) {
+            if (!txq.waited) {
+                txq.waited = 1;
+                ++txq.c[TXC_WAITED];
+                txq.c[TXC_PCNT] = fm1_wifi_mac_rd(FM1_WIFI_TXRXQ_PCNT);
+                txq.c[TXC_STA] = fm1_wifi_mac_rd(FM1_WIFI_TXRXQ_STA);
+                txq.c[TXC_PBF] = fm1_wifi_mac_rd(FM1_WIFI_PBF_DBG);
+            }
+            return;
+        }
+        if (fm1_wifi_tx_done_bit()) ++txq.c[TXC_STALE];   /* (fm1_wifi_tx_start clears it first) */
+        txq.waited = 0;
+        fm1_wifi_tx_start(b);
+        ++txq.start;
+        ++txq.c[TXC_STARTED];
+        txq.open = 1;
+        txq.t0 = fm1_ticks();
+        txq.ms0 = core_ms();
+        for (unsigned i = 0; i < TX_SPIN_POLLS && fm1_ticks() - txq.t0 < TX_SPIN_US * 24u; ++i)
+            if (fm1_wifi_tx_done_bit()) break;
+    }
+}
+static void tx_cost(uint32_t t0)
+{
+    uint32_t us = (fm1_ticks() - t0) / 24u;
+    if (us > txq.c[TXC_COST_US]) txq.c[TXC_COST_US] = us;
+}
+/* 1 (counted) if the queue cannot take another frame now */
+static int tx_full(void)
+{
+    tx_pump();
+    if ((uint8_t)(txq.put - txq.free) < TXQ - 1) return 0;
+    ++txq.c[TXC_BUSY];
+    return 1;
+}
+/* The frame built at frame(), queued: 1, or 0 if refused. It goes out in order; nothing writes it again before
+ * its transfer completed. */
 static int transmit(unsigned len, unsigned slot, int ack)
 {
-    if (!len || len > TX_MAX) return 0;
-    fm1_wifi_tx_prepare(wz_wifi_tx_dma, len, slot, ack);
-    return fm1_wifi_tx(wz_wifi_tx_dma) == 0;
+    uint32_t t0 = fm1_ticks();
+    unsigned depth;
+    if (!len || len > TX_MAX || tx_full()) return 0;
+    fm1_wifi_tx_prepare(wz_wifi_tx_dma[txq.put % TXQ], len, slot, ack);
+    ++txq.put;
+    ++txq.c[TXC_QUEUED];
+    depth = (uint8_t)(txq.put - txq.free);
+    if (depth > txq.c[TXC_QMAX]) txq.c[TXC_QMAX] = depth;
+    tx_pump();
+    tx_cost(t0);
+    return 1;
+}
+/* Each service pass (radio up): finish and start transfers, and drain the MAC's TX status FIFO. */
+static void tx_service(void)
+{
+    uint32_t t0 = fm1_ticks();
+    tx_pump();
+    for (unsigned i = 0; i < 16; ++i) {
+        uint32_t v = fm1_wifi_mac_rd(FM1_WIFI_TX_STA_FIFO);
+        if (!(v & 1)) break;
+        ++txq.c[TXC_FIFO];
+        txq.c[TXC_FIFO_OK] += v >> 5 & 1;
+        txq.c[TXC_FIFO_ACK] += v >> 7 & 1;
+        txq.c[TXC_FIFO_ACK_OK] += v >> 5 & v >> 7 & 1;
+        txq.c[TXC_FIFO_LAST] = v;
+    }
+    tx_cost(t0);
 }
 #ifndef WZ_WIFI_TEST
 static void random_bytes(uint8_t *p, uint8_t n)
@@ -92,6 +199,7 @@ static int prepare(int enabled, int host, uint32_t now)
 {
     int next = enabled ? (host ? HOST : JOIN) : OFF;
     uint8_t code[8];
+    if (radio_up) tx_service();
     if (sas_reset) {
         sas_reset = 0;
         if (role) change_role(OFF, now);
@@ -116,12 +224,12 @@ static int prepare(int enabled, int host, uint32_t now)
 
 int wz_wifi_send(const uint8_t *p, uint32_t n)
 {
-    if (!wz_wifi_ready() || !p || !n || n > 20) return 0;
+    if (!wz_wifi_ready() || !p || !n || n > 20 || tx_full()) return 0;   /* (full: refused before sealing) */
     return link_send(1, p, n, 0, 0);
 }
 int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
 {
-    if (!wz_wifi_ready() || !size || size > WZ_FILE_BYTES) return 0;
+    if (!wz_wifi_ready() || !size || size > WZ_FILE_BYTES || tx_full()) return 0;
     return link_send(3, header, 8, data, size);
 }
 int wz_wifi_peer(uint8_t id[7])

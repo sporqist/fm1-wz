@@ -19,7 +19,7 @@ WR = C.CFUNCTYPE(None, C.c_uint, C.c_uint)
 def diag(radio, arg=b""):
     out = (C.c_uint8 * 700)()
     n = radio.lib.wz_link_diag(out, len(out), arg, len(arg))
-    assert n == 316 + 8 * 36 + 2 + 24, n
+    assert n == 316 + 8 * 36 + 2 + 68, n
     body = bytes(out[:n])
     # the answer as editor.c frames it, through the script's own parser
     sysex = linkdiag.frame(linkdiag.CMD, body)
@@ -115,6 +115,12 @@ def main():
         verdict = dict(linkdiag.phones_rows(p1, p0))
         assert "+86/s" in verdict["packets pulled"] and "SINK/RADIO" in verdict["phones hint"], verdict
         assert "CPU: audio render" in verdict["phones hint"], verdict
+        # the reset section editor.c appends after it (ed_diag_reset): a watchdog restart and its record
+        words = [4, 0, 9, 7, 3, 1, 5000, 9, 2, 0, 0x2012345, 4990, 0x4D]
+        r = linkdiag.decode(raw(h) + bytes([ord("R"), 4 * len(words)]) + struct.pack(f"<{len(words)}I", *words))
+        assert r["reset"]["wdt_pc"] == 0x2012345 and r["reset"]["boots"] == 9
+        rows = dict(linkdiag.rows(r, None))
+        assert "WATCHDOG" in rows["last reset"] and "pc 0x2012345" in rows["watchdog record"], rows
         if "-v" in sys.argv:
             print(text)
     print("Raw link diagnostics passed")

@@ -24,6 +24,10 @@
 #define FM1_WIFI_SKEY(i) (0x6C00u + 32u * (i))
 #define FM1_WIFI_SKEY_MODE 0x7000u
 #define FM1_WIFI_CIPHER_CCMP 4u
+#define FM1_WIFI_TXRXQ_STA 0x0434u
+#define FM1_WIFI_TXRXQ_PCNT 0x0438u
+#define FM1_WIFI_PBF_DBG 0x043Cu
+#define FM1_WIFI_TX_STA_FIFO 0x1718u
 
 static void (*fm1_fake_mac_wr)(uint32_t r, uint32_t v);
 static int (*fm1_fake_tx)(const uint8_t *frame, uint32_t len, uint32_t wcid, uint32_t ack);
@@ -62,7 +66,19 @@ static inline void fm1_wifi_tx_prepare(uint32_t *buf, uint32_t mpdu_len, uint32_
  * frame's TXWI word 0, fm1_fake_n_fast the frames sent faster */
 static uint32_t fm1_fake_ok, fm1_fake_rty, fm1_fake_fail, fm1_fake_rx_over, fm1_fake_retry_pct, fm1_fake_lost_pct, fm1_fake_n;
 static uint32_t fm1_fake_lost_fast_pct, fm1_fake_w0 = FM1_WIFI_RATE_CCK1, fm1_fake_n_fast;
-static inline int fm1_wifi_tx(uint32_t *buf)
+/* TX_STA_FIFO: one entry a frame the MAC finished (bit 0 valid, 5 success, 7 ACK required), 16 deep as Ralink's; a
+ * full FIFO drops the entry (fm1_fake_fifo_lost) */
+static uint32_t fm1_fake_fifo[16], fm1_fake_fifo_r, fm1_fake_fifo_w, fm1_fake_fifo_lost;
+static inline void fm1_fake_status(uint32_t ack, uint32_t ok)
+{
+    if (fm1_fake_fifo_w - fm1_fake_fifo_r >= 16u) {
+        fm1_fake_fifo_lost++;
+        return;
+    }
+    fm1_fake_fifo[fm1_fake_fifo_w++ % 16u] = 1u | (ok ? 1u << 5 : 0u) | (ack ? 1u << 7 : 0u);
+}
+/* one frame on the air, as the MAC finishes it */
+static inline int fm1_fake_air(const uint32_t *buf)
 {
     uint32_t len = buf[3] >> 16 & 0xFFFu, k, lost = fm1_fake_lost_pct + (buf[2] == FM1_WIFI_RATE_CCK1 ? 0u : fm1_fake_lost_fast_pct);
     fm1_fake_w0 = buf[2];
@@ -71,6 +87,7 @@ static inline int fm1_wifi_tx(uint32_t *buf)
         k = fm1_fake_n++ % 100u;
         if ((k + 1u) * lost / 100u != k * lost / 100u) {
             fm1_fake_fail++;
+            fm1_fake_status(1, 0);
             return 0;                             /* (sent; the retries used up, nobody heard it) */
         }
         if ((k + 1u) * fm1_fake_retry_pct / 100u != k * fm1_fake_retry_pct / 100u)
@@ -80,7 +97,59 @@ static inline int fm1_wifi_tx(uint32_t *buf)
     } else {
         fm1_fake_ok++;
     }
+    fm1_fake_status(buf[3] & 1u, 1);
     return fm1_fake_tx ? fm1_fake_tx((const uint8_t *)buf + FM1_WIFI_TX_HDR, len, buf[3] >> 8 & 0xFFu, buf[3] & 1u) : 0;
+}
+static inline int fm1_wifi_tx(uint32_t *buf) { return fm1_fake_air(buf); }   /* (the blocking call: at once) */
+/* The TX DMA and a MAC that keeps a frame's buffer: fm1_wifi_tx_start hands buf over and keeps a copy; the MAC reads
+ * buf when the transfer completes, fm1_fake_hold_ms on fm1_fake_clock after the start (at the first poll without a
+ * clock or hold), and fm1_fake_altered counts every transfer whose bytes changed after the hand-off (the frame then
+ * goes out as the MAC read it, as on the FM-1). fm1_fake_overlap counts starts while a transfer was open,
+ * fm1_fake_full_starts starts while fm1_fake_room was 0 (the packet buffer full: fm1_wifi_tx_room says no).
+ * fm1_fake_stuck: the open transfer never completes. fm1_fake_polls: done-bit reads. */
+static uint32_t (*fm1_fake_clock)(void);
+static uint32_t fm1_fake_hold_ms, fm1_fake_room = 1, fm1_fake_stuck, fm1_fake_altered, fm1_fake_overlap;
+static uint32_t fm1_fake_full_starts, fm1_fake_starts, fm1_fake_completed, fm1_fake_aborted, fm1_fake_polls;
+static const uint32_t *fm1_fake_dma;
+static uint32_t fm1_fake_dma_at, fm1_fake_copy[(FM1_WIFI_TX_HDR + 2400u) / 4u];
+static inline int fm1_wifi_tx_room(const uint32_t *buf) { (void)buf; return fm1_fake_room != 0u; }
+static inline int fm1_wifi_tx_done_bit(void)
+{
+    return fm1_fake_dma && !fm1_fake_stuck &&
+           !(fm1_fake_clock && fm1_fake_clock() - fm1_fake_dma_at < fm1_fake_hold_ms);
+}
+static inline void fm1_wifi_tx_start(const uint32_t *buf)
+{
+    uint32_t n = buf[0] + 4u;
+    if (fm1_fake_dma)
+        fm1_fake_overlap++;
+    if (!fm1_fake_room)
+        fm1_fake_full_starts++;
+    fm1_fake_starts++;
+    fm1_fake_dma = buf;
+    fm1_fake_dma_at = fm1_fake_clock ? fm1_fake_clock() : 0u;
+    memcpy(fm1_fake_copy, buf, n < sizeof fm1_fake_copy ? n : sizeof fm1_fake_copy);
+}
+static inline int fm1_wifi_tx_done(void)
+{
+    const uint32_t *buf = fm1_fake_dma;
+    uint32_t n;
+    fm1_fake_polls++;
+    if (!buf || fm1_fake_stuck || (fm1_fake_clock && fm1_fake_clock() - fm1_fake_dma_at < fm1_fake_hold_ms))
+        return 0;
+    n = buf[0] + 4u;
+    if (memcmp(fm1_fake_copy, buf, n < sizeof fm1_fake_copy ? n : sizeof fm1_fake_copy))
+        fm1_fake_altered++;
+    fm1_fake_dma = 0;
+    fm1_fake_completed++;
+    fm1_fake_air(buf);
+    return 1;
+}
+static inline void fm1_wifi_tx_abort(void)
+{
+    if (fm1_fake_dma)
+        fm1_fake_aborted++;
+    fm1_fake_dma = 0;
 }
 static inline uint32_t fm1_wifi_rx_mpdu_len(const uint8_t *f) { return (uint32_t)(f[2] | f[3] << 8) & 0xFFFu; }
 static inline int32_t fm1_wifi_rx_rssi(const uint8_t *f) { return (int8_t)f[8]; }
@@ -100,6 +169,8 @@ static inline uint32_t fm1_wifi_mac_rd(uint32_t r)
         uint32_t ok = fm1_fake_take(&fm1_fake_ok);
         return ok | fm1_fake_take(&fm1_fake_rty) << 16;
     }
+    if (r == 0x1718u)                             /* TX_STA_FIFO: one entry per read */
+        return fm1_fake_fifo_r == fm1_fake_fifo_w ? 0u : fm1_fake_fifo[fm1_fake_fifo_r++ % 16u];
     return 0;
 }
 static inline void fm1_wifi_mac_wr(uint32_t r, uint32_t v)
