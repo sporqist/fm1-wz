@@ -122,6 +122,8 @@ Flash binds the Wi-Fi edition and the pool binds Classic. The 1 MiB chip has no 
 
 Implementations and exact sound may change; features may not be silently removed (owner decision, 8 December 2026).
 
+**After the 8 December merges** (`c35cf7a`, vendor compiler): the raw link freed 8,848 bytes and the trim 1,112 bytes in the Wi-Fi app, which now has 10,428 bytes free. Classic has 3,452 bytes of flash, 1,124 bytes of static RAM and 196 bytes of pool. The trim saved little because LTO had already dropped most unused vendor code. Replacing the stacks measured 78,076 bytes and moves to Stage 2. Under the feature freeze, this headroom is reserved for hardware fixes.
+
 ## Measurement targets
 
 These are engineering goals to validate on hardware. Publish failures and measured limits alongside successes. Use the same project, tempo and routing on both builds. Keep an idle reference and a busy eight-track set with effects, moving scopes and two active headsets.
