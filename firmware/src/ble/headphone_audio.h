@@ -54,6 +54,7 @@ extern volatile struct wz_wdt_record wz_wdt;
 enum { WZ_BT_CORE, WZ_BT_SBC, WZ_BT_TASKS, WZ_BT_HEADPHONES, WZ_BT_LINK };
 #define WZ_BT_MARK(value) (wz_wdt.op = (value))
 unsigned ble_watchdog_task(void);
+void ble_fault_record(uint32_t w[4]); /* the BT libraries' last fault and heap (ble.c), for the diagnostics reply */
 #else
 #define WZ_BT_MARK(value) ((void)0)
 #endif

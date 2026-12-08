@@ -59,7 +59,7 @@ static uint32_t ed_diag_phones(uint8_t *o)
  * power-on, 2 watchdog, 6 soft), RST_SRC (bit 5 soft), the boot count, the main loop's breadcrumbs as the reset left
  * them (stage, page, home, UI frames: felucca_dbg prev_*), and the watchdog record (audio.c wz_wdt: the boot that
  * captured it, the radio step it was in, the BT task, the interrupted PC and its UI frame; 0 when none). */
-enum { ED_RESET_N = 13 };
+enum { ED_RESET_N = 17 };
 static uint32_t ed_diag_reset(uint8_t *o)
 {
     uint32_t w[ED_RESET_N] = {felucca_dbg.prev_rst, fm1_boot.rst_src, felucca_dbg.boots, felucca_dbg.prev_stage,
@@ -73,6 +73,9 @@ static uint32_t ed_diag_reset(uint8_t *o)
     w[11] = wz_wdt.saved_frame;
 #endif
     w[12] = fm1_boot.wdt_con;
+#if defined(__PI32V2__) && FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    ble_fault_record(w + 13);                      /* a BT library assert or reset request reboots "soft" (ble_port.c) */
+#endif
     o[0] = 'R';
     o[1] = (uint8_t)(4u * ED_RESET_N);
     for (i = 0; i < 4u * ED_RESET_N; i++)

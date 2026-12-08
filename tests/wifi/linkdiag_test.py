@@ -116,17 +116,22 @@ def main():
         assert "+86/s" in verdict["packets pulled"] and "SINK/RADIO" in verdict["phones hint"], verdict
         assert "CPU: audio render" in verdict["phones hint"], verdict
         # the reset section editor.c appends after it (ed_diag_reset): a watchdog restart and its record
-        words = [4, 0, 9, 7, 3, 1, 5000, 9, 2, 0, 0x2012345, 4990, 0x4D]
+        words = [4, 0, 9, 7, 3, 1, 5000, 9, 2, 0, 0x2012345, 4990, 0x4D, 1 | 5 << 8 | 3 << 16 | 4 << 24, 0x2034567,
+                 19400 | 2 << 16, 12000]
         r = linkdiag.decode(raw(h) + bytes([ord("R"), 4 * len(words)]) + struct.pack(f"<{len(words)}I", *words))
         assert r["reset"]["wdt_pc"] == 0x2012345 and r["reset"]["boots"] == 9
         rows = dict(linkdiag.rows(r, None))
         assert "WATCHDOG" in rows["last reset"] and "pc 0x2012345" in rows["watchdog record"], rows
+        assert rows["BT library fault"] == ("library assert in task 5 at pc 0x2034567 (the previous run); heap then "
+                                            "19400 B, 2 refused") and rows["BT heap high / refused"].startswith("12000 B / 0")
+        old = linkdiag.decode(raw(h) + bytes([ord("R"), 4 * 13]) + struct.pack("<13I", *words[:13]))   # (an older build)
+        assert "BT library fault" not in dict(linkdiag.rows(old, None))
         # without the 'R' section the table says so instead of leaving the rows out
         assert dict(linkdiag.rows(p1, p0))["last reset"] == "reset record missing"
         assert "reset record missing" in linkdiag.table([type("U", (), {"name": "host", "prev": None})()], {"host": p1})
         # the reply's whole length as editor.c sizes it (ed_diag: WZ_LINK_DIAG_BYTES, then 'H', then 'R')
         full = raw(h) + phones(hp_now=1) + bytes([ord("R"), 4 * len(words)]) + struct.pack(f"<{len(words)}I", *words)
-        assert len(raw(h)) == 678 and len(full) == 678 + 2 + 4 * len(names) + 16 + 2 + 4 * 13, len(full)
+        assert len(raw(h)) == 678 and len(full) == 678 + 2 + 4 * len(names) + 16 + 2 + 4 * 17, len(full)
         d = linkdiag.decode(full)
         assert "tx_stale_done" in d and "phones" in d and d["reset"]["boots"] == 9, sorted(d)
         if "-v" in sys.argv:

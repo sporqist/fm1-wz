@@ -100,6 +100,24 @@ static volatile uint32_t media_radio_max_ms __attribute__((section(".pool")));
 unsigned hp_radio_peak(void) { return media_radio_max_ms; }
 #endif
 unsigned ble_watchdog_task(void) { return ble_diag.task; }
+/* The BT libraries' last fault (ble_port.c ble_fatal: 1 an assert, 2 a reset request, 3 a task's stack overflow; kept
+ * over its reboot in .noinit), for the diagnostics reply's reset record (ed_diag.c): w[0] the fault | its task << 8 |
+ * the radio start it came in << 16 (low byte) | this boot's radio starts << 24 (low byte), w[1] the SDK return PC at
+ * the fault, w[2] the heap's high-water | refused requests << 16 as they were at the fault, w[3] the same for this
+ * run so far. Zero before the first radio start. */
+void ble_fault_record(uint32_t w[4])
+{
+    w[0] = w[1] = w[2] = w[3] = 0;
+    if (ble_diag.magic != BLE_DIAG_MAGIC) return;
+    uint32_t fails = ble_diag.alloc_fails > 0xFFFFu ? 0xFFFFu : ble_diag.alloc_fails, now = ble_os_alloc_fails();
+    w[0] = (ble_diag.fatal & 0xFFu) | (ble_diag.starts & 0xFFu) << 24;
+#if BLE_RETAIN_FATAL
+    w[0] |= (ble_diag.fatal_task & 0xFFu) << 8 | (ble_diag.fatal_start & 0xFFu) << 16;
+    w[1] = ble_diag.fatal_return_pc;
+#endif
+    w[2] = (ble_diag.heap_high & 0xFFFFu) | fails << 16;
+    w[3] = (ble_os_heap_high() & 0xFFFFu) | (now > 0xFFFFu ? 0xFFFFu : now) << 16;
+}
 
 static void ble_media_encode(uint32_t now)
 {

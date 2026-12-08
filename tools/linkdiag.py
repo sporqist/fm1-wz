@@ -114,7 +114,10 @@ XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max",
            # relinkfix builds: txq_cost_us_max leaves out the audio ISR's time; the wall clock's maximum
            "txq_wall_us_max")
 RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", "prev_frames", "wdt_boot",
-         "wdt_op", "wdt_task", "wdt_pc", "wdt_frame", "wdt_con")
+         "wdt_op", "wdt_task", "wdt_pc", "wdt_frame", "wdt_con",
+         # since 2026-12-08 (ble.c ble_fault_record): the BT libraries' last fault, kept over its reboot, and the heap
+         "bt_fault", "bt_fault_pc", "bt_heap_fault", "bt_heap_now")
+BT_FAULTS = {0: "none", 1: "library assert", 2: "library reset request", 3: "task stack overflow"}
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
 SAS = {0: "OFF", 1: "SEARCH", 2: "LINK", 3: "CHECK", 4: "WAIT", 5: "DONE", 6: "FAIL"}
@@ -320,6 +323,15 @@ def rows(d, prev):
                                       f"frames {r['prev_frames']}"),
                 ("watchdog record", f"boot {r['wdt_boot']} op {r['wdt_op']} task {r['wdt_task']} pc {r['wdt_pc']:#x} "
                                     f"frame {r['wdt_frame']}" if r["wdt_boot"] else "none")]
+        if "bt_heap_now" in r:
+            f, now = r["bt_fault"], r["bt_heap_now"]
+            fault = BT_FAULTS.get(f & 0xFF, f"code {f & 0xFF}")
+            if f & 0xFF:
+                last = "the previous run" if (f >> 16 & 0xFF) != (f >> 24 & 0xFF) else "this run"
+                fault += (f" in task {f >> 8 & 0xFF} at pc {r['bt_fault_pc']:#x} ({last}); heap then "
+                          f"{r['bt_heap_fault'] & 0xFFFF} B, {r['bt_heap_fault'] >> 16} refused")
+            out += [("BT library fault", fault),
+                    ("BT heap high / refused", f"{now & 0xFFFF} B / {now >> 16} (this run)")]
     else:
         # (editor.c appends it to every reply since 2026-12-08; an older diagnostics build left it out once the
         # headphone section had grown)

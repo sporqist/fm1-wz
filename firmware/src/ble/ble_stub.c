@@ -31,6 +31,7 @@ uint32_t ble_ui_role_now(void) { return 0; }
 int ble_fml_peer(uint8_t id[7]) { (void)id; return 0; }
 #include "headphone_audio.h"
 unsigned ble_watchdog_task(void) { return 0; }
+void ble_fault_record(uint32_t w[4]) { w[0] = w[1] = w[2] = w[3] = 0; }
 #include "headphone_radio.h"
 unsigned headphone_audio_active(void) { return 0; }
 unsigned headphone_audio_packets(void) { return 0; }
