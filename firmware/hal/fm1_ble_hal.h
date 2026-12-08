@@ -22,6 +22,22 @@
  * speaker in hardware. Preserve the boot firmware's pin configuration. */
 static inline int fm1_audio_jack_in(void) { return !(FM1_PR(FM1_PB, FM1_IN) & (1u << 5)); }
 
+/* Test builds only (WZ_FORCE_LDO13, 2026-12-08): the boot stage of some units powers the 1.3 V rail from the DC-DC
+ * converter (P3_ANA_CON0 bit 3, LDO bit 2 off), others from the LDO. Move it to the LDO at the same voltage: LDO on
+ * first, then the DC-DC off (vendor p33.h LDO13_EN / DCDC13_EN). Interrupts off; not kept over a power cycle. */
+static inline void fm1_ldo13_force(void)
+{
+    uint8_t c0 = fm1_p33_read(0x00u);
+    volatile uint32_t d;
+    fm1_p33_write(0x00u, (uint8_t)(c0 | 0x04u));
+    for (d = 0; d < 20000u; d++)
+        ;
+    fm1_p33_write(0x00u, (uint8_t)((c0 | 0x04u) & ~0x08u));
+}
+
+/* diagnostics (lcd.c lcd_vecscan): one entry of the interrupt vector table as it is now */
+static inline uint32_t fm1_vec_read(uint32_t n) { return FM1_VEC[n & 127u]; }
+
 static inline uint32_t fm1_interrupted_pc(void)
 {
     uint32_t pc;

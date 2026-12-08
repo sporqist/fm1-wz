@@ -183,6 +183,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         if not 0 <= level <= 11:
             raise SystemExit("WZ_HP_TXPWR must be 0..11")
         flags.append(f"-DHP_BT_TX_LEVEL={level}")
+    if os.environ.get("WZ_FORCE_LDO13", "0") != "0":   # test builds: the 1.3 V rail on the LDO (fm1_ble_hal.h)
+        flags.append("-DWZ_FORCE_LDO13=1")
     if os.environ.get("WZ_HP_SBC"):             # encoded ring bytes, a power of two (headphone_audio.c HP_SBC_BYTES)
         flags.append(f"-DHP_SBC_BYTES={int(os.environ['WZ_HP_SBC'])}")
     commands = []

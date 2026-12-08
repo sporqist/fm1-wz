@@ -62,8 +62,37 @@ static void lcd_window(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
 
 static uint16_t lcd_fillbuf[240];
 
+#if WZ_LINK_DIAG
+#include "fm1_ble_hal.h"
+/* Diagnostics builds: main.c fm1_fault's red screen starts with this exact fill, right after an exception
+ * (main.c and the HAL are frozen update-path sources, so the vector table is looked at here): how many entries point
+ * outside code (XIP 0x02xxxxxx, RAM code 0x01C0xxxx), the first such one (index + 1) with its value and neighbours,
+ * and the exception count it belongs to (fm1_crash.count; ed_diag.c reads it). */
+static struct { uint32_t count, bad, first, val, prev, next; } lcd_vecscan __attribute__((section(".noinit")));
+static void lcd_vecscan_take(void)
+{
+    uint32_t i;
+    lcd_vecscan.bad = lcd_vecscan.first = lcd_vecscan.val = lcd_vecscan.prev = lcd_vecscan.next = 0;
+    for (i = 0; i < 128u; i++) {
+        uint32_t v = fm1_vec_read(i);
+        if (v >> 24 == 2u || v >> 16 == 0x01C0u)
+            continue;
+        if (!lcd_vecscan.bad++) {
+            lcd_vecscan.first = i + 1u;
+            lcd_vecscan.val = v;
+            lcd_vecscan.prev = i ? fm1_vec_read(i - 1u) : 0;
+            lcd_vecscan.next = i < 127u ? fm1_vec_read(i + 1u) : 0;
+        }
+    }
+    lcd_vecscan.count = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.count : 0;
+}
+#endif
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
 {
+#if WZ_LINK_DIAG
+    if (!x && !y && w == 240u && h == 240u && c == (uint16_t)(((160u >> 3) << 11)))
+        lcd_vecscan_take();
+#endif
     uint32_t i, n, k, sw = (uint16_t)((c >> 8) | (c << 8));
     if (!w || !h || x >= 240u || y >= 240u)
         return;

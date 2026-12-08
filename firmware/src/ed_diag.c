@@ -59,7 +59,11 @@ static uint32_t ed_diag_phones(uint8_t *o)
  * power-on, 2 watchdog, 6 soft), RST_SRC (bit 5 soft), the boot count, the main loop's breadcrumbs as the reset left
  * them (stage, page, home, UI frames: felucca_dbg prev_*), and the watchdog record (audio.c wz_wdt: the boot that
  * captured it, the radio step it was in, the BT task, the interrupted PC and its UI frame; 0 when none). */
-enum { ED_RESET_N = 17 };
+/* ... then the CPU exception record (fm1_irq.h fm1_crash, .noinit: fm1_fault_c fills it, main.c fm1_fault shows it
+ * red for 4 s and reboots "soft"; the console was its only reader): count, vector, PC, RETS, EMU_MSG, DBG_MSG, SP,
+ * uptime at the fault, the last four branch-trace PCs; all 0 when no exception was ever recorded. */
+enum { ED_RESET_N = 39 };
+/* (lcd.c lcd_vecscan: the vector table as the last exception found it) */
 static uint32_t ed_diag_reset(uint8_t *o)
 {
     uint32_t w[ED_RESET_N] = {felucca_dbg.prev_rst, fm1_boot.rst_src, felucca_dbg.boots, felucca_dbg.prev_stage,
@@ -76,6 +80,36 @@ static uint32_t ed_diag_reset(uint8_t *o)
 #if defined(__PI32V2__) && FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
     ble_fault_record(w + 13);                      /* a BT library assert or reset request reboots "soft" (ble_port.c) */
 #endif
+#ifdef FM1_CRASH_MAGIC
+    if (fm1_crash.magic == FM1_CRASH_MAGIC) {
+        w[17] = fm1_crash.count;
+        w[18] = fm1_crash.vec;
+        w[19] = fm1_crash.pc;
+        w[20] = fm1_crash.rets;
+        w[21] = fm1_crash.emu;
+        w[22] = fm1_crash.dbg;
+        w[23] = fm1_crash.sp;
+        w[24] = fm1_crash.uptime_ms;
+        for (i = 0; i < 4u; i++)
+            w[25 + i] = fm1_crash.etm[i];
+        w[29] = fm1_crash.psr << 16 | (fm1_crash.icfg & 0xFFFFu);
+        if (lcd_vecscan.count == fm1_crash.count) {
+            w[30] = lcd_vecscan.bad;
+            w[31] = lcd_vecscan.first;
+            w[32] = lcd_vecscan.val;
+            w[33] = lcd_vecscan.prev;
+            w[34] = lcd_vecscan.next;
+        }
+        w[35] = lcd_vecscan.count;
+    }
+#endif
+    {   /* the analog supply settings now (P33 P3_ANA_CON0..9, then P3_VLVD_CON 0x11; vendor p33.h): bytes, low first */
+        uint32_t k;
+        fm1_irq_off();
+        for (k = 0; k < 11u; k++)
+            w[36 + k / 4u] |= (uint32_t)fm1_p33_read(k < 10u ? k : 0x11u) << 8u * (k % 4u);
+        fm1_irq_on();
+    }
     o[0] = 'R';
     o[1] = (uint8_t)(4u * ED_RESET_N);
     for (i = 0; i < 4u * ED_RESET_N; i++)

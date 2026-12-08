@@ -116,7 +116,12 @@ XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max",
 RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", "prev_frames", "wdt_boot",
          "wdt_op", "wdt_task", "wdt_pc", "wdt_frame", "wdt_con",
          # since 2026-12-08 (ble.c ble_fault_record): the BT libraries' last fault, kept over its reboot, and the heap
-         "bt_fault", "bt_fault_pc", "bt_heap_fault", "bt_heap_now")
+         "bt_fault", "bt_fault_pc", "bt_heap_fault", "bt_heap_now",
+         # (ed_diag.c, crash record): the last CPU exception, kept over its reboot (fm1_irq.h fm1_crash)
+         "cpu_count", "cpu_vec", "cpu_pc", "cpu_rets", "cpu_emu", "cpu_dbg", "cpu_sp", "cpu_uptime_ms",
+         "cpu_etm0", "cpu_etm1", "cpu_etm2", "cpu_etm3",
+         "cpu_psr_icfg",
+         "vec_bad", "vec_first", "vec_val", "vec_prev", "vec_next", "vec_count", "ana0", "ana1", "ana2")
 BT_FAULTS = {0: "none", 1: "library assert", 2: "library reset request", 3: "task stack overflow"}
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
@@ -332,6 +337,21 @@ def rows(d, prev):
                           f"{r['bt_heap_fault'] & 0xFFFF} B, {r['bt_heap_fault'] >> 16} refused")
             out += [("BT library fault", fault),
                     ("BT heap high / refused", f"{now & 0xFFFF} B / {now >> 16} (this run)")]
+        if "ana2" in r:
+            a = [(r["ana" + str(k // 4)] >> 8 * (k % 4)) & 0xFF for k in range(11)]
+            out += [("P33 ANA_CON0..9 / VLVD", " ".join(f"{v:02x}" for v in a[:10]) + f" / {a[10]:02x}  "
+                     f"(SYSVDD sel {a[9] & 15} = {0.93 + 0.03 * (a[9] & 15):.2f} V, VDC14 sel {a[6] & 7} = "
+                     f"{1.25 + 0.05 * (a[6] & 7):.2f} V, VDDIOM sel {a[5] & 7} = {2.8 + 0.1 * (a[5] & 7):.1f} V)")]
+        if "cpu_etm3" in r:
+            out += [("CPU exception", "none recorded" if not r["cpu_count"] else
+                     f"#{r['cpu_count']} vec {r['cpu_vec']} pc {r['cpu_pc']:#x} rets {r['cpu_rets']:#x} "
+                     f"emu {r['cpu_emu']:#x} dbg {r['cpu_dbg']:#x} sp {r['cpu_sp']:#x} at {r['cpu_uptime_ms']} ms; "
+                     f"trace {r['cpu_etm0']:#x} {r['cpu_etm1']:#x} {r['cpu_etm2']:#x} {r['cpu_etm3']:#x}")]
+            if "vec_next" in r and r["cpu_count"]:
+                out += [("CPU vector table", ("all entries point at code" if not r["vec_bad"] else
+                         f"{r['vec_bad']} bad; first VEC[{r['vec_first'] - 1}] = {r['vec_val']:#010x} "
+                         f"(neighbours {r['vec_prev']:#010x} {r['vec_next']:#010x})") +
+                         f" (scan of exception #{r.get('vec_count', '?')})" + f"; psr {r['cpu_psr_icfg'] >> 16:#x} icfg {r['cpu_psr_icfg'] & 0xFFFF:#x}")]
     else:
         # (editor.c appends it to every reply since 2026-12-08; an older diagnostics build left it out once the
         # headphone section had grown)
