@@ -769,6 +769,7 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
 #ifndef HP_EXTRA_START
 #define HP_EXTRA_START 0
 #endif
+#include "remote_panel.c"          /* command 0x13: the remote panel (injected input, screen text) */
 static uint8_t ed_diag[7 + 832] __attribute__((section(".pool"))), ed_diag_wire[2 + 960] __attribute__((section(".pool")));
 /* After the link's body, the headphone stream's counters, the console's `phones stats`
  * (docs/experiments/headphone-queues.md): 'H', the length, then little-endian u32s: now (ms), the HP_COUNT
@@ -818,19 +819,24 @@ static int ed_link_diag(const uint8_t *p, uint32_t n)
     if (n < 8u || n > 20u || !ed_ota_frame(p, n))
         return 0;
     d = ota_unpack7(p, n, q, sizeof q);
-    if (d < 7u || d > sizeof q || q[1] != 0x59u || q[2] != 0x12u || ota_rd24(q + 3) + 7u != d)
+    if (d < 7u || d > sizeof q || q[1] != 0x59u || (q[2] != 0x12u && q[2] != 0x13u) || ota_rd24(q + 3) + 7u != d)
         return 0;
     for (i = 6; i + 1u < d; i++)
         s += q[i];
     if ((uint8_t)~s != q[d - 1u])
         return 0;
     ota_frame_done();                      /* decoded: the slot is free while the reply goes out */
-    n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
-    if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
-        n += ed_diag_phones(ed_diag + 6 + n);
+    if (q[2] == 0x13u) {
+        const char *ack = rp_cmd(q + 6, d - 7u);
+        n = rp_reply(ed_diag + 6, RP_BODY, ack);
+    } else {
+        n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
+        if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
+            n += ed_diag_phones(ed_diag + 6 + n);
+    }
     ed_diag[0] = 0;
     ed_diag[1] = 0x59;
-    ed_diag[2] = 0x12;
+    ed_diag[2] = q[2];
     ed_diag[3] = (uint8_t)n;
     ed_diag[4] = (uint8_t)(n >> 8);
     ed_diag[5] = 0;
@@ -855,6 +861,9 @@ static void ed_service(void)
     if (ed.hush && now - ed.call_ms > ED_STALL_MS)
         ed.hush_ms = now;                  /* the main loop was held (an update session): silent from now */
     ed.call_ms = now;
+#if WZ_LINK_DIAG
+    rp_service();                          /* the remote panel: its taps end on time */
+#endif
     if (ed.hush && now - ed.hush_ms >= ED_SILENCE_MS)
         ed.hush = 0;
     if (usb.ota_req)

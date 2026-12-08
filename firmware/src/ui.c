@@ -185,6 +185,15 @@ static void ui_say(const char *a, const char *b)     /* transient message in the
 }
 
 static void ui_message(const char *s) { ui_say(s, ""); }
+#if WZ_LINK_DIAG
+/* the remote panel's screen readback (remote_panel.c): a list page hands what it draws */
+static void rp_list(const char *kind, const char *title, const char *status, const char *const *rows,
+                    const char *const *values, unsigned count, unsigned sel, const char *hint, unsigned top,
+                    unsigned shown);
+#define RP_LIST(...) rp_list(__VA_ARGS__)
+#else
+#define RP_LIST(...) ((void)0)
+#endif
 
 /* the web editor restores a project or the user presets (editor_backup.c ed_restoring: from BEGIN to COMMIT / ABORT /
  * the idle timeout / update traffic): the device's own PLAY, cue keys, LOAD, SAVE, PASTE, NAME and preset save /

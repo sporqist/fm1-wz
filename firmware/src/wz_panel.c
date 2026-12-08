@@ -12,6 +12,7 @@ static void wz_list(const char *title, const char *status, const char *const *ro
                     const char *const *values, unsigned count, unsigned sel, const char *hint)
 {
     unsigned top = sel > 6 ? sel - 6 : 0;
+    RP_LIST("LIST", title, status, rows, values, count, sel, hint, top, 7);
     /* Hash the strings themselves. Several labels point at buffers reused
      * on the next frame. A layout change may move the background seal. */
     static uint32_t prior[9], layout;

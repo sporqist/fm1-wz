@@ -135,6 +135,8 @@ The script prints the headphone rows with per-second deltas and a hint. **SINK/R
 
 The counters cost a few increments per frame in the main loop. Registers are read only when a query arrives and only while the link owns the MAC. Reading TX_STA_FIFO once a second drains it, which the release never does.
 
+**Remote panel.** The same build also takes keys and knob turns and answers with the screen as text (command 0x13): [`remote-panel.md`](remote-panel.md), [`tools/fm1_remote.py`](../../tools/fm1_remote.py).
+
 **Host script.** [`tools/linkdiag.py`](../../tools/linkdiag.py) polls every port named Hortator or WZ FM-1 once a second. It prints the units side by side with per-second rates and logs every answer as JSON lines. It uses python-rtmidi when installed, else winmm through ctypes. Run `python tools/linkdiag.py --list` to see the ports, `--ports "Hortator 0" "2 - Hortator 1"` to choose them, and `--filter 0x17F93` / `--filter 0x17F9F` / `--filter default` for the RX filter. [`tests/wifi/linkdiag_test.py`](../../tests/wifi/linkdiag_test.py) checks the framing and the counters on the simulated air.
 
 **Candidate causes, most likely first.** All are read from the code and Linux rt2800; none is measured yet. On the second run the host also showed CONNECTING / KEYS. The guest's unicast ping therefore reached the host, and the host's replies never made the guest connected. The host then timed out instead of reporting LOST, so its pings kept arriving with a one-byte payload. The MPDU length therefore excludes the FCS.

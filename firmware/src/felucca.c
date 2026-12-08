@@ -66,6 +66,9 @@
 #include "seq.c"
 #include "bench.c"           /* BENCH: the performance cases (console `bench`) */
 #include "audio.c"
+#if WZ_LINK_DIAG
+#include "remote_input.c"    /* WZ_LINK_DIAG=1: injected panel input, once a scan frame (enc_frame) */
+#endif
 #include "enc.c"           /* the knobs: upstream 1.1.5's decoder (#126) on the scan's frames (led_dim.c hook) */
 #include "panel.c"
 #include "pages.c"

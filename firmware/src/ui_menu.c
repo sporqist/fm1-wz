@@ -204,6 +204,22 @@ static const char *const USBAUD_NAME[UA_COUNT] = {"2 CH", "10 CH MIX", "10 CH FX
 #else
 #define USBAUD_SIG 0u
 #endif
+static const char *menu_value(uint32_t i)           /* a MENU row's value text, 0 if none */
+{
+    const char *v = 0;
+    if (menu_onoff(i))
+        v = i == MI_USB ? (*menu_onoff(i) ? "FIXED" : "MASTER") : i == MI_PERF ? (*menu_onoff(i) ? "PAGE" : "HOLD") :
+            *menu_onoff(i) ? "ON" : "OFF";
+#if USB10_BUILD
+    if (i == MI_USBAUD)
+        v = USBAUD_NAME[usbaud % UA_COUNT];
+#endif
+    if (i == MI_SPKEQ)
+        v = SPK_EQ[settings.lowcut % 3u];
+    if (i == MI_BACKLIGHT)              /* (item 9: upstream's LEDS levels) */
+        v = BL_NAME[backlight % BL_COUNT];
+    return v;
+}
 static void draw_menu(void)
 {
     static int16_t pk[8];                           /* ABOUT: the logo's peak dots */
@@ -225,6 +241,16 @@ static void draw_menu(void)
     if (ui.menu == 3u) {                            /* the Bluetooth page: its own drawing and signature */
         bt_page_draw();
         return;
+    }
+#endif
+#if WZ_LINK_DIAG
+    if (rp_in.armed && ui.menu == 1) {                 /* the remote panel's readback: every frame, drawn or not */
+        const char *rows[MI_COUNT], *values[MI_COUNT];
+        for (i = 0; i < MI_COUNT; i++) {
+            rows[i] = MI_NAME[i];
+            values[i] = menu_value(i);
+        }
+        RP_LIST("MENU", "MENU", "", rows, values, MI_COUNT, ui.menu_sel, "OCT+ OK  OCT- BACK  SEL MOVE", 0, MI_COUNT);
     }
 #endif
     if (!ui.force && sig == ui.menu_sig) {
@@ -276,18 +302,7 @@ static void draw_menu(void)
                     continue;
                 int32_t y = (int32_t)(MENU_Y0 + i * MENU_DY);
                 int sel = i == ui.menu_sel;
-                const char *v = 0;
-                if (menu_onoff(i))
-                    v = i == MI_USB ? (*menu_onoff(i) ? "FIXED" : "MASTER") : i == MI_PERF ? (*menu_onoff(i) ? "PAGE" : "HOLD") :
-                        *menu_onoff(i) ? "ON" : "OFF";
-#if USB10_BUILD
-                if (i == MI_USBAUD)
-                    v = USBAUD_NAME[usbaud % UA_COUNT];
-#endif
-                if (i == MI_SPKEQ)
-                    v = SPK_EQ[settings.lowcut % 3u];
-                if (i == MI_BACKLIGHT)              /* (item 9: upstream's LEDS levels) */
-                    v = BL_NAME[backlight % BL_COUNT];
+                const char *v = menu_value(i);
                 list_row(10, 225, y, MI_NAME[i], v, sel);
             }
             i = (uint32_t)cv_keycap(12, (int32_t)MENU_HY, "OCT+", "OK", C_INK);

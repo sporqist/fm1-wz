@@ -57,6 +57,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/guided.py
 	$(PYTHON) tests/wifi/rawlink.py
 	$(PYTHON) tests/wifi/linkdiag_test.py
+	$(PYTHON) tests/wifi/remote_test.py
 	WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 $(PYTHON) tests/wifi/pair.py
 	WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 $(PYTHON) tests/wifi/guided.py
 wifi: wifi-test loader
