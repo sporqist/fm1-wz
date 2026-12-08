@@ -72,4 +72,5 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [ ] Finish integration measurements, physical listening tests and release packaging.
 - [ ] Wireless installation is [blocked by storage and the recovery loader](experiments/ota.md). USB recovery passed 715 simulated interruption cases. Keep the existing loader and wireless installation disabled.
 - [x] Keep a rejoining guest in headset pairing and drain the playing edit queue before a stopped panel commits. Both have simulated regression tests. The Wi-Fi app grew 112 bytes.
+- [x] [Pair new partners by comparing six digits](experiments/guided-pairing.md) instead of typing a code. Simulate approval, decline, cancel at each step, a relay, tampering, timeouts, stale discovery and remembered rejoin. The Wi-Fi app grew 3,124 bytes. Typed codes are removed.
 - [ ] Two-player hardware qualification, listening tests and release documentation.
