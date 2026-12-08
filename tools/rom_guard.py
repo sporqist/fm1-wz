@@ -144,7 +144,7 @@ def functions(listing):
 def numbers(text, memory=False):
     """the immediates of an instruction, except branch displacements (a call from XIP to RAM code is about -4 MiB
     away, inside the window as a number), and except memory operands' offsets unless `memory`"""
-    text = re.sub(rf"(call|goto)\s+{NUM}", r"", text if memory else MEM.sub(" ", text))
+    text = re.sub(rf"\b(call|goto)\s+{NUM}", r"\1", text if memory else MEM.sub(" ", text))
     return [int(x) for x in re.findall(rf"(?<![\w.])({NUM})(?![\w])", text)]
 
 
