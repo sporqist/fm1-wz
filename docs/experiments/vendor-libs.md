@@ -7,7 +7,7 @@
 Use the [reference setup](reference.md) and a `WZ_DEPS` directory as in the [Wi-Fi recipe](report.md). These commands run on Linux or WSL with the JieLi `20260730.1` compiler. They only write under `build/`.
 
 ```sh
-make firmware && make wifi
+make firmware-vendor && make wifi-vendor
 # Bytes per archive, archive member and WZ object, and what pulls each archive in
 python3 tools/wz_vendor_libs.py build/headphone-session-wz26 --json build/vendor-libs/wz26.json
 python3 tools/wz_vendor_libs.py build/headphone-session-wz1.0-rc1 --json build/vendor-libs/wz1.0-rc1.json
@@ -58,6 +58,8 @@ The list in the build scripts is complete. No other archive and no other `system
 
 `tools/wz_wifi_relink.py` relinks the Wi-Fi build's own inputs. Omitting `lib_sbc_eng.a`, `lib_ccm_aes.a` or `circular_buf.c.o`, singly or together, gave the same application bytes. `crypto_toolbox_Osize.a`, `wl_rf_common.a`, `lbuf.c.o`, `wlc.c.o` and `encryption.c.o` are required. The [O1 trial](optimization.md#o1--selective-link-time-optimization) already showed that Classic links identically without `lib_sbc_eng.a` but needs `lib_ccm_aes.a` and `circular_buf.c.o`. The same run also measured 2,348 bytes saved by LTO on `wz_wifi.c`. It could not complete the `-Os` SBC trial because the image no longer fit.
 
+**Applied (8 December 2026).** The Wi-Fi link list no longer carries `lib_sbc_eng.a`, `lib_ccm_aes.a` and `circular_buf.c.o` (`tools/build_headphone.py`). The application and the installer are byte-identical before and after with both compilers: JieLi 570,992 bytes (sha256 `7eaaa96a…`) and the open LLVM 563,596 bytes (sha256 `fd98746d…`). Classic keeps all three. Host-verified; nothing flashed.
+
 ## Open candidates
 
 | Vendor part | Open replacement and source | Licence |
@@ -76,11 +78,11 @@ The list in the build scripts is complete. No other archive and no other `system
 
 This is the **replace** approach. The [trim experiment, V3](vendor-trim.md), instead keeps the vendor stack and lets LTO drop its unused profiles. Compare the two on the same Wi-Fi build.
 
-The [relink](../../tools/wz_vendor_replace.py) reuses every input of `make wifi`. `felucca.o`, `wz_wifi.o` and the startup objects are the release objects, unchanged. It removes `ble.o`, `headphone_radio.o`, `headphone_audio.o`, Google SBC, the SDK configuration objects, the extracted `system.a` and `cpu.a` members, and `btctrler.a`, `btstack.a`, `wl_rf_common.a`, `lib_ccm_aes.a` and `lib_sbc_eng.a`. In their place it adds one unit, [`wz_own_radio.c`](../../experiments/own-radio/wz_own_radio.c). That unit compiles fm1-base's `device/radio.c` with `FM1B_BLE_OWN` and `FM1B_BT_AUDIO`, and implements WZ's existing `ble_core.h`, `headphone_radio.h` and `headphone_audio.h` on `bt_audio.c`. The Classic ACL pool reservation leaves the linker script. A control relink reproduces the `make wifi` image first.
+The [relink](../../tools/wz_vendor_replace.py) reuses every input of `make wifi-vendor`. `felucca.o`, `wz_wifi.o` and the startup objects are the release objects, unchanged. It removes `ble.o`, `headphone_radio.o`, `headphone_audio.o`, Google SBC, the SDK configuration objects, the extracted `system.a` and `cpu.a` members, and `btctrler.a`, `btstack.a`, `wl_rf_common.a`, `lib_ccm_aes.a` and `lib_sbc_eng.a`. In their place it adds one unit, [`wz_own_radio.c`](../../experiments/own-radio/wz_own_radio.c). That unit compiles fm1-base's `device/radio.c` with `FM1B_BLE_OWN` and `FM1B_BT_AUDIO`, and implements WZ's existing `ble_core.h`, `headphone_radio.h` and `headphone_audio.h` on `bt_audio.c`. The Classic ACL pool reservation leaves the linker script. A control relink reproduces the `make wifi-vendor` image first.
 
 | Wi-Fi WZ1.0-RC1 | Flash | Static RAM | Pool | RAM code |
 | --- | ---: | ---: | ---: | ---: |
-| Vendor Bluetooth, `make wifi` | 581,096 | 91,392 | 332,488 | 6,816 |
+| Vendor Bluetooth, `make wifi-vendor` | 581,096 | 91,392 | 332,488 | 6,816 |
 | fm1-base Bluetooth, vendor crypto for guided pairing | 504,208 | 93,032 | 289,208 | 6,588 |
 | Net | **−76,888** | +1,640 | −43,280 | −228 |
 | Also V4, open SHA-256 and HMAC | 503,020 | 93,036 | 289,208 | 6,588 |

@@ -233,7 +233,11 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     linker.write_text(script, encoding="utf-8", newline="\n")
     startup = [(OUT if open_cc else build.OUT) / (n + ".o") for n in ("crt0", "fm1_vec", "fm1_isr", "fm1_ctx")]
     stubs = (OUT if open_cc else build.OUT / "blecfg") / "ble_lto_stubs.o"
-    inputs = [*startup, *objects, stubs, *ble_libs.members(OUT), "--start-group", energy, *sdk_archives]
+    # the Wi-Fi edition links the same bytes without these three (docs/experiments/vendor-libs.md V5/V6; only BLE
+    # encryption in Classic reaches the first two, and nothing keeps bytes of the energy archive)
+    unused = ("lib_ccm_aes.a", "circular_buf.c.o") if wifi else ()
+    inputs = [*startup, *objects, stubs, *(m for m in ble_libs.members(OUT) if m.name not in unused),
+              "--start-group", *([] if wifi else [energy]), *(a for a in sdk_archives if a.name not in unused)]
     if open_cc:
         import llvm_tc
         builtins = llvm_tc.root() / llvm_tc.BUILTINS
