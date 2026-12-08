@@ -217,6 +217,7 @@ static void leds_out(uint8_t *nl, const uint8_t *nb, uint32_t beats)
 #if FELUCCA_HEADPHONE_AUDIO
 static int bt_play_pulse(void);
 #endif
+#define SAFE_GLOW_MS 560u                          /* half a breath: LED_BR_FRAMES / 2 frames of FM1_NCOL ticks at 10 kHz */
 static void ui_leds(void)
 {
     uint8_t nl[FM1_NCOL] = {0}, nb[FM1_NCOL] = {0};
@@ -339,6 +340,16 @@ static void ui_leds(void)
         int blink = (int)((fm1_ticks() / (250u * 1000u * FM1_TICKS_PER_US)) & 1u);
         for (k = 0; k < 8u; k++)
             led_put(nl, 14u + CUE_BK[k], cue.q_var == k + 1u ? blink : k == var_cur && proj_loaded() >= 0);
+    }
+    if (ui.glow_ms) {                                 /* SAFE TO POWER OFF: the SAVE LED breathes out once (0.56 s: the
+                                                       * breath starts at its peak and fades; ui_safe_glow). Never over
+                                                       * the cue map (SAVE held, lit: it owns the LED, and the glow is
+                                                       * dropped); on the PROJECT pages it replaces the steady light
+                                                       * for that moment. A safe start (above) keeps every LED dark. */
+        if (ui.cue_map || fm1_ms - ui.glow_ms >= SAFE_GLOW_MS)
+            ui.glow_ms = 0;
+        else
+            led_put(nb, panel.btn[B_SAVE], 1);
     }
     k = oct_leds();                                   /* OCT- / OCT+: lit, or breathing (item 5) */
     led_put(nl, panel.btn[B_OCTDN], (int)(k & OCT_LIT_DN));

@@ -49,6 +49,13 @@ On HOME, EDIT, FX and LFO the selected track's key (a white key F3 to F4) is lit
 - **11 black keys**: with [[FX]] held, live effects on the whole mix. In KEYS, the sharps. On HOME and SEQ the first 8 black keys queue variations (see Sequencer).
 - **Held buttons** change what the keys do: [[GLO]] held: white keys mute, black keys solo; [[FX]] held: black keys are effects, white keys F3 to F4 repeat a track's step (REPEAT STEP), D5 to G5 pick its rate; [[SEQ]] held: step copy and paste tools; [[SAVE]] held: the cue map; [[OCT+]] held: a step tap sets its accent.
 
+## LEDs
+
+The button and key LEDs show what is on or armed (PLAY while playing, REC armed, KEYS, STEPS, the page's button, the held keys, the cue map). Two jobs belong to [[SAVE]]:
+
+- **SAVE lit steadily:** the PROJECT, TOOLS or COPY page is open, or SAVE is held (the cue map: white keys are slots, black keys variations; lit, winking, blinking or breathing as described under Sequencer).
+- **SAVE glows once** (Wi-Fi edition): a half-second fade, brightest first, when the stopped checkpoint has just been committed or a SAVE has just been written to flash. It means safe to power off: the `!` tag in the top bar goes out at the same time. It is a single glow, never a steady state, and it never replaces the cue map: while SAVE is held it does not show. On the PROJECT pages it briefly replaces the steady light. A safe start keeps every LED dark.
+
 ## Screens and the top bar
 
 The screen has an inverted **top bar** (title, track T1 to T8, tempo icon, messages such as `T3 DECAY 64`, `REC ALL`, `LOCK STEP 5`, `LOADED`, `BT CONNECTED`), a compact **knob row** with round dials and their values, the **graph area** (scope, sound graph, piano roll...), a **trig strip** of steps and a **breadcrumb** such as `T1>K909>SOUND`.
@@ -57,6 +64,7 @@ The screen has an inverted **top bar** (title, track T1 to T8, tempo icon, messa
 | --- | --- |
 | padlock (left of the battery) | ENV is in STEPS mode |
 | amber `FX` in place of the tempo icon | a PERFORM knob effect (FILTER, CRUSH, THROW, DEPTH) is on |
+| inverted `!` tag after `T1` to `T8` (Wi-Fi edition) | not yet safe to power off: edits that a power cut would lose (see Projects and tools) |
 | red CPU icon for 2 s | an audio block took over 85 %: one voice was stopped |
 | Bluetooth rune | whole: linked; struck through: on but not linked; absent: off (Bluetooth version) |
 | `MIDI LEARN ON` | MIDI LEARN is active |

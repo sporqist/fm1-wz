@@ -303,7 +303,7 @@ static void draw_head(void)
                                   (uint32_t)(proj_loaded() + 1) * 503u +
                                   (proj_loaded() >= 0 && slot_dirty((uint32_t)proj_loaded())) * 4099u) * 2654435761u
                                : 0u);
-    sig += cpu * 50021u + blink * 27u;
+    sig += cpu * 50021u + blink * 27u + ui.unsafe * 33331u;
 #if FELUCCA_HEADPHONE_AUDIO
     unsigned phones = headphone_radio_has_media();
     sig ^= phones << 31;
@@ -358,6 +358,14 @@ static void draw_head(void)
     if (multicolour)
         cv_rect(x - 3, 1, md_width(b) + 6, 14, track_ink(song.sel));
     x = md_bg(x, 3, b);
+    if (ui.unsafe) {                                  /* a power cut now would lose edits: an inverted tag with a
+                                                       * "!" (WZ_WIFI_SESSION; ss_safe_poll). It goes first, so the
+                                                       * CPU chip, Bluetooth and the padlock yield to it */
+        cv_bg(x + 3, 1, 9, 14);
+        cv_rect(x + 7, 3, 2, 6, C_INK);
+        cv_rect(x + 7, 10, 2, 2, C_INK);
+        x += 12;
+    }
     if (blink) {                                      /* the CPU chip: a 5x5 die with three pins a side */
         int32_t cx = x + 4;
         cv_frame(cx + 2, 5, 5, 5, C_BG);

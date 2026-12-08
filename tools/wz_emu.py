@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/emu0"
 SOURCE = OUT / "fm1-emu"
 REV = "badaa012777a7d395c7af4a254abedffe622556c"
-# the packages the checkpoints below were taken from (repinned for 1.3.0): (open LLVM release build, JieLi fallback build).
+# the packages the checkpoints below were taken from (repinned for the power-cut marker: four frames gain the top bar tag; audio unchanged): (open LLVM release build, JieLi fallback build).
 # Both make the same frames and the same audio; compare them with tools/wz_emu_diff.py
-REFERENCE = ("9c85c41782f6ac55bc279b1bde6962a2031ec2b4f9c7962530f17417d2cc84f9",
-             "015c8933f57b92c1eb055494b791f7ea32b71ad03e6be6b90624408a723c3959")
+REFERENCE = ("19bd1a7cc1ab828d66136079e1990110c8f80751ab860961231855a5199fe32a",
+             "8200d172a51bb8991c438e50a63e9f8f477c1ab17be8c895c52e9f8b97f7fb28")
 PACKAGE = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc"
 PPM = b"P6\n240 240\n255\n"
 SIZE = len(PPM) + 240 * 240 * 3
@@ -44,16 +44,16 @@ NORMAL = (
     {
         "splash": (12, "85677615798edc2a251420ff11bb85cab5e4f7efc3596ba7af9006297a003ddd"),
         "tracks": (80, "eba9be25758042f0fd8d74841fc50c891ab982bc3e867a75061e6e8bb9f646de"),
-        "play": (118, "9c0934fa1c38af96d800d69aabada936883c6e2442566e8989209033da2a4648"),
-        "advance": (136, "198df5191bcca7dd7a0f7d5cb83a327abd2e043df3b0156185787ed807b589c9"),
+        "play": (118, "26ec3938958089f18e0516975210afa26301b42c1c693fbe1566dfeef4a55705"),
+        "advance": (136, "1ea0bebd5bd00493457c0232191dfe3b0edceb4fc62bd1c30c6399bd555ba342"),
         "menu": (225, "0fe267a951a78c5ec8776946162a110620b058180e85cd7a9fd3a203ab22da70"),
         "color": (294, "fa59738a75f4ee1ce008c2d219a4f2299abd48e501f65e6d833fbcded5e8a1a5"),
         "session": (381, "b14623ff1c8ca3cd4ddde3aff108fc54c4fb61f1a0c3d7e11a6d43d73e6fb68e"),
         "recovery": (435, "516fb02f23d097506d6c24fd68dca3546a47807978ea167a754429dea9e46eed"),
         "empty": (465, "19911534aee6ffcd0318a5b23539abf7305e488c2e043566073759819cb17a92"),
         "back": (506, "bb3e4340eb3f1d48c382ac439e92e810886ecdb0ed0bb5502f130a5e1b8b0ae5"),
-        "sounds": (541, "541cd8881d24dfb994146bc0ade0566aaef2c36b76f116ad4e5160cd4c2d8d85"),
-        "deskmenu": (689, "cb0bd19dbd5abe431b397bff1d50473405cac9a571f09af780a67fa68386af48"),
+        "sounds": (541, "2173546949af2a435ce0794126d17954ef4c19334205e3eef96d131955204063"),
+        "deskmenu": (689, "df90624f691139fee4d9d21c9aed0b236f54fe516e15ada4639f4106ac55b226"),
         "mixer": (732, "80a3d497865525a308fea14409ade52d12da735ae1c430482f2967aaef4974e0"),
     },
     "bc97af3bb25598d3a793d8c2130e00a0cbc36f432a1f10f1d691f8888df882ec",   # (was 84a846ae..., before the LCD waits were timed)

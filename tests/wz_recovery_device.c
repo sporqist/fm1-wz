@@ -18,6 +18,9 @@ int resume_panel_choice(int recover)
     device_button(B_OCTUP);
     return !ss_resume_pending() && !ui.menu && !song.playing;
 }
+int resume_unsafe(void) { return ui.unsafe; }
+int resume_glow(void) { return ui.glow_ms != 0; }
+void resume_glow_clear(void) { ui.glow_ms = 0; }
 void resume_tick(unsigned ms) { fm1_ms += ms; ss_recovery_tick(); }
 void resume_select(unsigned t) { song.sel = (uint8_t)t; }
 int resume_current(void) { return var_cur; }

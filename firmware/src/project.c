@@ -910,6 +910,7 @@ static void project_save_go(uint32_t slot)
         lastp.slot = (uint8_t)slot;
         settings_save();                                /* (stopped: now; unchanged: nothing written) */
         ui_message("SAVED");
+        ui_safe_glow();                                 /* (the SAVE LED: safe to power off) */
         return;
     }
 #endif

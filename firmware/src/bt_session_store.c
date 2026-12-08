@@ -246,6 +246,11 @@ static struct {
     uint32_t last, stamp, digest;
 #endif
 } ss_stop __attribute__((section(".pool")));
+#if WZ_WIFI_SESSION
+/* The top bar's power-cut marker (ui.unsafe): ref is ss_edit_digest of the state a power cut restores, set where the
+ * stopped checkpoint holds the live state (boot, a commit, a Resume, the checked key equal to the saved one). */
+static struct { uint32_t ref, t; uint8_t have; } ss_safe __attribute__((section(".pool")));
+#endif
 
 static void ss_checkpoint_key(const uint8_t *data[SR_PARTS], const unsigned sizes[SR_PARTS], uint32_t key[SS_KEY_WORDS])
 {
@@ -273,6 +278,22 @@ static void ss_checkpoint_parts(const uint8_t *data[SR_PARTS], unsigned sizes[SR
 #include "wz_resume.c"
 static uint8_t pj_preview;
 static uint32_t pj_startup;
+
+/* Every 250 ms, any transport state: ui.unsafe = the working state differs from the last checkpoint and from the
+ * loaded slot's flash image (an explicit SAVE, a LOAD): a power cut now would lose the difference. One digest (live_sum
+ * over the knobs, steps, locks and song, the globals, the name, the variation link: a few KB hashed, no export, no
+ * flash write); the slot test only when the digest differs. Where no checkpoint is ever taken (a guest, LINK clock,
+ * a Resume waiting) the marker stays once something was edited, because that is true. */
+static void ss_safe_poll(void)
+{
+    if (!ss_stop.initialized || safe_start) { ui.unsafe = 0; return; }
+    if (fm1_ms - ss_safe.t < 250u) return;
+    ss_safe.t = fm1_ms;
+    unsigned unsafe = !ss_safe.have || ss_edit_digest() != ss_safe.ref;
+    int ld = proj_loaded();
+    if (unsafe && ld >= 0 && !slot_dirty((uint32_t)ld) && !live_globals_edited()) unsafe = 0;
+    ui.unsafe = (uint8_t)unsafe;
+}
 #endif
 
 /* Seed from the state restored by a cold boot, before the first input or
@@ -291,6 +312,8 @@ static void ss_recovery_boot(void)
     ss_export_end();
 #if WZ_WIFI_SESSION
     if (proj_loaded() < 0) pj_startup = ss_digest();
+    ss_safe.ref = ss_edit_digest();
+    ss_safe.have = 1;
     if (!ss_returning_guest()) ss_resume_probe();
 #endif
 }
@@ -299,6 +322,7 @@ static void ss_recovery_tick(void)
 {
     if (!ss_stop.initialized) ss_recovery_boot();
 #if WZ_WIFI_SESSION
+    ss_safe_poll();
     if (pj_preview || !ss_stop.initialized || ss_stop.pending || ws.mode == WS_EDIT || ss_returning_guest() ||
         safe_start || bt_time_only() || song.g[G_CLOCK] == CLK_LINK ||
         (ss_stop.written && fm1_ms - ss_stop.last < 30000u) ||
@@ -341,8 +365,19 @@ static void ss_recovery_tick(void)
 #endif
             memcpy(ss_stop.saved, key, sizeof key);
             ss_stop.accepted = 1;
+#if WZ_WIFI_SESSION
+            ss_safe.ref = ss_edit_digest();
+            ss_safe.have = 1;
+            ui_safe_glow();                       /* the SAVE LED: committed, safe to power off */
+#endif
         } else ss_stop.retry = fm1_ms + 10000u;
     }
+#if WZ_WIFI_SESSION
+    if (ss_stop.accepted && !memcmp(ss_stop.saved, key, sizeof key)) {   /* the checkpoint holds the live state */
+        ss_safe.ref = ss_edit_digest();
+        ss_safe.have = 1;
+    }
+#endif
     memcpy(ss_stop.seen, key, sizeof key);
     ss_stop.stable = 1;
     ss_export_end();

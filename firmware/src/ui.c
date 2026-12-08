@@ -111,6 +111,9 @@ static struct {
                                                * were fed */
     uint8_t lfo_l;               /* LFO pages: the LFO whose knob was turned last (OCT+ cycles its RATE MODE) */
     uint8_t persist_pending;     /* a settings save asked for while playing: written once stopped (project.c) */
+    uint8_t unsafe;              /* the top bar's power-cut marker (bt_session_store.c ss_safe_poll): the working state differs
+                                  * from what a power cut restores */
+    uint32_t glow_ms;            /* the SAVE LED's one glow (ui_leds): fm1_ms it began, 0 none (ui_safe_glow) */
     uint8_t cpu_on;              /* the top bar's CPU icon: since cpu_ms, after song.sheds moved past sheds (2 s) */
     uint32_t sheds, cpu_ms;
     uint32_t fx_t0;              /* PERFORM: FX's press time | FX_DOWN / FX_OPEN / FX_DEAD (ui_input.c fx_layer) */
@@ -185,6 +188,8 @@ static void ui_say(const char *a, const char *b)     /* transient message in the
 }
 
 static void ui_message(const char *s) { ui_say(s, ""); }
+/* "safe to power off": the SAVE LED glows once (ui_leds) after the stopped checkpoint is committed or a SAVE is written */
+static void ui_safe_glow(void) { ui.glow_ms = fm1_ms ? fm1_ms : 1u; }
 
 /* the web editor restores a project or the user presets (editor_backup.c ed_restoring: from BEGIN to COMMIT / ABORT /
  * the idle timeout / update traffic): the device's own PLAY, cue keys, LOAD, SAVE, PASTE, NAME and preset save /

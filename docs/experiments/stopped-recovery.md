@@ -9,6 +9,10 @@ The Wi-Fi session candidate adds a boot choice for solo and Host. A new guest se
 - Only a complete checkpoint with valid component CRCs, links and current dependency hashes is offered. A changed sample, dependent row or personal patch can make a copy unavailable. An intervening edit, active session or transport blocks a stale Resume. The UI can still dismiss the choice.
 - The last active step, arbitrary playback position and edits held only in RAM are not durable. If power fails during playback, **everything since the last successful stopped checkpoint or explicit save can be lost**. A full variation bank, a busy store or an unavailable dependency can extend that interval.
 
+## Showing what is not safe
+
+The top bar shows an inverted `!` tag whenever the working state differs from what a power cut would restore, and the SAVE LED glows once when a stopped checkpoint commits or a SAVE is written. The marker reuses `ss_digest`: every 250 ms `ss_safe_poll` hashes the live state with the three slot and role-clock cursors masked (`ss_edit_digest`) and compares it with the digest taken at the last point the checkpoint held the live state (boot, a commit, a Resume, or a stopped check whose key equals the saved one). When they differ and the loaded slot is dirty or absent the tag is shown. No export runs and no flash is written. Where no checkpoint is taken (a session guest, CLK LINK, a pending Resume, 30 s after a write) the tag stays until a save or commit.
+
 ## Flash and scheduling
 
 Each of three ranges has eight 4 KiB sectors. Four populated named slots can each pin one record, one lock bank and one variation bank. Recovery skips every pinned sector and the current recovery generation. It rotates across the other positions, writes and checks each new payload before programming the commit header, then reads that header back. A colliding named save relocates the recovery first. All writes fit below the updater's 0xf00 sweep. No flash region, project schema or persistent RAM layout grew.

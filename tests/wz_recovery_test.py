@@ -105,15 +105,22 @@ def run(folder, lib):
     fresh = cold("fresh")
     settle(fresh)
     assert not fresh.device_recovery_stamp()
+    assert not fresh.resume_unsafe() and not fresh.resume_glow()
     fresh.replica_test_patch(51)
     fresh.resume_select(7)
     fresh.resume_play(1)
     for _ in range(5):
         fresh.resume_tick(60000)
     assert not fresh.device_recovery_stamp()
+    assert fresh.resume_unsafe() and not fresh.resume_glow()   # a power cut now loses the edit: the top bar's marker
     fresh.resume_play(0)
     settle(fresh)
     assert fresh.device_recovery_stamp()
+    assert not fresh.resume_unsafe() and fresh.resume_glow()   # committed: the marker is gone, SAVE glows once
+    fresh.resume_glow_clear()
+    for _ in range(5):
+        fresh.resume_tick(60000)
+    assert not fresh.resume_unsafe() and not fresh.resume_glow()   # idle: no second glow
     blank = cold("unnamed", flash(fresh))
     assert blank.resume_pending() and blank.resume_slot() == 4 and blank.resume_track() == 7
     assert blank.resume_choice(1) and not blank.playing() and blank.slot() < 0 and blank.knob(0) == 51

@@ -1,15 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* WCR1 resume is a boot choice. Applying it changes only the stopped
  * working set. A named project's flash objects still require explicit SAVE. */
-static uint32_t ss_digest(void)
+/* cursors 0: the globals the checkpoint key ignores (the slot, LOAD and SAVE cursors, the role clock) read as 0, so
+ * moving a cursor is no edit (ss_edit_digest; ss_digest keeps them). */
+static uint32_t ss_digest_of(unsigned cursors)
 {
     const var_bank_t *b = &var_buf[var_play];
     int slot = proj_loaded();
-    uint32_t summary[] = {live_sum(), proj_hash(song.g, sizeof song.g), proj_hash(chain.name, NAME_LEN),
+    int16_t g[sizeof song.g / sizeof song.g[0]];
+    memcpy(g, song.g, sizeof g);
+    if (!cursors) g[G_SLOT] = g[G_LOAD] = g[G_SAVE] = g[G_CLOCK] = 0;
+    uint32_t summary[] = {live_sum(), proj_hash(g, sizeof g), proj_hash(chain.name, NAME_LEN),
                           (unsigned)slot, slot < 0 ? 0 : proj_slot[slot].sum,
                           slot < 0 || b->used > VAR_CAP ? 0 : var_link_of(b)};
     return proj_hash(summary, sizeof summary);
 }
+static uint32_t ss_digest(void) { return ss_digest_of(1); }
+static uint32_t ss_edit_digest(void) { return ss_digest_of(0); }
 
 static int ss_returning_guest(void)
 {
@@ -129,6 +136,8 @@ static int ss_resume_choice(int recover)
     }
     fm1_irq_on();
     live_sum0 = live_sum();
+    ss_safe.ref = ss_edit_digest();                     /* (the installed image is the checkpoint) */
+    ss_safe.have = 1;
     memcpy(ss_stop.saved, key, sizeof key);
     ss_stop.pending = ss_stop.stable = 0;
     if (ui.confirm == 5) ui.confirm = 0; /* failed last named load */
