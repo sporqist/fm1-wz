@@ -1,0 +1,121 @@
+# Raw Wi-Fi session link
+
+The Wi-Fi session no longer associates or carries IP. The two FM-1s exchange authenticated 802.11 data frames directly between their addresses on channel 6. Guided pairing and remembered partners run over the same frames. WPA2, IPv4 and UDP remain available behind `WZ_WIFI_IP=1` for a later IP edition, such as Ableton Link (register R3). All results below come from host simulations and the vendor cross-build on 8 December 2026. No FM-1, MAC or radio was used. **Everything in this note is simulated or computed.**
+
+## Frames
+
+Every frame is a data frame with To DS and From DS clear. Address 1 holds the receiver or broadcast address, Address 2 the sender, Address 3 the wildcard BSSID. That is the address layout of data sent outside the context of a BSS: IEEE 802.11-2012 §4.3.11 has the sender "set the BSSID field to the wildcard BSSID value", and IEEE 802.11-2020 keeps it as §4.3.17 ([ETSI TR 103 667](https://www.etsi.org/deliver/etsi_tr/103600_103699/103667/01.01.01_60/tr_103667v010101p.pdf) §A.2.1, [RFC 8691](https://www.rfc-editor.org/rfc/rfc8691)). The first body byte gives the type ([`wz_link.c`](../../firmware/src/wifi/wz_link.c)).
+
+| Type | Sender → receiver | Body | Protection |
+| --- | --- | --- | --- |
+| 0, 4 | Pairing partner | Ping, or a [`wz_sas.c`](../../firmware/src/wifi/wz_sas.c) message | Clear. The exchange authenticates itself |
+| 5 ANNOUNCE | Pairing host → broadcast | `WZ2P-<name>` | Clear |
+| 6 HELLO1 | Guest → broadcast | Tag (4), Nj (16) | Tag only |
+| 7 HELLO2 | Host → guest | Nh (16), host confirmation (8) | HMAC from the bond |
+| 8 HELLO3 | Guest → host | Guest confirmation (8) | HMAC from the bond |
+| 9 SEALED | Session partner | PN (4), sealed type and payload, MIC (8) | AES-CCM |
+
+**Data frames rather than vendor action frames.** The evidence favours data frames on this MAC:
+
+- **Hardware crypto.** [`fm1_wifi.h`](../../firmware/third_party/fm1_wifi/fm1_wifi.h) documents CCMP only for data frames. The WPA2 path uses it there. The MAC is a Ralink RT3070 register layout. Linux's rt2x00 refuses hardware keys for management-frame-protected peers ("The hardware can't do MFP", `rt2x00mac.c` 470–472) and leaves those frames to software. A Vendor-specific action frame (category 127) is not robust in any case. Only category 126 is protected (hostapd `ieee802_11_defs.h`, IEEE 802.11-2020 §9.4.1.11 Table 9-51; Linux `_ieee80211_is_robust_mgmt_frame`). CCMP of a management frame sets the Management bit in the nonce (§12.5.3.3.4; Wireshark `dot11decrypt_ccmp.c`), which this pre-802.11w design is not documented to do.
+- **Overhead.** ESP-NOW wraps each payload in a category, OUI, 4-byte random value and vendor element: 15 bytes before the body ([ESP-IDF ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/network/esp_now.html)). A data frame needs one type byte.
+- **ACK and retry.** Both kinds are individually addressed frames. The MAC acknowledges and retries either through the TXWI ACK bit. The transmitter must assign sequence numbers itself. Linux generates them in software because rt2800 "incorrectly increase[s] seqno on retransmitted data (non-QOS) and management frames" (`rt2x00queue.c` 192–204). `wz_link.c` does the same, so the MAC's duplicate filter works.
+- **Filtering.** The vendor STA filter (`FM1_WIFI_RX_FILTER_STA`, 0x17F97) drops unicast to other addresses, CRC and PHY errors, duplicates and control frames in hardware. It keeps broadcast and other networks' frames. Bit layout per Linux `rt2800.h` 1754–1773. The WPA2 path accepted everything except bad CRCs.
+- **Coexistence.** Both kinds go out through the same TX DMA and coexistence controller. Nothing in the BSP distinguishes them. This needs measurement with A2DP running.
+
+ESP32 interoperability is lost. Encrypted ESP-NOW uses CCMP with a per-peer LMK on action frames, which this link does not produce. The experiment in [`experiments/connectionless`](../../experiments/connectionless) keeps the unencrypted ESP-NOW format for a reference receiver.
+
+## Security
+
+**Session keys.** The bond K is the 8-byte `wifi_bond` value from guided pairing, unchanged. The guest broadcasts HELLO1 with a discovery tag, HMAC-SHA-256(K, "WZRL tag")[0..3], and a fresh 16-byte Nj. The host answers with a fresh Nh. Both run HKDF-SHA-256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)): salt Nj ‖ Nh, input K, info "WZRL1" ‖ host address ‖ guest address, 64 bytes. These are the host-to-guest key, the guest-to-host key, the host confirmation and the guest confirmation. HELLO2 carries the host confirmation and HELLO3 the guest's. The host installs keys only after HELLO3 verifies. A replayed or forged hello cannot disturb a running session. The guest counts as linked after the host's first sealed frame. The HMAC and SHA-256 are the vendor `crypto_toolbox_Osize.a` objects already linked for guided pairing.
+
+**Frames.** Each direction seals with its own key using AES-CCM ([RFC 3610](https://www.rfc-editor.org/rfc/rfc3610)). M = 8 and L = 2, the CCMP parameters of IEEE 802.11-2020 §12.5.3. The nonce has CCMP's layout: priority 0, the sender's address and a 48-bit PN with the top 16 bits zero. The associated data are the three addresses. The type byte and payload are encrypted. The PN starts at 1 for each session and never wraps. At 2³² − 1 the link stops sending and rekeys after the 3.5 s timeout. The receiver keeps the highest PN and a 32-frame bitmap. It checks the window before opening a frame and records the PN only after the MIC verifies.
+
+| Threat | Raw link | WPA2 path (`WZ_WIFI_IP=1`) |
+| --- | --- | --- |
+| Eavesdropping | AES-CCM, fresh keys per session | MAC CCMP, keys from the WPA2 handshake |
+| Injection | 64-bit MIC checked in software | MAC MIC. The RXWI exposes no MIC result |
+| Replay | PN window per direction | None in software. The MAC strips the CCMP header (see below) |
+| Reflection | Direction keys and address-bound nonce and associated data | Address-bound nonce and associated data |
+| Offline guessing of K | 2⁶⁴ against HELLO2 | 2⁶⁴ against the 4-way handshake (PMK from PRF, no PBKDF2) |
+
+The raw link is at least as strong as the WPA2 path against every listed threat and stronger against replay. Linux documents that rt2800 hardware decryption strips the IV/EIV. Its descriptor "doesn't contain any fields with the EIV/IV data either, so they can't be restored" (`rt2800usb.c` 530–559). With the IV stripped, mac80211 skips the CCMP replay check (`rx.c` 2073–2075, `mac80211.h` 1555–1557). If the FM-1 MAC behaves the same, the WPA2 path has no replay protection. Its MIC failures appear in RXINFO (`RXD_W0_CIPHER_ERROR`), not in the 16-byte RXWI that the FM-1 DMA returns.
+
+**Pairing.** Guided pairing is unchanged. It runs over clear type-4 frames instead of a WPA2 link whose key was public. Its security never depended on that link: the commitment, P-192 point validation, six-digit comparison, key confirmation and fail-closed timeouts are in `wz_sas.c`. The host's `WZ2P-<name>` beacon becomes a 46-byte broadcast announcement. The host locks onto the first partner that addresses it, as the access point accepted one client. A remembered partner reconnects through the session hello without a prompt or key exchange.
+
+## Backends
+
+`wz_link.c` keeps the two crypto backends separate:
+
+- **Software, the default.** CCM over `wc_aes128_encrypt` from [`wifi_crypto.c`](../../firmware/third_party/fm1_wifi/wifi_crypto.c), forward cipher only. Frames go out with the Protected bit clear at an unkeyed WCID, so the MAC never touches them. Nothing here depends on unconfirmed MAC behaviour.
+- **MAC CCMP, `WZ_LINK_HW_CCMP=1`.** The host-to-guest key goes into WCID 1 for both directions, as the WPA2 path installs its TK. The sealed frame carries the Protected bit. The MAC adds the CCMP header and MIC and removes both on receipt. The inner PN still drives the replay window. The hello stays HMAC-based. This backend saves the AES and CCM code. The simulated MAC cannot encrypt, so it covers only the session behaviour.
+
+Physical confirmation needed before the MAC backend may replace software sealing, in this order:
+
+1. **CCMP without association.** Does the MAC encrypt a To DS 0 / From DS 0 data frame at keyed WCID 1 with no BSSID or association state? Does it decrypt such a frame by transmitter address? Compare a software-backend unit's frames on a sniffer, or decrypt the MAC's output with the Python reference in `rawlink.py`.
+2. **MIC failures.** Does a frame with a bad MIC from the keyed address reach the RX DMA? Is any flag visible beyond the RXWI? If it arrives unflagged, the MAC backend cannot be used.
+3. **Unprotected frames from a keyed address.** Clear hello frames must pass. Forged clear sealed frames must be refused. The backend refuses sealed frames without the Protected bit, but the bit's state after decryption is unmeasured.
+4. **Header stripping.** If the MAC keeps the CCMP header and MIC, the inner PN layout must change.
+
+Both backends also need:
+
+- **Reception.** Do the STA filter and own-address registers deliver unicast data with a wildcard BSSID, and broadcast data, while unassociated? Does the MAC acknowledge them?
+- **Coexistence.** Delivery rate, retries and A2DP underruns with both headsets streaming.
+- **CPU time.** Software CCM expands the AES key for every block. A 20-byte payload takes 8 block encryptions and a 192-byte file reply 30. The WL82 time is unmeasured.
+- **Oversized frames.** A frame over the 1,024-byte RX buffer makes `fm1_wifi_rx` return −1 without draining it. That behaviour is inherited from the WPA2 path. Check whether a long broadcast frame from another network stalls reception.
+
+## Size
+
+Built with the vendor toolchain (`make wifi`, `WZ_WIFI_DEFS` for the variants) and measured with [`wz_space.py`](../../tools/wz_space.py). The `wz_wifi.o` column sums its sections in the linker map. Every build passed the update-reference, Bluetooth boot and loader checks.
+
+| Build | Application flash free | Static RAM free | Pool free | `wz_wifi.o` in flash |
+| --- | ---: | ---: | ---: | ---: |
+| `2aa2996`, WPA2 and UDP | 468 B | 2,760 B | 3,384 B | 17,581 B |
+| Raw link, software CCM (default) | 9,316 B | 3,400 B | 3,384 B | 8,720 B |
+| Raw link, `WZ_LINK_HW_CCMP=1` | 10,532 B | 3,400 B | 3,384 B | 7,500 B |
+| `WZ_WIFI_IP=1` | 564 B | 2,760 B | 3,384 B | 17,490 B |
+
+The default build frees 8,848 bytes of flash and 640 bytes of static RAM. The WPA2, IPv4, UDP, DHCP, ARP, IGMP, SHA-1, PBKDF2, PRF and key-wrap code is gone, along with AES decryption. The transmit buffer shrinks from 600 to 264 bytes, because a raw frame never exceeds 238. Software sealing costs 1,216 bytes over the MAC backend: CCM 538, AES encryption 264, S-box 256 and the nonce and window helpers. HKDF reuses the vendor HMAC and SHA-256 that guided pairing already links. The IP build is 96 bytes smaller than before because both transports now share one send path.
+
+## Timing and overhead
+
+From `rawlink.py`. Each simulated millisecond, every radio services once and receives at most one frame. Airtime is computed for 1 Mb/s DSSS with a long preamble: 192 µs PLCP, 8 µs per byte including the FCS, then SIFS and a 14-byte ACK. The simulated MAC adds no CCMP, so the WPA2 frame size includes the 16 bytes its MAC would add.
+
+| Transport | Join | Join frames | Join bytes | 20-byte FM-Link MPDU | Airtime with ACK | Rejoin after outage | Guest restart |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Raw link | 3 ms | 5 | 203 | 58 B | 1,002 µs | 103 ms | 3 ms |
+| WPA2 and UDP | 55 ms | 11 | 1,007 | 97 B | 1,314 µs | 55 ms | 100 ms |
+
+Per-frame overhead falls from 77 to 38 bytes before the FCS. Raw uses 24 bytes of header, the sealed type, a 4-byte PN, the payload type and an 8-byte MIC. WPA2 and UDP used 24 bytes of header, 8 of CCMP header, 8 of LLC/SNAP, 20 of IPv4, 8 of UDP, the type and an 8-byte MIC. A 20-byte FM-Link frame takes 312 µs less airtime, 24%. Joining needs no beacon wait, authentication, association or 4-way handshake. HELLO1 repeats every 102 ms, the old beacon interval, so a rejoin after an outage waits up to one interval once the 3.5 s link timeout has passed. The WPA2 guest was already listening for beacons. A restarted guest relinks while the host keeps its session, because the host installs new keys only after HELLO3.
+
+## Simulated checks
+
+```sh
+python3 tools/build.py --gen-only
+python3 tests/wifi/rawlink.py
+python3 tests/wifi/pair.py
+python3 tests/wifi/guided.py
+WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 python3 tests/wifi/pair.py        # the IP path
+WZ_WIFI_DEFS=-DWZ_LINK_HW_CCMP=1 python3 tests/wifi/guided.py # the MAC backend, session behaviour only
+```
+
+[`rawlink.py`](../../tests/wifi/rawlink.py) runs real radio copies on a simulated air that records, withholds, alters and injects frames. Its own AES-128, CCM and HKDF are checked against FIPS-197 C.1, RFC 3610 packet vector 1 and RFC 5869 test case 1. From the bond and the hellos on the air, it derives the keys an eavesdropper holding the bond would derive. It opens every sealed frame the radios send and compares the plaintext. Without the bond:
+
+- **Eavesdropping.** Payload bytes never appear on the air.
+- **Tampering.** Every single-bit change to a sealed data frame is rejected, at bits 0 and 7 of each byte, across addresses, PN, ciphertext and MIC. So are truncation and padding.
+- **Replay.** Replayed frames are rejected. A frame withheld and released after newer ones arrives once, then never again.
+- **Reflection.** A frame sent back to its sender, an address-swapped copy and the host's confirmation offered as the guest's are all rejected.
+- **Wrong bond.** A unit with another bond copies the guest's hello under its own address, forges a confirmation and runs its own hellos. It never links. The running session continues.
+- **Stale hello.** During a session, a replayed HELLO1 and HELLO3 leave it intact. After a new HELLO1, an old HELLO2, HELLO3 and old traffic are refused.
+- **Nonce reuse.** The guest's generator repeats Nj across two sessions. The host's fresh Nh gives new keys. The same PN and plaintext seal differently, and the old traffic does not open.
+
+`pair.py`, `guided.py`, `save.py` and `wz_bulk.py` pass unchanged at the session-service layer on all three builds: raw software, raw MAC CCMP and `WZ_WIFI_IP=1`. Their harnesses now install the simulated HMAC and pass `WZ_WIFI_DEFS`. `guided.py`'s byte-offset tamper cases hold because pairing messages keep their type bytes at the end of the frame. `rawlink.py` and `guided.py` also passed under `WZ_SAN="-fsanitize=address,undefined -fno-sanitize-recover=all"`.
+
+## Risks
+
+- **No IP interoperability.** The default build cannot reach a phone, laptop or Link peer. An IP edition must build with `WZ_WIFI_IP=1` and accept the larger image. The two transports cannot talk to each other. Units must run the same edition to pair or reconnect.
+- **Unknown reception.** No FM-1 has yet received a wildcard-BSSID data frame. The connectionless probe's action-frame reception is the nearest evidence.
+- **Both generators repeating.** If both units' random generators repeated Nj and Nh, a session would reuse keys and PNs. One fresh side is enough. The WPA2 path has the same dependence on its two handshake nonces.
+- **Hello denial of service.** Anyone who has seen the tag can make the host derive keys and answer. That costs three HMACs and one frame, comparable to an association request. A radio attacker can jam either path.
+- **Static tag.** The 4-byte tag identifies a pair across sessions, as the `WZ2-` SSID did.
+- **64-bit bond.** It is unchanged and still open to offline guessing at 2⁶⁴.

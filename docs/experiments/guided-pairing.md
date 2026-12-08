@@ -4,7 +4,7 @@ A new partner pairs by comparing six digits. Nobody types a code. The guest pick
 
 ## Protocol
 
-The exchange is the numeric comparison of Bluetooth Secure Simple Pairing ([Core 5.4](https://www.bluetooth.com/specifications/specs/core-specification-5-4/), Vol 2, Part H, §7.2.1, with f1 and g from §7.7). It runs over a WPA2 link whose key is public. That link only frames packets; the exchange authenticates the partner. A pairing link never carries FM-Link and never saves a bond ([`wz_wifi.c`](../../firmware/src/wifi/wz_wifi.c)).
+The exchange is the numeric comparison of Bluetooth Secure Simple Pairing ([Core 5.4](https://www.bluetooth.com/specifications/specs/core-specification-5-4/), Vol 2, Part H, §7.2.1, with f1 and g from §7.7). It runs over a WPA2 link whose key is public. That link only frames packets; the exchange authenticates the partner. A pairing link never carries FM-Link and never saves a bond ([`wz_wifi.c`](../../firmware/src/wifi/wz_wifi.c)). The default build now carries the same messages in clear [raw frames](raw-link.md) and lists hosts from a broadcast announcement. `WZ_WIFI_IP=1` keeps the WPA2 link and beacon described here.
 
 | Step | Guest A | Host B |
 | --- | --- | --- |
