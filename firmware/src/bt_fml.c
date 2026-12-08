@@ -38,6 +38,10 @@ static uint32_t wz_label_at;
 static uint8_t wz_announce_label;
 #endif
 enum { BT_TIME_ONLY = 64 };
+/* A remembered guest relinked and waits for its host to share again (bt_page.c bt_session_rejoin): held quiet and
+ * stopped, for at most BT_REJOIN_MS, then SOLO (its own transport on the host's clock). bt_rejoin_said: its PLAY
+ * came while it waited. */
+static volatile uint8_t bt_rejoin, bt_rejoin_said;
 /* A local preference is sticky. The peer's request expires with its link.
  * Both sides keep their session identity for a later return to sharing. */
 static int bt_time_only(void) { return (bt_st.r.set & BT_TIME_ONLY) || bt_time_peer; }
@@ -77,12 +81,18 @@ static void bt_fml_block(uint32_t n, uint32_t *seq_n)
     bt_fml.shared = ws.mode != WS_OFF;
     live_block(BT_FML_HEARD, n);
     session_quiet = ws.mode == WS_EDIT;
+#if WZ_WIFI_SESSION
+    /* SOLO: a linked guest outside a session plays its own project on the host's clock (fmlink.c fml_t.solo). */
+    bt_fml.solo = (uint8_t)(ws.mode == WS_OFF && !bt_time_only());
+    unsigned waiting = bt_rejoin && !bt_time_only() && fml_linked(&bt_fml, BT_FML_HEARD);
+#else
+    unsigned waiting = !bt_time_only() && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED && fml_linked(&bt_fml, BT_FML_HEARD);
+#endif
     /* Do not let an early STATE play the guest's personal kit while the
      * remembered host is still reopening its shared project. */
-    if (ws.mode == WS_OFF && clock == CLK_LINK &&
-        (ui.menu == 4u || (!bt_time_only() && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED &&
-                          fml_linked(&bt_fml, BT_FML_HEARD)))) {
+    if (ws.mode == WS_OFF && clock == CLK_LINK && (ui.menu == 4u || waiting)) {
         session_quiet = 1;
+        if (transport_req == 1 && waiting) bt_rejoin_said = 1;
         transport_req = song.playing ? 2 : 0;
         return;
     }
@@ -328,6 +338,12 @@ static void bt_fml_frame(void)
         bt_fml.msg_follow = 0;
         ui_message("FOLLOWING LINK");                /* (a linked follower's own PLAY / STOP: the leader's count) */
     }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (bt_rejoin_said) {
+        bt_rejoin_said = 0;
+        ui_message("REJOINING HOST");                /* (a remembered guest's PLAY while it waits for its host) */
+    }
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
     if (!ble_fml_ready() || !fml_linked(&bt_fml, fm1_ticks())) {
         /* Never mix the previous peer's clock samples or unacknowledged

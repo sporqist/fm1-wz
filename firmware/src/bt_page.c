@@ -432,9 +432,43 @@ static void bt_session_open(int editor)
     if (editor) ws_panel_open();
 }
 
+#if WZ_WIFI_SESSION
+/* A bonded guest that was EDITING (its session remembered, bt_st rsv[1]) and relinks, after a restart of either unit
+ * or a link loss, waits up to BT_REJOIN_MS for its host's share offer, quiet and stopped (bt_fml.c bt_rejoin), and
+ * then joins as before (bt_session_pending). With no offer by then the host is no longer sharing: the guest says so
+ * and is SOLO (its own project and transport on the host's clock); the session stays remembered, so it still joins
+ * once the host shares again while it is stopped. A guest that was SOLO (rsv[1] none) or in TIME SYNC (the MODE flag)
+ * comes back as that. Hardware, 2026-12-08: a remembered guest that did not rejoin stayed quiet with its PLAY
+ * swallowed for as long as the link lasted. */
+enum { BT_REJOIN_MS = 8000 };
+static uint8_t bt_rejoin_done;                       /* this link's wait is over: joined, or SOLO said */
+static uint32_t bt_rejoin_at;
+static void bt_session_rejoin(void)
+{
+    int guest = btp.on && bt_st.r.rsv[1] == BT_SESSION_REMEMBERED && song.g[G_CLOCK] == CLK_LINK && !bt_time_only();
+    if (!guest || !ws_live() || ws.mode) {
+        bt_rejoin_done = (uint8_t)(guest && ws_live());
+        bt_rejoin = 0;
+        return;
+    }
+    if (bt_rejoin_done) return;
+    if (!bt_rejoin) {
+        bt_rejoin_at = fm1_ms;
+        bt_rejoin = 1;
+        return;
+    }
+    if (fm1_ms - bt_rejoin_at < BT_REJOIN_MS) return;
+    bt_rejoin = 0;
+    bt_rejoin_done = 1;
+    ui_message(bt_offer ? "SOLO UNTIL STOPPED" : "HOST NOT SHARING: SOLO");
+    ui.force = 1;
+}
+#endif
+
 static void bt_session_pending(void)
 {
 #if WZ_WIFI_SESSION
+    bt_session_rejoin();
     if (ss_resume_pending()) return;
 #endif
     if (bt_time_only()) {
@@ -463,7 +497,15 @@ static void bt_session_pending(void)
         return;
     }
     int remembered = intent == BT_SESSION_REMEMBERED;
+#if WZ_WIFI_SESSION
+    /* The link is sealed with the bond: it can only be the partner the session was shared with. (The saved address
+     * is the Bluetooth edition's check; a pairing with someone else clears the remembered session, wz_connect.) */
+    if (remembered && !ble_fml_peer(id)) return;
+    /* A SOLO guest playing its own project is not pulled into the host's by an offer: it rejoins once stopped. */
+    if (remembered && song.g[G_CLOCK] == CLK_LINK && !bt_rejoin && transport_busy()) return;
+#else
     if (remembered && (!ble_fml_peer(id) || !bt_session_matches(id, id[6]))) return;
+#endif
     if (song.g[G_CLOCK] == CLK_LINK && !ble_ui_role_now() && !bt_session_busy(1) &&
         (bt_offer == BT_OFFER || (remembered && bt_offer == BT_OFFER_USED)) &&
         (remembered || bt_join_wait == BT_JOIN_OFFER ||

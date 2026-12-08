@@ -76,6 +76,10 @@ typedef struct {
 #if FELUCCA_HEADPHONE_AUDIO
     uint32_t render_end;                            /* presentation tick corresponding to the leader's beats */
     uint8_t shared, run, l_run;                     /* six-bit shared PLAY generation in STATE flags 2..7 */
+    /* the follower keeps its own transport on the leader's clock (a Wi-Fi session guest in SOLO, bt_fml.c): its PLAY
+     * starts it, on the leader's next bar while the leader plays, at once otherwise; its STOP stops it; the leader's
+     * PLAY and STOP do not. Set by the glue before every fml_block. */
+    uint8_t solo;
 #endif
     volatile uint8_t msg_follow;                    /* the follower: a PLAY / STOP of its own came while linked */
 } fml_t;
@@ -321,6 +325,41 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
         uint32_t lspb = f->l_spb ? f->l_spb : spb;  /* (the leader's tempo, to the sample) */
         int32_t late;
         int64_t exp = (int64_t)f->l_bref + fml_beats((int32_t)(t + (uint32_t)f->off - f->l_tref), lspb);
+#if FELUCCA_HEADPHONE_AUDIO
+        if (f->solo) {
+            uint32_t bar = exp <= 0 ? 0u : (uint32_t)((exp + FML_BAR - 1) / FML_BAR * FML_BAR);
+            if (ui_req == 2u) {
+                req = f->playing ? 2u : 0u;
+                f->playing = f->pending = f->catchup = 0;
+            } else if ((ui_req == 1u || ui_req == 3u) && !f->playing && !f->pending) {
+                f->pending = 1;
+                f->target = bar;
+            }
+            if (f->pending && !f->l_playing) {      /* the leader stopped: no bar to wait for, from beat 1 now */
+                f->pending = 0;
+                f->playing = 1;
+                f->beats = f->joined_beats = f->rem = 0;
+                req = 1;
+            } else if (f->pending) {
+                late = fml_samples(exp - (int64_t)f->target, lspb);
+                if (late > (int32_t)n)
+                    f->target = bar;                /* (its moment passed: the next bar) */
+                else if (late >= -(int32_t)(n / 2u)) {
+                    f->pending = 0;
+                    f->playing = 1;
+                    f->beats = f->joined_beats = f->target;
+                    f->rem = 0;
+                    req = 1;
+                    c = late;
+                }
+            } else if (f->playing && f->l_playing) {
+                /* in step with the leader's bars while both play: small corrections only; one that started apart
+                 * from the leader (the leader stopped, then started again) runs on as it is */
+                int32_t err = fml_samples((int32_t)((uint32_t)exp - f->beats), lspb);
+                c = err >= 4 && err <= FML_RESYNC ? 1 : err <= -4 && err >= -FML_RESYNC ? -1 : 0;
+            }
+        } else {
+#endif
         if (ui_req)
             f->msg_follow = 1;                      /* its own PLAY / STOP: the leader's are what count */
         if (f->l_playing && !f->playing) {
@@ -376,6 +415,9 @@ static uint32_t fml_block(fml_t *f, uint32_t t, uint32_t n, uint32_t bpm, uint32
                 c = err >= 4 ? 1 : err <= -4 ? -1 : 0;
             }
         }
+#if FELUCCA_HEADPHONE_AUDIO
+        }
+#endif
     } else {                                        /* no link, no timeline yet, or no role: as CLK INT */
         f->pending = 0;
         if (ui_req == 1u || ui_req == 3u) {

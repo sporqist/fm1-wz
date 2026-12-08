@@ -51,6 +51,7 @@ wifi-test: headers
 	$(PYTHON) tests/wz_leave_sync.py
 	$(PYTHON) tests/wz_play_loss.py
 	$(PYTHON) tests/wz_guest_follow.py
+	$(PYTHON) tests/wz_session_modes.py
 	WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 $(PYTHON) tests/wifi/pair.py
 	WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 $(PYTHON) tests/wifi/guided.py
 wifi: wifi-test loader
