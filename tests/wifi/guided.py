@@ -245,7 +245,7 @@ def happy(world):
     assert not h.r.lib.endpoint_pairing() and not g.r.lib.endpoint_pairing()
     payload = bytes(range(20))
     assert g.r.lib.wz_wifi_send(payload, 20)
-    print(f"ok  Both approve {hcode}: shared bond saved after WPA2 came up; FM-Link payloads flow")
+    print(f"ok  Both approve {hcode}: shared bond saved after the session link came up; FM-Link payloads flow")
     return h, g
 
 
@@ -533,6 +533,7 @@ def build(folder):
     cc = os.environ.get("CC", "cc")
     subprocess.run([cc, "-O1", "-g", "-shared", "-fPIC", "-Wl,-Bsymbolic", "-Itests/wifi",
                     "-Ifirmware/third_party/fm1_wifi", *os.environ.get("WZ_SAN", "").split(),
+                    *os.environ.get("WZ_WIFI_DEFS", "").split(),
                     "tests/wifi/endpoint.c", "-o", radio], cwd=ROOT, check=True)
     panel = folder / "panel.so"
     subprocess.run([cc, "-O2", "-shared", "-fPIC", "-Wno-int-to-pointer-cast", "-DFELUCCA_BLE=1",

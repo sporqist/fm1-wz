@@ -17,7 +17,7 @@ from wifi.pair import Endpoint
 
 
 class Wire:
-    """Run actual Wi-Fi handshake, IP and demultiplexing over two mock MACs."""
+    """Run the actual Wi-Fi session hello, sealing and demultiplexing over two mock MACs."""
     def __init__(self, root):
         for name in ("ap", "sta"):
             shutil.copyfile(root / "mac.so", root / (name + ".so"))
@@ -67,7 +67,8 @@ def build(folder, harness="tests/wz_bulk_device.c"):
                 for mode, name in enumerate(("legacy", "wifi"))]
         jobs.append(pool.submit(compile, "phones", "-Ifirmware/third_party/libsbc/include", "tests/wz_pair_audio.c",
                                 "firmware/third_party/libsbc/src/sbc.c", "firmware/third_party/libsbc/src/bits.c"))
-        jobs.append(pool.submit(compile, "mac", "-Itests/wifi", "-Ifirmware/third_party/fm1_wifi", "tests/wifi/endpoint.c"))
+        jobs.append(pool.submit(compile, "mac", "-Itests/wifi", "-Ifirmware/third_party/fm1_wifi",
+                                *os.environ.get("WZ_WIFI_DEFS", "").split(), "tests/wifi/endpoint.c"))
         for job in jobs:
             job.result()
 

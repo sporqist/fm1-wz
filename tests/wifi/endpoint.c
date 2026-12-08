@@ -35,6 +35,17 @@ void endpoint_tick(unsigned now, int enabled, int host)
     wz_wifi_service(enabled,host);
 }
 int endpoint_pairing(void) { return pairing; }
+/* Restart the nonce source, as a unit whose generator repeats (rawlink.py). */
+void endpoint_seed(unsigned seed) { rng = seed; }
+/* 0 raw link sealed in software, 1 raw link sealed by the MAC, 2 WPA2 and IP. */
+int endpoint_transport(void)
+{
+#if WZ_WIFI_IP
+    return 2;
+#else
+    return WZ_LINK_HW_CCMP;
+#endif
+}
 
 /* The target links the vendor P-192, SHA-256 and HMAC already used for
  * Classic pairing. The host substitutes the reference in sas_crypto.py. */

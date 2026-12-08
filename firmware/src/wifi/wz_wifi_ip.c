@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * One WPA2 peer with IPv4 and UDP. Included by wz_wifi.c, which defines the
+ * WZ_WIFI_IP=1: one WPA2 peer with IPv4 and UDP, kept for an edition that
+ * needs IP, such as Ableton Link. Included by wz_wifi.c, which defines the
  * shared state, framing helpers and service entry.
  * The AP and station handshake records have mutually exclusive lifetimes.
  */

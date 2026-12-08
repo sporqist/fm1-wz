@@ -1,4 +1,6 @@
-"""Two WZ endpoints exchange the actual WPA2 handshake and IPv4/UDP FM-Link frames."""
+"""Two WZ endpoints exchange the session hello and FM-Link frames over the raw link.
+
+WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 runs the same checks over the WPA2 and IPv4/UDP transport."""
 import ctypes as C
 from collections import deque
 from pathlib import Path
@@ -9,6 +11,10 @@ import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sas_crypto  # noqa: E402
+
+DEFS = os.environ.get("WZ_WIFI_DEFS", "").split()
 TX = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint, C.c_uint, C.c_uint)
 RX = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint)
 MSG = C.CFUNCTYPE(None, C.c_void_p, C.c_uint)
@@ -23,6 +29,9 @@ class Endpoint:
         self.receive = RX(self.rx)
         self.delivery = MSG(lambda p, n: self.messages.append(C.string_at(p, n)))
         self.lib.endpoint_init(identity, self.transmit, self.receive, self.delivery)
+        # The session hello uses the vendor HMAC-SHA-256, simulated here.
+        self.crypto = sas_crypto.Crypto()
+        self.crypto.install(self.lib)
         self.drop = False
 
     def tx(self, p, n, slot, ack):
@@ -44,7 +53,7 @@ class Endpoint:
 def run(folder, benchmark=False):
     a = folder / "a.so"
     subprocess.run([os.environ.get("CC", "cc"), "-O2", "-shared", "-fPIC", "-Wl,-Bsymbolic",
-                    "-Itests/wifi", "-Ifirmware/third_party/fm1_wifi", "-I"+str(folder),
+                    "-Itests/wifi", "-Ifirmware/third_party/fm1_wifi", "-I"+str(folder), *DEFS,
                     "tests/wifi/endpoint.c", "-o", a], cwd=ROOT, check=True)
     b = folder / "b.so"
     shutil.copyfile(a, b)
@@ -152,7 +161,8 @@ def run(folder, benchmark=False):
         session_pair.run(folder, phones, phones, transfer=transfer)
     headphone_pair.run(*encoders,
                        service=lambda: transfer(True, bytes(range(20))))
-    print("WPA2 Host/Join, bidirectional 20-byte UDP, outage recovery and role exchange passed")
+    transport = ("Raw link", "Raw link (MAC CCMP)", "WPA2 and UDP")[host.lib.endpoint_transport()]
+    print(f"{transport} Host/Join, bidirectional 20-byte FM-Link, outage recovery and role exchange passed")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * One Wi-Fi peer. Panel pairing supplies the bond. The transport
- * (wz_wifi_ip.c: WPA2, IPv4 and UDP) carries a type byte and body, so
- * wz_sas.c and the panel see one service.
+ * One Wi-Fi peer. Panel pairing supplies the bond.
+ * The default transport is a raw 802.11 link with no association, IP or UDP
+ * (wz_link.c). WZ_WIFI_IP=1 builds the WPA2, IPv4 and UDP transport instead
+ * (wz_wifi_ip.c). Both carry the same type byte and body, so wz_sas.c and the
+ * panel see one service. See docs/experiments/raw-link.md.
  */
 #include "wz_wifi.h"
+#ifndef WZ_WIFI_IP
+#define WZ_WIFI_IP 0
+#endif
 #ifdef WZ_WIFI_TEST
 #include "fake_mac.h"
 uint32_t core_ms(void);
@@ -28,8 +33,8 @@ static uint32_t last_rx, beacon_at, retry_at, started, hello_at;
 static uint8_t pairing, sas_reset;
 static void sas_rx(const uint8_t *p, unsigned n);
 int wz_wifi_ready(void) { return connected && !pairing; }
-/* Map-checked against the MAC DMA ceiling. */
-enum { TX_MAX = 576 };
+/* Map-checked against the MAC DMA ceiling. A raw frame never exceeds 238 bytes. */
+enum { TX_MAX = WZ_WIFI_IP ? 576 : 240 };
 uint32_t wz_wifi_tx_dma[(FM1_WIFI_TX_HDR + TX_MAX) / 4];
 uint32_t wz_wifi_rx_dma[(1024 + 8) / 4 + 1];
 
@@ -97,7 +102,11 @@ static int prepare(int enabled, int host, uint32_t now)
     if (next != role) change_role(next, now);
     return role;
 }
+#if WZ_WIFI_IP
 #include "wz_wifi_ip.c"
+#else
+#include "wz_link.c"
+#endif
 
 int wz_wifi_send(const uint8_t *p, uint32_t n)
 {

@@ -144,7 +144,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     if wifi:
         flags.append("-DWZ_WIFI_SESSION=1")
         dest = OUT / "wz_wifi.o"
-        commands.append(("cc", *[f for f in flags if f != "-flto"], "-mllvm", "-pi32v2-large-program=true", "-DFM1B_WIFI_AP=1", "-Ifirmware/third_party/fm1_wifi",
+        commands.append(("cc", *[f for f in flags if f != "-flto"], "-mllvm", "-pi32v2-large-program=true", "-DFM1B_WIFI_AP=1", *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
                          "-I" + str(ble_libs.SDK / "include_lib/newlib/include"), "-c",
                          build.FW / "src/wifi/wz_wifi.c", "-o", dest))
         objects.append(dest)
