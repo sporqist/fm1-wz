@@ -602,8 +602,17 @@ void device_known_peer(void)
 }
 void replica_test_time(unsigned stamp, unsigned local_offset)
 {
+    /* The tick counter wraps every 178.9 s as TIMER4 does; fm1_ms, the core's millisecond count, keeps counting
+     * (main.c). Before the first wrap, or for a step back in time, fm1_ms is the stamp in ms as it always was. */
+    static uint64_t ms_ticks;
+    static unsigned last;
+    if (stamp >= last || last - stamp >= 0x80000000u)
+        ms_ticks += (unsigned)(stamp - last);
+    else
+        ms_ticks = stamp;
+    last = stamp;
     host_ticks = stamp + local_offset;
-    fm1_ms = stamp / 24000u;
+    fm1_ms = (uint32_t)(ms_ticks / 24000u);
     bt_fml_heard = host_ticks;
 }
 void replica_test_wire(void) { bt_fml_frame(); ws_frame(); bt_session_pending(); }
