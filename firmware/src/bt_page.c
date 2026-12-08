@@ -1090,6 +1090,27 @@ static void bt_page_draw(void)
     }
 }
 
+#if WZ_WIFI_SESSION
+/* The session link came up in the other role than this unit claimed (wifi/wz_link.c: the two units' saved roles
+ * disagreed, so one yielded): take that role as HOST or JOIN would, keeping the bond, the mode and the partner, so the
+ * host shares and the guest syncs as after any relink. Saved, so the next relink claims it firmly. */
+static void bt_session_adopt(int join)
+{
+    if (ws.mode) {
+        ws_mode(WS_OFF);
+        song.seq_mode = 0;
+    }
+    if (join && song.playing) transport_req = 2;
+    song.g[G_CLOCK] = join ? CLK_LINK : 0;
+    session_clock_pinned = 1;
+    bt_join_wait = join ? BT_JOIN_OFFER : BT_JOIN_NONE;
+    bt_st.r.rsv[0] = (uint8_t)(1 + join);
+    if (!bt_time_only()) bt_st.r.rsv[1] = join ? BT_SESSION_NONE : BT_SESSION_HOST_PENDING;
+    bt_st_save();
+    ui.force = 1;
+}
+#endif
+
 /* the main loop's hook (felucca.c ed_service: every pass and in its 15 ms wait): the BT stack's slice (at most 5 ms,
  * ble/ble.c), then the core's own Bluetooth work, cheap while nothing changed */
 static void bt_service(void)
@@ -1100,8 +1121,18 @@ static void bt_service(void)
         bt_boot_clean = (uint8_t)BT_BOOT_CLEAN();
     }
 #if FELUCCA_HEADPHONE_AUDIO
-    if (btp.on)
+    if (btp.on) {
+#if WZ_WIFI_SESSION
+        int settled = ble_ui_link_role(), join = song.g[G_CLOCK] == CLK_LINK;
+        if (settled && pair_active && pair_guided != 1 && (settled == 1) != join && !ws_file_active()) {
+            bt_session_adopt(settled == 1);
+            join = settled == 1;
+        }
+        /* (a role from JOIN AT BOOT or RECONNECT without a saved one is a default: wz_link.c answers) */
+        ble_ui_link_claim(bt_st.r.rsv[0] == 1 + join);
+#endif
         ble_ui_role(song.g[G_CLOCK] != CLK_LINK);
+    }
 #endif
     ble_service();
     bt_devs_frame();                                /* the saved devices: each link's target, the scan wanted */

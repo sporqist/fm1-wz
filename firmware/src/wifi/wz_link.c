@@ -8,7 +8,7 @@
  *
  *   0, 4     pairing ping and wz_sas.c message, clear, partner only
  *   5        pairing announcement "WZ2P-<name>", broadcast by the host
- *   6 HELLO1 guest, broadcast: tag(4) Nj(16)
+ *   6 HELLO1 broadcast: tag(4) Nj(16) claim(1)
  *   7 HELLO2 host to guest: Nh(16) host confirmation(8)
  *   8 HELLO3 guest to host: guest confirmation(8)
  *   9 SEALED PN(4, little endian), then the type byte and body, MIC(8)
@@ -21,6 +21,15 @@
  * and the three addresses as associated data. Each receiver keeps a 32-frame
  * replay window. The hello confirmations are HMAC outputs, so a hello needs no
  * AES. See docs/experiments/raw-link.md.
+ *
+ * Relinking a bonded pair: each unit claims the role its panel chose (JOIN AT BOOT and RECONNECT restore the role
+ * saved with the session), and the two saved roles can disagree: both HOST or both JOIN (hardware, 2026-12-08: both
+ * units waited as HOST, and a HOST sent nothing until a guest's HELLO1 came, so neither ever transmitted). So while
+ * not linked every unit broadcasts HELLO1 with its claim (role, and CLAIM_FIRM when it is the role saved with the
+ * session rather than a default), and exactly one of the two answers it (answers()): the HOST of a JOIN; of two equal
+ * claims the firm one keeps its claim, and of two as firm the lower address hosts. The unit that answered hosts the
+ * link; wz_wifi_link_role() tells the panel, which takes that role (bt_page.c bt_session_adopt). A 21-byte HELLO1
+ * (firmware before this) claims a firm JOIN.
  *
  * WZ_LINK_HW_CCMP=1 instead lets the MAC seal: the host-to-guest key goes into
  * WCID 1 for both directions, the frame carries the Protected bit and the MAC
@@ -36,13 +45,13 @@
 #endif
 
 enum { ANNOUNCE = 5, HELLO1, HELLO2, HELLO3, SEALED, HDR = 24, SEAL_HDR = HDR + 5,
-       MIC = WZ_LINK_HW_CCMP ? 0 : 8, HELLO_MS = 102 };
+       MIC = WZ_LINK_HW_CCMP ? 0 : 8, HELLO_MS = 102, CLAIM_FIRM = 4 };
 static const uint8_t any[6] = {255, 255, 255, 255, 255, 255};
-/* The hello in progress: the partner, both nonces and the derived keys.
- * step 1 once okm is derived (the host's answer), 2 once installed. */
+/* The hellos in progress: hs the one this unit answers (it hosts), hi its own (it joins); each the partner, both
+ * nonces and the derived keys. hs.step 1 once okm is derived (the host's answer), 2 once installed. */
 static struct {
     uint8_t mac[6], nj[16], nh[16], okm[64], step;
-} hs;
+} hs, hi;
 static struct {
     uint8_t tx[16], rx[16];
     uint32_t tx_pn, rx_pn, rx_win;
@@ -217,10 +226,10 @@ static int link_send(unsigned type, const uint8_t *a, unsigned an, const uint8_t
 }
 
 /* HKDF-SHA-256: extract with salt Nj || Nh and the bond, then expand 64 bytes. */
-static void derive(uint8_t okm[64], const uint8_t *host, const uint8_t *guest, const uint8_t *nh)
+static void derive(uint8_t okm[64], const uint8_t *host, const uint8_t *guest, const uint8_t *nj, const uint8_t *nh)
 {
     uint8_t m[50], prk[32];
-    memcpy(m, hs.nj, 16);
+    memcpy(m, nj, 16);
     memcpy(m + 16, nh, 16);
     hmacCompute(&sha256HashAlgo, m, 32, current_code, 8, prk);
     memcpy(m + 32, "WZRL1", 5);
@@ -235,22 +244,27 @@ static void derive(uint8_t okm[64], const uint8_t *host, const uint8_t *guest, c
 }
 static void install(int host_side)
 {
-    memcpy(peer, hs.mac, 6);
-    memcpy(sess.tx, hs.okm + (host_side ? 0 : 16), 16);
-    memcpy(sess.rx, hs.okm + (host_side ? 16 : 0), 16);
+    const uint8_t *okm = host_side ? hs.okm : hi.okm;
+    memcpy(peer, host_side ? hs.mac : hi.mac, 6);
+    memcpy(sess.tx, okm + (host_side ? 0 : 16), 16);
+    memcpy(sess.rx, okm + (host_side ? 16 : 0), 16);
     sess.tx_pn = sess.rx_pn = sess.rx_win = 0;
     keyed = 1;
 #if WZ_LINK_HW_CCMP
     fm1_wifi_addr_wr(FM1_WIFI_WCID_ADDR(KEYED), peer, 0);
-    fm1_wifi_key_wr(FM1_WIFI_PKEY(KEYED), hs.okm);
+    fm1_wifi_key_wr(FM1_WIFI_PKEY(KEYED), okm);
     fm1_wifi_mac_wr(FM1_WIFI_WCID_ATTR(KEYED), FM1_WIFI_CIPHER_CCMP << 1 | 1);
     fm1_wifi_mac_wr(FM1_WIFI_IVEIV(KEYED), 0x20000001u);
     fm1_wifi_mac_wr(FM1_WIFI_IVEIV(KEYED) + 4, 0);
 #endif
 }
-static void link_up(void)
+/* host_side: this unit answered the hello. A bonded link may settle the other role than the panel claimed. */
+static void link_up(int host_side)
 {
-    if (!pairing) core_wifi_paired();
+    if (!pairing) {
+        core_wifi_paired();
+        if (role != (host_side ? HOST : JOIN)) role = host_side ? HOST : JOIN, settled = 1;
+    }
     connected = 1;
     last_rx = hello_at = core_ms();
 }
@@ -260,9 +274,10 @@ static void change_role(int next, uint32_t now)
     if (role || next) clear_hw_keys();
 #endif
     memset(&hs, 0, sizeof hs);
+    memset(&hi, 0, sizeof hi);
     memset(&sess, 0, sizeof sess);
     memset(peer, 0, sizeof peer);
-    connected = keyed = 0;
+    connected = keyed = settled = 0;
     role = next;
     started = retry_at = beacon_at = now;
     if (!next) return;
@@ -283,44 +298,55 @@ static void change_role(int next, uint32_t now)
     uint8_t d[32];
     hmacCompute(&sha256HashAlgo, current_code, 8, "WZRL tag", 8, d);
     memcpy(tag, d, sizeof tag);
-    if (role == JOIN) random_bytes(hs.nj, 16);
+    random_bytes(hi.nj, 16);                        /* both roles hello (see the top) */
+}
+
+/* 1 if this unit answers a bonded HELLO1 carrying the partner's claim, and so hosts the link. Both units decide
+ * alike from the two claims, so exactly one answers. */
+static int answers(const uint8_t *from, unsigned claim)
+{
+    unsigned firm = claim_firm ? CLAIM_FIRM : 0;
+    if ((claim & 3u) != role) return role == HOST;
+    if ((claim & CLAIM_FIRM) != firm) return role == HOST ? firm != 0 : !firm;
+    return memcmp(mac, from, 6) < 0;
 }
 
 static void hello(const uint8_t *from, const uint8_t *b, unsigned n)
 {
     uint8_t okm[64];
-    if (role == HOST && b[0] == HELLO1 && n == 21 && !differ(b + 1, tag, 4)) {
+    if (b[0] == HELLO1 && (n == 21 || n == 22) && !differ(b + 1, tag, 4) &&
+        answers(from, n == 22 ? b[21] : JOIN | CLAIM_FIRM)) {
         /* A repeat of the current hello gets the same answer. Nothing here
          * touches an established link until HELLO3 proves the bond. */
         if (memcmp(hs.mac, from, 6) || memcmp(hs.nj, b + 5, 16)) {
             memcpy(hs.mac, from, 6);
             memcpy(hs.nj, b + 5, 16);
             random_bytes(hs.nh, 16);
-            derive(hs.okm, mac, from, hs.nh);
+            derive(hs.okm, mac, from, hs.nj, hs.nh);
             hs.step = 1;
         }
         send_clear(from, HELLO2, hs.nh, 16, hs.okm + 32, 8);
-    } else if (role == HOST && b[0] == HELLO3 && n == 9 && hs.step && !memcmp(hs.mac, from, 6)
+    } else if (b[0] == HELLO3 && n == 9 && hs.step && !memcmp(hs.mac, from, 6)
                && !differ(b + 1, hs.okm + 40, 8)) {
         if (hs.step == 1) {
             install(1);
             hs.step = 2;
-            link_up();
+            link_up(1);
         }
         link_send(0, 0, 0, 0, 0);
         hello_at = core_ms() + 400;
-    } else if (role == JOIN && b[0] == HELLO2 && n == 25 && !connected) {
-        if (keyed && !memcmp(hs.mac, from, 6) && !memcmp(hs.nh, b + 1, 16)) {
-            send_clear(from, HELLO3, hs.okm + 40, 8, 0, 0);
+    } else if (b[0] == HELLO2 && n == 25 && !connected && hs.step != 2) {
+        if (keyed && !memcmp(hi.mac, from, 6) && !memcmp(hi.nh, b + 1, 16)) {
+            send_clear(from, HELLO3, hi.okm + 40, 8, 0, 0);
             return;
         }
-        derive(okm, from, mac, b + 1);
+        derive(okm, from, mac, hi.nj, b + 1);
         if (differ(okm + 32, b + 17, 8)) return;
-        memcpy(hs.mac, from, 6);
-        memcpy(hs.nh, b + 1, 16);
-        memcpy(hs.okm, okm, sizeof okm);
+        memcpy(hi.mac, from, 6);
+        memcpy(hi.nh, b + 1, 16);
+        memcpy(hi.okm, okm, sizeof okm);
         install(0);
-        send_clear(from, HELLO3, hs.okm + 40, 8, 0, 0);
+        send_clear(from, HELLO3, hi.okm + 40, 8, 0, 0);
         retry_at = core_ms() + HELLO_MS;
     }
 }
@@ -337,7 +363,7 @@ static void receive(uint8_t *p, unsigned len)
         else if ((b[0] == 0 || b[0] == 4) && to_us && (role == HOST || sas.target)) {
             if (!connected && role == HOST) memcpy(peer, p + 10, 6);
             if (memcmp(peer, p + 10, 6)) return;
-            if (!connected) link_up();
+            if (!connected) link_up(role == HOST);
             payload_rx(b, n);
         }
         return;
@@ -345,7 +371,7 @@ static void receive(uint8_t *p, unsigned len)
     if (b[0] == SEALED && to_us) {
         unsigned m = unseal(p, len);
         if (!m) { DIAG(DG_UNSEAL); return; }
-        if (!connected) link_up();                  /* the guest's first frame under the new keys */
+        if (!connected) link_up(0);                 /* the guest's first frame under the new keys */
         payload_rx(b + 5, m);
     } else if (b[0] >= HELLO1 && b[0] <= HELLO3 && (to_us || b[0] == HELLO1))
         hello(p + 10, b, n);
@@ -396,8 +422,13 @@ void wz_wifi_service(int enabled, int host)
         if (now - started >= 5000) { change_role(role, now); return; }
         if (role == JOIN && pairing) {
             if (sas.target) send_clear(peer, 0, 0, 0, 0, 0);
-        } else if (role == JOIN && keyed) send_clear(peer, HELLO3, hs.okm + 40, 8, 0, 0);
-        else if (role == JOIN) send_clear(any, HELLO1, tag, 4, hs.nj, 16);
+        } else if (!pairing && keyed) send_clear(peer, HELLO3, hi.okm + 40, 8, 0, 0);
+        else if (!pairing) {
+            uint8_t h[17];
+            memcpy(h, hi.nj, 16);
+            h[16] = (uint8_t)(role | (claim_firm ? CLAIM_FIRM : 0));
+            send_clear(any, HELLO1, tag, 4, h, 17);
+        }
         retry_at = now + (pairing ? 400 : HELLO_MS);
     }
 }

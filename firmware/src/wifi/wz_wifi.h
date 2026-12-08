@@ -3,6 +3,9 @@
 #include <stdint.h>
 void wz_wifi_service(int enabled, int host);
 int wz_wifi_ready(void);
+/* The linked session's role, as the link settled it (1 JOIN, 2 HOST; 0 not linked). host's bit 1 in
+ * wz_wifi_service: the claimed role is the one saved with the session. */
+int wz_wifi_link_role(void);
 int wz_wifi_peer(uint8_t id[7]);
 int wz_wifi_send(const uint8_t *p, uint32_t len);
 /* Extended file and replica replies share the same bounded 8-byte envelope.

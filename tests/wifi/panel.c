@@ -62,3 +62,26 @@ double layer_bench_render(int32_t *pcm)
     return (end.tv_sec-start.tv_sec)*1e6 + (end.tv_nsec-start.tv_nsec)/1e3;
 }
 #endif
+
+/* Relink probes (tests/wifi/relink.py): the saved session role and request (bt_st rsv[0], rsv[1]), the clock role,
+ * JOIN AT BOOT and LEAVE, whether a session is active, and the hardware boot (bt_autostart at 5 s after power-on). */
+unsigned device_saved_role(void) { return bt_st.r.rsv[0] | bt_st.r.rsv[1] << 8; }
+int device_clock(void) { return song.g[G_CLOCK]; }
+void device_join_at_boot(int on) { wz_pref.manual = !on; bt_st_save(); bt_st_poll(); }
+int device_left(void) { return wz_pref.left; }
+int device_pair_active(void) { return pair_active; }
+int device_ws_mode(void) { return ws.mode; }
+int device_replica_ready(void) { return replica.ready; }
+void device_cold_boot(void) { btp.on = 0; bt_boot_clean = 1; bt_auto_done = 0; ui.menu = 0; wz_route = 0; }
+void device_autostart(void) { bt_autostart(); }
+int device_radio_claim(void) { return (bs_role == 1) | bs_link_firm << 1; }
+void device_link_role(int role) { bs_link_role = role; }
+void device_set_saved_role(unsigned role) { bt_st.r.rsv[0] = (uint8_t)role; bt_st_save(); bt_st_poll(); }
+void device_fml_peer(const uint8_t id[7]) { memcpy(bs_fml_peer, id, 7); }
+void device_leave(void) { wz_quit(0); }
+unsigned device_session_debug(void)
+{
+    return (unsigned)ws_live() | (unsigned)ss_resume_pending() << 1 | (unsigned)bt_offer << 2 | (unsigned)bt_join_wait << 5 |
+           (unsigned)UI_RESTORING() << 8 | (unsigned)ui.confirm << 9 | (unsigned)fml_linked(&bt_fml, fm1_ticks()) << 10 |
+           (unsigned)bt_fml.role << 11 | (unsigned)ble_ui_role_now() << 14 | (unsigned)ble_fml_ready() << 15 | (unsigned)ui.menu << 16;
+}

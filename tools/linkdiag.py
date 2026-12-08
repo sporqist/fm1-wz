@@ -107,7 +107,9 @@ PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "dr
 XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending",
            # the transmit path (txfix builds; wz_wifi.c TXC_*)
            "txq_queued", "txq_busy", "txq_started", "txq_done", "txq_waited_room", "txq_abandoned", "txq_depth_max",
-           "txq_cost_us_max", "txq_pcnt", "txq_sta", "txq_pbf")
+           "txq_cost_us_max", "txq_pcnt", "txq_sta", "txq_pbf",
+           # relinkfix builds: txq_cost_us_max leaves out the audio ISR's time; the wall clock's maximum
+           "txq_wall_us_max")
 RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", "prev_frames", "wdt_boot",
          "wdt_op", "wdt_task", "wdt_pc", "wdt_frame", "wdt_con")
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
@@ -295,7 +297,8 @@ def rows(d, prev):
         out += [("TXQ queued / refused", f"{rate('txq_queued')} / {d['txq_busy']} (queue full)"),
                 ("TXQ started / done", f"{d['txq_started']} / {d['txq_done']} (open {d['txq_started'] - d['txq_done'] - d['txq_abandoned']})"),
                 ("TXQ waited room / abandoned", f"{d['txq_waited_room']} / {d['txq_abandoned']}"),
-                ("TXQ depth max / cost max", f"{d['txq_depth_max']} / {d['txq_cost_us_max']} us per call"),
+                ("TXQ depth max / cost max", f"{d['txq_depth_max']} / {d['txq_cost_us_max']} us per call" +
+                 (f" (wall {d['txq_wall_us_max']} us with the audio ISR)" if "txq_wall_us_max" in d else "")),
                 ("TXQ last wait PCNT/STA/PBF", f"{d['txq_pcnt']:#010x} / {d['txq_sta']:#010x} / {d['txq_pbf']:#x}")]
     r = d.get("reset")
     if r:

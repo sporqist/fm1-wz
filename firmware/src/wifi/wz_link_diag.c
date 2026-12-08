@@ -33,8 +33,9 @@
  *            previous query (ms; resets), the RX DMA's frame-waiting bit now (registers read only);
  *            then the transmit path (wz_wifi.c TXC_*): frames queued, refused (queue full), transfers
  *            started, completed, frames that waited for MAC room, transfers abandoned, the deepest
- *            queue, the longest main-loop time in one transmit or service call (us; resets), and
- *            TXRXQ_PCNT, TXRXQ_STA, PBF_DBG when a frame last waited for room
+ *            queue, the longest main-loop time in one transmit or service call without the audio ISR's
+ *            (us; resets), and TXRXQ_PCNT, TXRXQ_STA, PBF_DBG when a frame last waited for room; then
+ *            (u32 x 18) the longest such call by the wall clock, the audio ISR included (us; resets)
  * Later sections ('H', editor.c) follow as tag, length, data. */
 enum { DG_PASS, DG_RX, DG_RX_ERR, DG_RX_SHORT, DG_BACKLOG,
        DG_NOT_DATA, DG_FLAGS, DG_BSSID, DG_GROUP_SRC, DG_SELF, DG_OTHER_UC,   /* receive()'s header checks */
@@ -44,7 +45,7 @@ enum { DG_PASS, DG_RX, DG_RX_ERR, DG_RX_SHORT, DG_BACKLOG,
 enum { DG_RING = 8, DG_SNAP = 28, DG_COUNTERS = 152, DG_FRAMES = DG_COUNTERS + 4 * DG_N,
        DG_BYTES = DG_FRAMES + DG_RING * (8 + DG_SNAP) };
 enum { DX_STALE, DX_B2B, DX_TX_MIN, DX_TX_MAX, DX_GAP, DX_PEND, DX_QUEUED, DX_BUSY, DX_STARTED, DX_DONE,
-       DX_WAITED, DX_ABANDONED, DX_QMAX, DX_COST, DX_PCNT, DX_STA, DX_PBF, DX_N };
+       DX_WAITED, DX_ABANDONED, DX_QMAX, DX_COST, DX_PCNT, DX_STA, DX_PBF, DX_WALL, DX_N };
 _Static_assert(DG_FRAMES == 316, "tools/linkdiag.py's layout");
 static struct {
     uint32_t c[DG_N], mac[10], bad_word, filter, x[DX_N], tx_ms, pass_ms;
@@ -184,11 +185,11 @@ unsigned wz_link_diag(uint8_t *o, unsigned max, const uint8_t *arg, unsigned an)
         [DX_QUEUED] = TXC_QUEUED + 1, [DX_BUSY] = TXC_BUSY + 1, [DX_STARTED] = TXC_STARTED + 1,
         [DX_DONE] = TXC_DONE + 1, [DX_WAITED] = TXC_WAITED + 1, [DX_ABANDONED] = TXC_ABANDONED + 1,
         [DX_QMAX] = TXC_QMAX + 1, [DX_COST] = TXC_COST_US + 1, [DX_PCNT] = TXC_PCNT + 1, [DX_STA] = TXC_STA + 1,
-        [DX_PBF] = TXC_PBF + 1};
+        [DX_PBF] = TXC_PBF + 1, [DX_WALL] = TXC_WALL_US + 1};
     *w++ = 'X';
     *w++ = 4u * DX_N;
     for (unsigned i = 0; i < DX_N; ++i) w = put32(w, from_txq[i] ? txq.c[from_txq[i] - 1] : dg.x[i]);
     dg.x[DX_GAP] = 0;
-    txq.c[TXC_COST_US] = 0;
+    txq.c[TXC_COST_US] = txq.c[TXC_WALL_US] = 0;
     return (unsigned)(w - o);
 }

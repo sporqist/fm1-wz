@@ -24,6 +24,8 @@ void ble_ui_scan_want(int on) { (void)on; }
 void ble_ui_want(int on) { (void)on; }
 int ble_ui_conn_name(char out[24]) { (void)out; return 0; }
 void ble_ui_role(int device) { (void)device; }
+void ble_ui_link_claim(int firm) { (void)firm; }
+int ble_ui_link_role(void) { return 0; }
 uint32_t ble_ui_role_now(void) { return 0; }
 #if FELUCCA_HEADPHONE_AUDIO
 int ble_fml_peer(uint8_t id[7]) { (void)id; return 0; }

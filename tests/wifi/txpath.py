@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rawlink  # noqa: E402
 
 (QUEUED, BUSY, STARTED, DONE, WAITED, ABANDONED, STALE, QMAX, US_MIN, US_MAX, COST, PCNT, STA, PBF, FIFO, FIFO_OK,
- FIFO_ACK, FIFO_ACK_OK, FIFO_LAST, DEPTH) = range(20)
+ FIFO_ACK, FIFO_ACK_OK, FIFO_LAST, WALL, DEPTH) = range(21)
 ALTERED, OVERLAP, FULL_STARTS, STARTS, COMPLETED, ABORTED, POLLS, OPEN = range(8)
 TXQ = 4                                              # wz_wifi.c: TXQ buffers, TXQ - 1 queued or open
 

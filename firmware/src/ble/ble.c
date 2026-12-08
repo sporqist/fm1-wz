@@ -189,7 +189,7 @@ void ble_service(void)                             /* the main loop (ed_service)
     ble_tick();                                    /* the start's deadline */
 #if WZ_WIFI_SESSION
     role_now = role_want;
-    wz_wifi_service(st == BLE_IDLE && want, role_now);
+    wz_wifi_service(st == BLE_IDLE && want, (int)role_now | link_firm << 1);
 #else
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the
                                                     * MIDI link up / down to the core */

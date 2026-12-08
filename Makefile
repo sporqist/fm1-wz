@@ -57,6 +57,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/guided.py
 	$(PYTHON) tests/wifi/rawlink.py
 	$(PYTHON) tests/wifi/txpath.py
+	$(PYTHON) tests/wifi/relink.py
 	$(PYTHON) tests/wifi/linkdiag_test.py
 	$(PYTHON) tests/wifi/remote_test.py
 	$(PYTHON) tests/wz_leave_sync.py

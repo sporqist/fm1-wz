@@ -119,7 +119,8 @@ class Unit:
 
     def tick(self, now, draw):
         self.r.lib.endpoint_code(self.code if self.p.core_wifi_code(self.code) else None)
-        self.r.lib.endpoint_tick(now, self.p.device_radio_want(), self.p.device_radio_role() == 1)
+        self.r.lib.endpoint_tick(now, self.p.device_radio_want(), self.p.device_radio_claim())
+        self.p.device_link_role(self.r.lib.wz_wifi_link_role())
         ready = self.r.lib.wz_wifi_ready()
         if ready != self.linked:
             self.p.device_link(ready)

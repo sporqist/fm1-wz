@@ -19,7 +19,7 @@ WR = C.CFUNCTYPE(None, C.c_uint, C.c_uint)
 def diag(radio, arg=b""):
     out = (C.c_uint8 * 700)()
     n = radio.lib.wz_link_diag(out, len(out), arg, len(arg))
-    assert n == 316 + 8 * 36 + 2 + 68, n
+    assert n == 316 + 8 * 36 + 2 + 72, n
     body = bytes(out[:n])
     # the answer as editor.c frames it, through the script's own parser
     sysex = linkdiag.frame(linkdiag.CMD, body)

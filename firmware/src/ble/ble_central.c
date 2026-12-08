@@ -783,6 +783,14 @@ int ble_fml_send(const uint8_t *p, uint32_t len)
     return 1;
 #endif
 }
+#if WZ_WIFI_SESSION
+static uint8_t link_firm;
+void ble_ui_link_claim(int firm) { link_firm = firm != 0; }
+int ble_ui_link_role(void) { return wz_wifi_link_role(); }
+#else
+void ble_ui_link_claim(int firm) { (void)firm; }
+int ble_ui_link_role(void) { return 0; }
+#endif
 int ble_fml_ready(void) {
 #if WZ_WIFI_SESSION
     return wz_wifi_ready();
