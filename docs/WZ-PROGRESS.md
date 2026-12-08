@@ -26,6 +26,7 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] M1–M3. [Model RAM, flash and interrupted writes](experiments/layout.md). Keep the existing partitions. A second full image cannot fit. Wireless recovery still requires a trusted loader design and hardware qualification.
 - [x] Record [toolchain choices, fallback and reproducibility evidence](experiments/handoff.md) for the Stage 1 candidate.
 - [x] V1, V2 and V4–V10. [Measure the vendor libraries and replace the Wi-Fi Bluetooth stack on the host](experiments/vendor-libs.md). The vendor archives take 126 KB of the Wi-Fi image. fm1-base's open stack links with 78,076 bytes less flash and no binary-only library. Keep the vendor stack pending a headphone port and hardware tests. V3 [trims the vendor stack](experiments/vendor-trim.md) separately.
+- [x] [Trim the vendor radio stack](experiments/vendor-trim.md) with checked link-time stubs. Saves 1,112 and 1,116 bytes of flash and 192 and 176 bytes of RAM in Wi-Fi and WZ26. The pool is unchanged. WZ26 matched in the simulator. Pairing, reconnect and heap high-water need hardware.
 - [ ] Qualify candidates on a physical pair after consent.
 
 ### Host evidence
