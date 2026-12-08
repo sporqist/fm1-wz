@@ -58,3 +58,13 @@ int hp_forget(const uint8_t addr[6]) { (void)addr; return 0; }
 /* Target image comparison links the Wi-Fi core against an empty radio. */
 int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
 { (void)header; (void)data; (void)size; return 0; }
+#if WZ_WIFI_SESSION
+#include "wifi/wz_wifi.h"
+void wz_sas_open(const char *name) { (void)name; }
+void wz_sas_close(void) {}
+unsigned wz_sas_hosts(unsigned i, uint8_t id[6], char name[17]) { (void)i; (void)id; (void)name; return 0; }
+int wz_sas_pick(const uint8_t id[6]) { (void)id; return 0; }
+void wz_sas_decide(int approve) { (void)approve; }
+void wz_sas_view(wz_sas_view_t *v) { *v = (wz_sas_view_t){0}; }
+int wz_sas_bond(uint8_t code[8]) { (void)code; return 0; }
+#endif

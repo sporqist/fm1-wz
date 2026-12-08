@@ -2,10 +2,17 @@
 #define WZ_WIFI_TEST 1
 #include "../../firmware/src/wifi/wz_wifi.c"
 
-static uint8_t code[8];
-void endpoint_code(const uint8_t value[8]) { memcpy(code, value, 8); }
-int core_wifi_code(uint8_t out[8]) { memcpy(out, code, 8); return 1; }
-void core_wifi_paired(void) {}
+static uint8_t code[8], have_code = 1;
+static void (*paired_hook)(void);
+/* NULL leaves the radio without a session code, as a panel between sessions. */
+void endpoint_code(const uint8_t *value)
+{
+    have_code = value != 0;
+    if (value) memcpy(code, value, 8);
+}
+void endpoint_paired(void (*hook)(void)) { paired_hook = hook; }
+int core_wifi_code(uint8_t out[8]) { memcpy(out, code, 8); return have_code; }
+void core_wifi_paired(void) { if (paired_hook) paired_hook(); }
 static uint32_t clock_ms, identity, rng;
 static void (*deliver)(const uint8_t *, unsigned);
 uint32_t core_ms(void) { return clock_ms; }
@@ -26,4 +33,46 @@ void endpoint_tick(unsigned now, int enabled, int host)
 {
     clock_ms = now;
     wz_wifi_service(enabled,host);
+}
+int endpoint_pairing(void) { return pairing; }
+
+/* The target links the vendor P-192, SHA-256 and HMAC already used for
+ * Classic pairing. The host substitutes the reference in sas_crypto.py. */
+static int (*crypto_pub)(const uint8_t *, uint8_t *);
+static int (*crypto_dh)(const uint8_t *, const uint8_t *, uint8_t *);
+static void (*crypto_mac)(const void *, int, const void *, int, uint8_t *);
+void endpoint_crypto(int (*pub)(const uint8_t *, uint8_t *), int (*dh)(const uint8_t *, const uint8_t *, uint8_t *),
+                     void (*mac)(const void *, int, const void *, int, uint8_t *))
+{
+    crypto_pub = pub; crypto_dh = dh; crypto_mac = mac;
+}
+struct HashAlgo { int unused; };
+const struct HashAlgo sha256HashAlgo = {0};
+uECC_Curve uECC_secp192r1(void) { return 0; }
+int uECC_compute_public_key(const uint8_t *private_key, uint8_t *public_key, uECC_Curve curve)
+{
+    (void)curve;
+    return crypto_pub(private_key, public_key);
+}
+int uECC_shared_secret(const uint8_t *public_key, const uint8_t *private_key, uint8_t *secret, uECC_Curve curve)
+{
+    (void)curve;
+    return crypto_dh(public_key, private_key, secret);
+}
+int uECC_valid_public_key(const uint8_t *public_key, uECC_Curve curve)
+{
+    (void)curve;
+    return crypto_dh(public_key, 0, 0);
+}
+int sha256Compute(const void *data, int length, uint8_t *digest)
+{
+    crypto_mac(0, -1, data, length, digest);
+    return 0;
+}
+int hmacCompute(const struct HashAlgo *hash, const void *key, int key_length, const void *data, int length,
+                uint8_t *digest)
+{
+    (void)hash;
+    crypto_mac(key, key_length, data, length, digest);
+    return 0;
 }
