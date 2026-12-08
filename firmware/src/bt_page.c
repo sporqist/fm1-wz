@@ -17,7 +17,7 @@
  * power-on, from ui_input (gate 3 CALLERS), after a clean boot only. AUTOSTART and MODE (but FM-LINK) are saved with
  * the settings when the menu closes (btset); ROLE, RECONNECT, FM-LINK and the saved devices at once (bt_set.c's
  * store). Main loop only.
- * The Wi-Fi edition (WZ_WIFI_SESSION) keeps only the radio and the headphones on this page, AUDIO OUT (it was RADIO SETTINGS) under
+ * The Wi-Fi edition (WZ_WIFI_SESSION) keeps only the radio and the headphones on this page, WIRELESS (it was RADIO SETTINGS) under
  * SESSION (wz_panel.c): BLUETOOTH, AUTOSTART, HEADPHONES, BT VOL, SPEAKER, AUDIO SYNC, DELAY MS. Its session role,
  * mode, sharing, layout, peer view and recovery are SESSION's own rows (wz_panel.c). Its BLE unit scans and advertises
  * for nothing (ble.c: the session link is Wi-Fi, pairing is wz_pairing.c), so it has no RECONNECT, no saved-device
@@ -866,7 +866,7 @@ static void bt_page_draw(void)
 #endif
     char st[40], err[24], lb[24], t[8];
 #if WZ_WIFI_SESSION
-    const char *title = "AUDIO OUT", *e, *const *keys = KEYS;
+    const char *title = "WIRELESS", *e, *const *keys = KEYS;
 #else
     const char *title = "BLUETOOTH", *e, *const *keys = KEYS;
 #endif

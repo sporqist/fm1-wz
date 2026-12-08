@@ -113,10 +113,10 @@ int main(void)
     bt_st.loaded = 0;
     bt_st_load();
     assert(fx_peak_guard && speaker_mode() == SPEAKER_DIGITAL_ONLY && phone_db.last[0] == 7);
-    /* The menu's row is HEADPHONES, and the radio page behind SESSION > AUDIO OUT (titled so: MENU > HEADPHONES is another page) holds the radio and the
+    /* The menu's row is HEADPHONES, and the radio page behind SESSION > WIRELESS (titled so: MENU > HEADPHONES is another page) holds the radio and the
      * headphone rows only: the session rows (ROLE, MODE, SESSION, RECOVERY, LAYOUT) are SESSION's. */
     assert(!strcmp(MI_NAME[MI_BT], "HEADPHONES"));
-    assert(!strcmp(wz_actions[WA_ADVANCED], "AUDIO OUT") && md_width("AUDIO OUT") <= md_width("HEADPHONES"));   /* SESSION's entry */
+    assert(!strcmp(wz_actions[WA_ADVANCED], "WIRELESS") && md_width("WIRELESS") <= md_width("HEADPHONES"));   /* SESSION's entry */
     assert(BT_SET_ROWS == 7 && !BT_DEVICES);
     assert(!strcmp(BT_NAME[BTR_ON], "BLUETOOTH") && !strcmp(BT_NAME[BTR_AUTO], "AUTOSTART") &&
            !strcmp(BT_NAME[BTR_PHONES], "HEADPHONES") && !strcmp(BT_NAME[BTR_VOLUME], "BT VOL") &&
@@ -126,12 +126,12 @@ int main(void)
         assert(strcmp(BT_NAME[i], "ROLE") && strcmp(BT_NAME[i], "MODE") && strcmp(BT_NAME[i], "SESSION") &&
                strcmp(BT_NAME[i], "RECOVERY") && strcmp(BT_NAME[i], "LAYOUT") && strcmp(BT_NAME[i], "RECONNECT"));
     btp.on = 1;
-    wz_close();                                     /* SESSION > AUDIO OUT */
+    wz_close();                                     /* SESSION > WIRELESS */
     bt_page_open();
     assert(ui.menu == 3 && bt_page_rows() == BT_SET_ROWS && btp.sel == BTR_ON);
     btp.msg = 0;                                    /* (an earlier step's message) */
     btp.msg_t = 0;
-    capture("build/radio.ppm");                    /* (titled AUDIO OUT: see shots/radio.png) */
+    capture("build/radio.ppm");                    /* (titled WIRELESS: see shots/radio.png) */
     select_by(1);
     assert(btp.sel == BTR_AUTO);
     capture("build/radio-autostart.ppm");
