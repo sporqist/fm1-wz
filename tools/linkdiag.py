@@ -7,7 +7,8 @@ The query is the update protocol's framing (ota.c) with command 0x12, next to it
     F0 pack7(00 59 12 len24 [01 filter32] chk) F7      chk = ~(sum of the body bytes) & 0xFF
 With no body it only reads; with 01 and a little-endian RX filter value the unit also writes that value to the MAC's
 RX filter (0x1400) now and after every role change, until it powers off (0 = the link's own filter again). The answer
-uses the same framing and command; its body is wz_link_diag()'s (firmware/src/wifi/wz_link_diag.c).
+uses the same framing and command; its body is wz_link_diag()'s (firmware/src/wifi/wz_link_diag.c), then the
+headphone stream's section ('H', editor.c ed_diag_phones: the console's `phones stats`).
 
     python linkdiag.py                       every unit whose port name has Hortator / WZ FM-1, once a second
     python linkdiag.py --list                the MIDI ports
@@ -99,6 +100,12 @@ COUNTERS = ("passes", "rx", "rx_err", "rx_short", "backlog",
             "tx_bcast", "tx_ucast", "tx_err") + \
     tuple(f"rx_t{i}" for i in range(10)) + ("rx_tother",) + tuple(f"tx_t{i}" for i in range(10)) + ("tx_tother",)
 RING, SNAP = 8, 28
+PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "drops", "full", "early", "source",
+          "age_ms", "pull_ms", "pull_max_ms", "gap_ms", "encode_us", "prev_drops", "prev_full", "prev_pull_ms",
+          "radio_ms", "starts", "dma_late", "dma_gap_us", "mix_us", "mix_q_us", "cpu_q8", "halves", "packets",
+          "active", "rssi", "extra_start")
+XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending")
+HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
 SAS = {0: "OFF", 1: "SEARCH", 2: "LINK", 3: "CHECK", 4: "WAIT", 5: "DONE", 6: "FAIL"}
 REASON = {0: "-", 1: "LOST", 2: "DECLINED", 3: "CANCELLED", 4: "MISMATCH", 5: "TIMEOUT"}
@@ -132,7 +139,71 @@ def decode(body):
             frames.append({"ms": ms, "len": length, "rssi": rssi, "wcid": wcid,
                            "head": body[at + 8:at + 8 + SNAP].hex()})
     d["frames"] = frames
+    at = 316 + RING * (8 + SNAP)
+    while at + 2 <= len(body) and at + 2 + body[at + 1] <= len(body):      # tagged sections: tag, length, data
+        tag, size, at = chr(body[at]), body[at + 1], at + 2
+        if tag == "X":
+            d.update(zip(XFIELDS, struct.unpack_from(f"<{min(len(XFIELDS), size // 4)}I", body, at)))
+        elif tag == "H":
+            n = min(len(PHONES), (size - 16) // 4)
+            p = dict(zip(PHONES, struct.unpack_from(f"<{n}I", body, at)))
+            if "rssi" in p:
+                p["rssi"] = struct.unpack("<i", struct.pack("<I", p["rssi"]))[0]
+            p["label"] = body[at + 4 * n:at + 4 * n + 16].split(b"\0")[0].decode("ascii", "replace")
+            d["phones"] = p
+        at += size
     return d
+
+
+def phones_rows(d, prev):
+    """the headphone stream (docs/experiments/headphone-queues.md) and what its counters point at"""
+    p = d.get("phones")
+    if not p:
+        return [("phones", "no headphone section (older diagnostics build)")]
+    q = (prev or {}).get("phones")
+    dt = (p["hp_now"] - q["hp_now"]) / 1000 if q and p["hp_now"] > q["hp_now"] else 0
+
+    def delta(k):
+        return p[k] - q[k] if dt and p[k] >= q[k] else None
+
+    def rate(k):
+        x = delta(k)
+        return f"{p[k]}" + (f" (+{x / dt:.0f}/s)" if x is not None else "")
+
+    wifi = d["flags"] & 64 or d["role"]
+    out = [
+        ("phones", f"{p['label']} active={p['active']} {p['hz']} Hz frame {p['frame_b']} B starts {p['starts']} "
+                   f"extra_start {p['extra_start']}"),
+        ("phones signal", "-" if p["rssi"] == -127 else f"{p['rssi']} dBm"),
+        ("Wi-Fi while phones", ("ON: " if wifi else "off: ") + f"role {ROLES.get(d['role'], d['role'])} pairing "
+                               f"{d['pairing']} radio {'up' if d['flags'] & 64 else 'never started'}"
+                               + (f" WL_EN {d['regs']['WL_EN']:#x}" if d["flags"] & 48 else "")),
+        ("PCM / SBC queued", f"{p['pcm_f']} f / {p['sbc_b']} B (max {p['pcm_max']} / {p['sbc_max']} of 2048)"),
+        ("packets pulled", rate("packets")),
+        ("pull now / max ms", f"{p['pull_ms']} / {p['pull_max_ms']}  age {p['age_ms']} ms"),
+        ("drops / full / early", f"{rate('drops')} / {rate('full')} / {rate('early')}"),
+        ("encoder gap / us", f"{p['gap_ms']} ms / {p['encode_us']} us   radio slice max {p['radio_ms']} ms"),
+        ("DMA late / halves", f"{rate('dma_late')} / {rate('halves')}"),
+        ("render us", f"{p['mix_q_us']} this poll, {p['mix_us']} since boot (budget {HALF_US}); "
+                      f"load {p['cpu_q8'] * 100 // 256}%   DMA gap {p['dma_gap_us']} us"),
+        ("previous session", f"drops {p['prev_drops']} full {p['prev_full']} pull {p['prev_pull_ms']} ms"),
+    ]
+    hints = []
+    if p["active"]:
+        if p["pull_ms"] > 100 or p["pull_max_ms"] > 200 or (delta("full") or 0) > 0:
+            hints.append("SINK/RADIO: the headset stopped pulling (pull_ms, full)")
+        if (delta("dma_late") or 0) > 0 or p["mix_q_us"] * 100 > HALF_US * 85:
+            hints.append("CPU: audio render over budget (dma_late, render us)")
+        if p["gap_ms"] > 40 or (delta("drops") or 0) > 0 and p["pull_ms"] <= 100:
+            hints.append("CPU: main loop late to encode (gap_ms, drops)")
+        if p["radio_ms"] > 20:
+            hints.append("BT stack held the loop (radio slice)")
+        if wifi:
+            hints.append("COEX: Wi-Fi is on while streaming")
+        if dt and (delta("halves") or 0) / dt < 165:
+            hints.append("audio halves missing (DAC IRQ)")
+    out.append(("phones hint", "; ".join(hints) or ("-" if p["active"] else "not streaming")))
+    return out
 
 
 def addr_reg(dw0, dw1):
@@ -166,6 +237,7 @@ def rows(d, prev):
     own_reg = addr_reg(r["MAC_ADDR_DW0"], r["MAC_ADDR_DW1"]) if hw else "?"
     out = [
         ("build", f"diag v{d['version']} flags {d['flags']:#04x}" + (" rx-fixes" if d["flags"] & 2 else "") +
+         (" bt-on" if d["flags"] & 32 else "") + (" wifi-up" if d["flags"] & 64 else "") +
          (" filter-override" if d["flags"] & 8 else "") + (f" rx buffer {d['rx_bytes']} B")),
         ("role / pairing", f"{ROLES.get(d['role'], d['role'])} pairing={d['pairing']} connected={d['connected']} "
                            f"keyed={d['keyed']}"),
@@ -208,7 +280,11 @@ def rows(d, prev):
         ("MAC RX dup/overflow", f"{d['rx_dup']} / {d['rx_overflow']}"),
         ("MAC false CCA", str(d["false_cca"])),
     ]
-    return out
+    if "tx_stale_done" in d:
+        out += [("TX done-bit stale / b2b", f"{d['tx_stale_done']} / {d['tx_back_to_back']} (< 2 ms apart)"),
+                ("TX DMA wait us", f"{d['tx_dma_us_min']} .. {d['tx_dma_us_max']}"),
+                ("pass gap max / RX pend", f"{d['pass_gap_ms']} ms / {d['rx_pending']}")]
+    return out + phones_rows(d, prev)
 
 
 # ---- MIDI backends: python-rtmidi, else winmm
@@ -459,6 +535,8 @@ def main(argv=None):
     ap.add_argument("--backend", choices=("auto", "rtmidi", "winmm"), default="auto")
     ap.add_argument("--no-clear", action="store_true", help="do not clear the screen between polls")
     a = ap.parse_args(argv)
+    if os.name == "nt":
+        os.system("")                               # ANSI screen clearing in the Windows console
     midi = backend(a.backend)
     if a.list:
         ins, outs = midi.ports()

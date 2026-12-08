@@ -80,10 +80,11 @@ static void payload_rx(const uint8_t *p, unsigned n)
 static int link_send(unsigned type, const uint8_t *a, unsigned an, const uint8_t *b, unsigned bn);
 static void change_role(int next, uint32_t now);
 #include "wz_sas.c"
+/* The Wi-Fi side is on (fm1_wifi_up); nothing turns it off again. */
+static int radio_up;
 /* Shared start of each service pass: the role, bond and radio. 0 = off. */
 static int prepare(int enabled, int host, uint32_t now)
 {
-    static int radio_up;
     int next = enabled ? (host ? HOST : JOIN) : OFF;
     uint8_t code[8];
     if (sas_reset) {

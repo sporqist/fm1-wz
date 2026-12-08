@@ -3,6 +3,7 @@ protocol's handshake, and the counters, registers and frame snapshots wz_link_di
 an RX filter override and frames the link refuses. No MAC, radio or FM-1 is involved."""
 import ctypes as C
 from pathlib import Path
+import struct
 import sys
 import tempfile
 
@@ -18,12 +19,17 @@ WR = C.CFUNCTYPE(None, C.c_uint, C.c_uint)
 def diag(radio, arg=b""):
     out = (C.c_uint8 * 700)()
     n = radio.lib.wz_link_diag(out, len(out), arg, len(arg))
-    assert n == 316 + 8 * 36, n
+    assert n == 316 + 8 * 36 + 2 + 24, n
     body = bytes(out[:n])
     # the answer as editor.c frames it, through the script's own parser
     sysex = linkdiag.frame(linkdiag.CMD, body)
     assert linkdiag.answer(sysex) == body
     return linkdiag.decode(body)
+
+
+def raw(radio):
+    out = (C.c_uint8 * 700)()
+    return bytes(out[:radio.lib.wz_link_diag(out, len(out), b"", 0)])
 
 
 def main():
@@ -50,6 +56,7 @@ def main():
             assert d["tx_t9"] > 0 and d["tx_ucast"] >= d["tx_t9"] and d["passes"] > 0 and not d["rx_err"], d
             assert d["frames"] and all(f["len"] > 24 for f in d["frames"]), d
             assert d["tx_ok"] > 0                     # the simulated MAC's TX_STA_CNT1, summed
+            assert "pass_gap_ms" in d and d["tx_back_to_back"] <= d["tx_ucast"] + d["tx_bcast"], d
         assert hd["rx_t6"] > 0 and hd["tx_t7"] > 0 and gd["rx_t7"] > 0 and gd["tx_t6"] > 0 and hd["rx_t8"] > 0
         assert gd["rx_t9"] >= hd["tx_t9"] - 1 and hd["rx_t9"] >= gd["tx_t9"] - 1
         assert linkdiag.frame_str(gd["frames"][-1], gd["now"]).endswith("sealed")
@@ -84,6 +91,21 @@ def main():
         text = linkdiag.table([type("U", (), {"name": "host", "prev": None})(),
                                type("U", (), {"name": "guest", "prev": None})()], {"host": hd, "guest": gd})
         assert "sealed" in text and "RX to us" in text   # (the simulated MAC reads its address registers as 0)
+        assert "TX DMA wait us" in text and "phones" in text
+        # the headphone section editor.c appends (ed_diag_phones), decoded with deltas and a verdict
+        names = linkdiag.PHONES
+        def phones(**v):
+            words = [v.get(k, 0) for k in names]
+            words[names.index("rssi")] &= 0xFFFFFFFF
+            return bytes([ord("H"), 4 * len(names) + 16]) + struct.pack(f"<{len(names)}I", *words) +                 b"STREAMING".ljust(16, b"\0")
+        p0 = linkdiag.decode(raw(h) + phones(hp_now=1000, active=1, hz=44100, packets=100, drops=0, full=0,
+                                              dma_late=3, halves=172, rssi=-60, pull_ms=5))
+        p1 = linkdiag.decode(raw(h) + phones(hp_now=2000, active=1, hz=44100, packets=186, drops=512, full=4,
+                                              dma_late=5, halves=344, rssi=-60, pull_ms=420, mix_q_us=5300))
+        assert p1["phones"]["rssi"] == -60 and p1["phones"]["label"] == "STREAMING"
+        verdict = dict(linkdiag.phones_rows(p1, p0))
+        assert "+86/s" in verdict["packets pulled"] and "SINK/RADIO" in verdict["phones hint"], verdict
+        assert "CPU: audio render" in verdict["phones hint"], verdict
         if "-v" in sys.argv:
             print(text)
     print("Raw link diagnostics passed")

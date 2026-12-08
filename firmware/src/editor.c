@@ -764,7 +764,53 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
  * the same framing and command with wz_link_diag()'s body (wz_link_diag.c, tools/linkdiag.py). Taken before
  * ed_ota_frame() would read it as update traffic, so the editor stays awake. */
 #include "wifi/wz_wifi.h"
-static uint8_t ed_diag[7 + 640] __attribute__((section(".pool"))), ed_diag_wire[2 + 740] __attribute__((section(".pool")));
+#include "ble/headphone_audio.h"
+#include "ble/headphone_radio.h"
+#ifndef HP_EXTRA_START
+#define HP_EXTRA_START 0
+#endif
+static uint8_t ed_diag[7 + 832] __attribute__((section(".pool"))), ed_diag_wire[2 + 960] __attribute__((section(".pool")));
+/* After the link's body, the headphone stream's counters, the console's `phones stats`
+ * (docs/experiments/headphone-queues.md): 'H', the length, then little-endian u32s: now (ms), the HP_COUNT
+ * hp_audio_stats() values (hz frame_b pcm_f sbc_b pcm_max sbc_max drops full early source age_ms pull_ms
+ * pull_max_ms gap_ms encode_us prev_drops prev_full prev_pull_ms), radio_ms, starts, dma_late, dma_gap_us
+ * (since the previous query: it resets, as the console's does), mix_us (since boot), mix_q_us (the longest
+ * render since the previous query; resets), cpu_q8 (render load, 256 = a whole half), halves, packets, active,
+ * the ACL RSSI (-127: none), extra_start, then the state label (16 bytes, NUL padded). */
+enum { ED_PHONES_N = 1 + HP_COUNT + 12 };
+static uint32_t ed_diag_phones(uint8_t *o)
+{
+    unsigned v[HP_COUNT];
+    uint32_t w[ED_PHONES_N], n = 0, i;
+    const char *label = headphone_radio_label();
+    hp_audio_stats(v);
+    w[n++] = fm1_ms;
+    for (i = 0; i < HP_COUNT; i++)
+        w[n++] = v[i];
+    w[n++] = hp_radio_peak();
+    w[n++] = hp_starts();
+    w[n++] = felucca_dbg.late;
+    w[n++] = audio_gap_max / FM1_TICKS_PER_US;
+    audio_gap_max = 0;
+    w[n++] = felucca_dbg.max_us;
+    w[n++] = audio_max_us;
+    audio_max_us = 0;
+    w[n++] = song.cpu_q8;
+    w[n++] = felucca_dbg.halves;
+    w[n++] = headphone_audio_packets();
+    w[n++] = headphone_audio_active();
+    w[n++] = (uint32_t)headphone_radio_rssi();
+    w[n++] = HP_EXTRA_START;
+    o[0] = 'H';
+    o[1] = (uint8_t)(4u * ED_PHONES_N + 16u);
+    for (i = 0; i < 4u * ED_PHONES_N; i++)
+        o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
+    for (i = 0; i < 16u; i++)
+        o[2 + 4u * ED_PHONES_N + i] = 0;
+    for (i = 0; label && i < 15u && label[i]; i++)
+        o[2 + 4u * ED_PHONES_N + i] = (uint8_t)label[i];
+    return 2u + 4u * ED_PHONES_N + 16u;
+}
 static int ed_link_diag(const uint8_t *p, uint32_t n)
 {
     uint8_t q[16];
@@ -780,6 +826,8 @@ static int ed_link_diag(const uint8_t *p, uint32_t n)
         return 0;
     ota_frame_done();                      /* decoded: the slot is free while the reply goes out */
     n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
+    if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
+        n += ed_diag_phones(ed_diag + 6 + n);
     ed_diag[0] = 0;
     ed_diag[1] = 0x59;
     ed_diag[2] = 0x12;

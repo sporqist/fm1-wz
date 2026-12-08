@@ -270,6 +270,7 @@ static void change_role(int next, uint32_t now)
     fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, FM1_WIFI_RX_FILTER_STA);
 #if WZ_LINK_DIAG
     if (dg.filter) fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, dg.filter);
+    dg.pass_ms = 0;
 #endif
     if (pairing) {
         if (role == JOIN && sas.target) memcpy(peer, sas.host[0].id, 6);
