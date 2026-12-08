@@ -32,9 +32,6 @@ def choose(dev, join):
     for _ in range(3):
         dev.device_turn(SELECT, -1)
     dev.device_turn(K1, 1 if join else -1)
-    if join and hasattr(dev, "core_wifi_code"):
-        for _ in range(16):
-            dev.device_button(OK)
     assert bool(dev.device_joins()) == join
     assert dev.device_radio_role() == int(not join)
     for _ in range(3):

@@ -24,7 +24,6 @@ static void wz_list(const char *title, const char *status, const char *const *ro
     for (unsigned i = top; i < count && i < top + 7; ++i) {
         uint32_t h = str_hash(2166136261u, rows[i]) ^ (i == sel);
         if (values && values[i]) h = str_hash(h ^ 0x80000000u, values[i]);
-        if (!i && wz_route == WZ_CODE && pair_editing) h ^= 1u + pair_digit;
         next[i - top] = h;
     }
     for (unsigned pass = 0; pass < (full ? 2u : 9u); ++pass) {
@@ -38,10 +37,6 @@ static void wz_list(const char *title, const char *status, const char *const *ro
         for (unsigned i = top; i < count && i < top + 7; ++i) {
             if (!full && pass != i - top) continue;
             list_row(5, 234, 59 + (i - top) * 22, rows[i], values ? values[i] : 0, i == sel);
-        }
-        if (wz_route == WZ_CODE && pair_editing) {
-            int x = 9 + (pair_digit + pair_digit / 4) * 8;
-            cv_rect(x, 72, 7, 2, panel_cyan());
         }
         cv_rect(7, 211, 226, 1, panel_cyan());
         md_ink(9, 221, hint);
@@ -91,6 +86,7 @@ static const char *wz_player_name(int remote)
 #endif
 #include "wz_phones.c"
 #include "wz_mixer.c"
+#include "wz_pairing.c"
 #if FELUCCA_FLASH
 #include "wz_projects.c"
 #endif
@@ -162,8 +158,8 @@ static unsigned wz_actions_for(uint8_t *rows)
         rows[n++] = WA_VIEW;
 #endif
         if (ws.mode && !bt_time_only()) rows[n++] = WA_EDIT;
-        if (!ble_fml_ready() && pair_active && (pair_editing || !saved ||
-            memcmp(pair_code, wifi_bond.code, sizeof pair_code))) rows[n++] = WA_RETRY;
+        /* A code typed in RADIO SETTINGS > ROLE is managed there. */
+        if (!ble_fml_ready() && pair_guided) rows[n++] = WA_RETRY;
     } else {
         if (saved) rows[n++] = WA_RETRY;
         rows[n++] = WA_HOST;
@@ -191,7 +187,8 @@ static void wz_quit(int forget)
         song.g[G_CLOCK] = 0;
     }
     session_clock_pinned = 0;
-    pair_active = pair_editing = bt_time_peer = 0;
+    pair_active = bt_time_peer = 0;
+    guide_stop();
     memset(pair_code, 0, sizeof pair_code);
     bt_st.r.set &= ~BT_TIME_ONLY;
     wz_pref.left = 1;
@@ -213,11 +210,9 @@ static void wz_connect(int join, int time, int retry)
     bt_st.r.set = (bt_st.r.set & ~BT_TIME_ONLY) | (time ? BT_TIME_ONLY : 0);
     bt_session_role(join);
     if (retry) {
+        guide_stop();
         memcpy(pair_code, wifi_bond.code, sizeof pair_code);
-        pair_active = 1;
-        pair_editing = 0;
     }
-    if (!pair_active) return;
     if (!join && !time) bt_st.r.rsv[1] = BT_SESSION_HOST_PENDING;
     bt_st_save();
     wz_start_radio();
@@ -385,24 +380,9 @@ static void wz_input(uint32_t pressed)
     int ok = (pressed >> panel.btn[B_OCTUP]) & 1u;
     int move = panel_enc(EN_SELECT), s = panel_enc(EN_K1);
     if (wz_route == WZ_CODE) {
-        if (ble_fml_ready()) { wz_go(WZ_SESSION, 0); return; }
-        if (pair_editing) {
-            if (move) pair_digit = row_turn(pair_digit, move, 16);
-            unsigned shift = pair_digit & 1 ? 0 : 4;
-            uint8_t *digit = &pair_code[pair_digit / 2];
-            *digit = (*digit & ~(15u << shift)) | ((((*digit >> shift) + s) & 15u) << shift);
-            if (back && pair_digit) pair_digit--;
-            else if (back) wz_quit(0);
-            else if (ok && pair_digit == 15) pair_editing = 0;
-            else if (ok) pair_digit++;
-        } else if (back) wz_quit(0);
-        else if (ok && song.g[G_CLOCK] == CLK_LINK) {
-            /* Stop presenting a rejected code while correcting it. Keep
-             * both the entered digits and the last authenticated bond. */
-            pair_editing = 1;
-            pair_digit = 0;
-        }
-        if (s || move || ok || back) ui.force = 1;
+        if (ble_fml_ready() || !pair_guided) { wz_go(WZ_SESSION, 0); return; }
+        guide_input(move, ok, back);
+        if (move || ok || back) ui.force = 1;
         return;
     }
     if (back) { wz_back(); return; }
@@ -456,7 +436,7 @@ static void wz_draw(void)
     unsigned count = 2;
     char code[22], delay[8], current[8], saved[] = "SLOT A   VAR 1   TRACK 1";
     int online = ws_live();
-    if (wz_route == WZ_CODE && ble_fml_ready()) wz_go(WZ_SESSION, 0);
+    if (wz_route == WZ_CODE && (ble_fml_ready() || !pair_guided)) wz_go(WZ_SESSION, 0);
     if (align_click == 1 && !online) align_click = 0;
     uint32_t sig = wz_route + 16u * (online + 2u * ws.mode + 8u * replica.ready + 16u * bt_time_only() +
         32u * pair_active + 64u * headphone_radio_has_media() + 128u * wz_peer_name + 1024u * ble_fml_ready() +
@@ -478,6 +458,7 @@ static void wz_draw(void)
         if (!calibration.active) { wz_back(); bt_say("CHECK NEW HEADSET"); return; }
         sig ^= output_delay() * 7919u + !!song.playing + 2u * wz_analogue_off() + 4u * (align_peer & 1u);
     }
+    if (wz_route == WZ_CODE) sig ^= fm1_ms >> 8;  /* Guided pairing: wz_list repaints changed rows only. */
     sig ^= wz_sel * 2654435761u;
     if (btp.msg_t) btp.msg_t--;
     if (!ui.force && sig == wz_sig) return;
@@ -520,7 +501,7 @@ static void wz_draw(void)
         for (unsigned i = 0; i < count; ++i) {
             unsigned a = actions[i];
             rows[i] = wz_actions[a];
-            if (a == WA_RETRY && pair_active) rows[i] = "PAIRING CODE";
+            if (a == WA_RETRY && pair_active) rows[i] = "PAIRING";
             if (a == WA_VIEW && online) values[i] = wz_player_name(1);
             if (a == WA_NAME) values[i] = wz_player_name(0);
             if (a == WA_AUTO) values[i] = wz_pref.manual ? "OFF" : "ON";
@@ -544,22 +525,9 @@ static void wz_draw(void)
         break;
     }
     case WZ_CODE: {
-        title = pair_editing ? "JOIN / HOST CODE" : song.g[G_CLOCK] == CLK_LINK ? "JOINING" : "HOST / PAIRING CODE";
-        status = pair_editing ? "ENTER ALL 16 DIGITS" : "WAITING FOR PARTNER";
-        char *end = code;
-        for (unsigned j = 0; j < 8; ++j) {
-            if (j && !(j & 1)) *end++ = ' ';
-            end = bt_hex2(end, pair_code[j]);
-        }
-        *end = 0;
-        rows[0] = code;
-        if (pair_editing) {
-            rows[1] = "DIGIT";
-            fmt_int(delay, pair_digit + 1);
-            values[1] = delay;
-        } else count = 1;
-        hint = pair_editing ? "K1 EDIT  OCT- PREV  + NEXT" :
-            song.g[G_CLOCK] == CLK_LINK ? "OCT+ FIX CODE  OCT- QUIT" : "OCT- CANCEL";
+        unsigned shown;
+        count = guide_draw(&title, &status, rows, values, &hint, &shown);
+        wz_sel = (uint8_t)shown;
         break;
     }
     case WZ_TIME:
@@ -677,6 +645,7 @@ static void wz_personal_frame(void)
 {
     static uint32_t stable, last, candidate;
     static uint8_t boot_done, joined, connected;
+    guide_frame();
     if (safe_start || UI_RESTORING() || ss_resume_pending()) return;
     if (!ws_live()) {
         wz_peer_label[0] = wz_peer_name = connected = 0;

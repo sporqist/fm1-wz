@@ -25,6 +25,6 @@ for wifi in 0 1; do
         "build/host/$t-$wifi"
     done
 done
-for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_concurrent_test wz_live wz_bulk wz_sound wifi/save wifi/pair; do
+for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_concurrent_test wz_live wz_bulk wz_sound wifi/save wifi/pair wifi/guided; do
     python3 -B "tests/$t.py"
 done

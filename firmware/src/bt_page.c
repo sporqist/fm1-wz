@@ -58,8 +58,10 @@ static struct {
 #include "fm1_random.h"
 #define WZ_PAIR_RANDOM() fm1_random_word()
 #endif
-static uint8_t pair_code[8], pair_digit, pair_editing, pair_active;
+static uint8_t pair_code[8], pair_active, pair_guided;
 static uint8_t wz_route, wz_radio_request;
+static void wz_connect(int join, int time, int retry);
+static void guide_start(void);
 static void wz_input(uint32_t pressed);
 static void wz_draw(void);
 static void wz_personal_frame(void);
@@ -294,7 +296,7 @@ static void bt_session_cancel_wait(void)
 
 int core_wifi_code(uint8_t out[8])
 {
-    if (!pair_active || pair_editing) return 0;
+    if (!pair_active || pair_guided == 1) return 0;
     memcpy(out, pair_code, sizeof pair_code);
     return 1;
 }
@@ -317,17 +319,8 @@ static void bt_session_role(int join)
     btp.sel = BTR_SESSION;
     pair_active = 1;
     if (wz_pref.left) { wz_pref.left = 0; bt_st_save(); }
-    pair_digit = 0;
-    pair_editing = join;
     memset(pair_code, 0, sizeof pair_code);
-    if (!join) {
-        for (unsigned i = 0; i < sizeof pair_code; i++)
-            pair_code[i] = WZ_PAIR_RANDOM();
-        if (!memcmp(pair_code, (uint8_t[8]){0}, 8)) {
-            pair_active = 0;
-            bt_say("RETRY HOST");
-        }
-    }
+    guide_start();                                  /* nobody types a code: wz_pairing.c */
 #else
     bt_devs_page(join);
 #endif
@@ -471,9 +464,6 @@ static void bt_page_open(void)                      /* MENU > BLUETOOTH, OCT+ */
 {
     ui.menu = 3;
     btp.sel = btp.top = btp.confirm = 0;
-#if WZ_WIFI_SESSION
-    if (pair_editing) btp.sel = BTR_SESSION;
-#endif
     bt_add_close();
     bt_devs_page(!bt_role());                       /* (HOST: scan while the page is open: its ON / NEAR / AWAY) */
     ui.force = 1;
@@ -520,21 +510,6 @@ static void bt_page_input(uint32_t pressed)
     bt_set_t set;
     sel = panel_enc(EN_SELECT);
     s = panel_enc(EN_K1);
-#if WZ_WIFI_SESSION
-    if (pair_editing) {
-        unsigned shift = pair_digit & 1 ? 0 : 4;
-        unsigned char *v = &pair_code[pair_digit / 2];
-        *v = (*v & ~(15u << shift)) | ((((*v >> shift) + s) & 15u) << shift);
-        if (back && !pair_digit) {
-            pair_editing = pair_active = 0;
-            btp.sel = BTR_ROLE;
-        } else if (back) pair_digit--;
-        else if (ok && pair_digit == 15) pair_editing = 0;
-        else if (ok) pair_digit++;
-        if (ok || back || s) ui.force = 1;
-        return;
-    }
-#endif
     if (btp.add) {                                  /* the ADD list: SELECT moves, OCT+ adds, OCT- back */
         if (sel && btp.an)
             btp.asel = (uint8_t)row_turn(btp.asel, sel, btp.an);
@@ -696,8 +671,12 @@ static void bt_page_input(uint32_t pressed)
             else if (bt_session_busy(s > 0 && song.g[G_CLOCK] == CLK_LINK)) bt_say("STOP TO CHANGE ROLE");
             else {
                 int join = s ? s > 0 : song.g[G_CLOCK] != CLK_LINK;
+#if WZ_WIFI_SESSION
+                wz_connect(join, 0, 0);             /* the guided pairing pages under SESSION */
+#else
                 bt_session_cancel_wait();
                 bt_session_role(join);
+#endif
                 if (join && bt_offer == BT_OFFER_USED) bt_offer = BT_OFFER;
             }
         }
@@ -894,23 +873,6 @@ static void bt_page_draw(void)
         btp.msg_t--, title = btp.msg;
     else if (ui.msg_t)
         ui.msg_t--, title = ui.msg;
-#if WZ_WIFI_SESSION
-    if (btp.on && pair_active && !ble_fml_ready() && !btp.confirm && !btp.add && btp.sel == BTR_SESSION) {
-        char *end = st;
-        for (unsigned j = 0; j < sizeof pair_code; ++j) {
-            if (j && !(j & 1)) *end++ = ' ';
-            end = bt_hex2(end, pair_code[j]);
-        }
-        *end = 0;
-        if (pair_editing) {
-            title = "JOIN: ENTER HOST CODE";
-            str_cpy(err, "K1 DIGIT 00  OCT+ NEXT", sizeof err);
-            unsigned pos = pair_digit + 1;
-            err[9] = '0' + pos / 10;
-            err[10] = '0' + pos % 10;
-        } else title = song.g[G_CLOCK] == CLK_LINK ? "JOIN: FINDING HOST" : "HOST: SHARE THIS CODE";
-    }
-#endif
     scan_ok = btp.on && sbt != BLE_ST_FAILED;
     if (btp.confirm)
         keys = CKEYS, nk = 2;

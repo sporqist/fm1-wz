@@ -44,6 +44,29 @@ int ble_fml_send(const uint8_t *p, uint32_t n)
 #include "../firmware/src/bt_fml.c"
 #include "../firmware/src/bt_devs.c"
 #include "../firmware/src/bt_page.c"
+#if WZ_WIFI_SESSION
+/* Guided pairing calls the radio. tests/wifi/guided.py points these at a
+ * simulated radio endpoint. Otherwise the radio finds nobody. */
+static struct {
+    void (*open)(const char *); void (*close)(void); unsigned (*hosts)(unsigned, uint8_t *, char *);
+    int (*pick)(const uint8_t *); void (*decide)(int); void (*view)(wz_sas_view_t *); int (*bond)(uint8_t *);
+} sas_radio;
+void device_sas_radio(void *const *ops) { memcpy(&sas_radio, ops, sizeof sas_radio); }
+void wz_sas_open(const char *name) { if (sas_radio.open) sas_radio.open(name); }
+void wz_sas_close(void) { if (sas_radio.close) sas_radio.close(); }
+unsigned wz_sas_hosts(unsigned i, uint8_t id[6], char name[17])
+{
+    return sas_radio.hosts ? sas_radio.hosts(i, id, name) : 0;
+}
+int wz_sas_pick(const uint8_t id[6]) { return sas_radio.pick && sas_radio.pick(id); }
+void wz_sas_decide(int approve) { if (sas_radio.decide) sas_radio.decide(approve); }
+void wz_sas_view(wz_sas_view_t *v)
+{
+    memset(v, 0, sizeof *v);
+    if (sas_radio.view) sas_radio.view(v);
+}
+int wz_sas_bond(uint8_t code[8]) { return sas_radio.bond && sas_radio.bond(code); }
+#endif
 #if FELUCCA_HEADPHONE_AUDIO
 /* The radio commands themselves run in headphone_radio_test. These panel
  * instances substitute only the air links. Persist keys via real NOR code. */
@@ -115,6 +138,9 @@ void device_tick(unsigned ms)
 }
 void device_open_session_row(void)
 {
+#if WZ_WIFI_SESSION
+    wz_close();                     /* ROLE leaves RADIO SETTINGS for the pairing pages */
+#endif
     bt_page_open();
     btp.sel = BTR_SESSION;
 }

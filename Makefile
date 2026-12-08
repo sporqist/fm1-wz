@@ -45,6 +45,7 @@ candidate:
 wifi-test: headers
 	$(PYTHON) tests/wifi/pair.py
 	$(PYTHON) tests/wifi/save.py
+	$(PYTHON) tests/wifi/guided.py
 wifi: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --wifi --package
 	$(PYTHON) tools/wz_space.py build/headphone-session-wz1.0-rc1
