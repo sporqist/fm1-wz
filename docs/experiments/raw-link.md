@@ -10,7 +10,7 @@ Every frame is a data frame with To DS and From DS clear. Address 1 holds the re
 | --- | --- | --- | --- |
 | 0, 4 | Pairing partner | Ping, or a [`wz_sas.c`](../../firmware/src/wifi/wz_sas.c) message | Clear. The exchange authenticates itself |
 | 5 ANNOUNCE | Pairing host → broadcast | `WZ2P-<name>` | Clear |
-| 6 HELLO1 | Either unit, not linked → broadcast | Tag (4), Nj (16), claim (1) | Tag only |
+| 6 HELLO1 | Either unit, not linked → broadcast | Tag (4), Nj (16), claim (1; none: a firm JOIN) | Tag only |
 | 7 HELLO2 | Host → guest | Nh (16), host confirmation (8) | HMAC from the bond |
 | 8 HELLO3 | Guest → host | Guest confirmation (8) | HMAC from the bond |
 | 9 SEALED | Session partner | PN (4), sealed type and payload, MIC (8) | AES-CCM |
@@ -98,7 +98,7 @@ So every unit that is not linked broadcasts HELLO1 every 102 ms, and the hello c
 - of two equal claims, the one saved with the session keeps it: a saved HOST answers, a default HOST does not; a default JOIN answers a saved JOIN;
 - of two equally firm equal claims, the unit with the lower address answers.
 
-The unit that answered hosts the link. When that is not the role its panel claimed, `wz_wifi_link_role()` reports the settled role, the link keeps it until the panel has taken it, and the panel takes it as HOST or JOIN would (`bt_page.c` `bt_session_adopt`): the clock role, the saved role, a pending share for the host or the join offer for the guest. The saved role is then firm for the next relink. A 21-byte HELLO1 from older firmware counts as a firm JOIN. `tests/wifi/relink.py` restarts a paired, synced pair from flash with real panels and radios: both JOIN AT BOOT, either unit 4 s first, RECONNECT on both at once or while the partner waits, LEAVE and RECONNECT, 30 % frame loss, and saved roles that disagree (both HOST, one without a saved role, both JOIN). Each links within 0.7 s of the later unit starting and syncs the project within 3.4 s. With `RELINK_LEGACY=1` against the previous firmware, the disagreeing roles never link.
+The unit that answered hosts the link. When that is not the role its panel claimed, `wz_wifi_link_role()` reports the settled role, the link keeps it until the panel has taken it, and the panel takes it as HOST or JOIN would (`bt_page.c` `bt_session_adopt`): the clock role, the saved role, a pending share for the host or the join offer for the guest. The saved role is then firm for the next relink. A firm JOIN sends the 21-byte HELLO1 without the claim byte, as before, so a host on older firmware still answers it; a 21-byte HELLO1 counts as a firm JOIN. `tests/wifi/relink.py` restarts a paired, synced pair from flash with real panels and radios: both JOIN AT BOOT, either unit 4 s first, RECONNECT on both at once or while the partner waits, LEAVE and RECONNECT, 30 % frame loss, and saved roles that disagree (both HOST, one without a saved role, both JOIN). Each links within 0.7 s of the later unit starting and syncs the project within 3.4 s. With `RELINK_LEGACY=1` against the previous firmware, the disagreeing roles never link.
 
 ## Simulated checks
 

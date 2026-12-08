@@ -28,8 +28,8 @@
  * not linked every unit broadcasts HELLO1 with its claim (role, and CLAIM_FIRM when it is the role saved with the
  * session rather than a default), and exactly one of the two answers it (answers()): the HOST of a JOIN; of two equal
  * claims the firm one keeps its claim, and of two as firm the lower address hosts. The unit that answered hosts the
- * link; wz_wifi_link_role() tells the panel, which takes that role (bt_page.c bt_session_adopt). A 21-byte HELLO1
- * (firmware before this) claims a firm JOIN.
+ * link; wz_wifi_link_role() tells the panel, which takes that role (bt_page.c bt_session_adopt). A firm JOIN sends the
+ * 21-byte HELLO1 of the firmware before this, which a host of either reads as one.
  *
  * WZ_LINK_HW_CCMP=1 instead lets the MAC seal: the host-to-guest key goes into
  * WCID 1 for both directions, the frame carries the Protected bit and the MAC
@@ -427,7 +427,7 @@ void wz_wifi_service(int enabled, int host)
             uint8_t h[17];
             memcpy(h, hi.nj, 16);
             h[16] = (uint8_t)(role | (claim_firm ? CLAIM_FIRM : 0));
-            send_clear(any, HELLO1, tag, 4, h, 17);
+            send_clear(any, HELLO1, tag, 4, h, h[16] == (JOIN | CLAIM_FIRM) ? 16 : 17);   /* (as before: a firm JOIN) */
         }
         retry_at = now + (pairing ? 400 : HELLO_MS);
     }
