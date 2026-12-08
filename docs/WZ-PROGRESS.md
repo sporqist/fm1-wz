@@ -25,6 +25,7 @@ The [roadmap](WZ-ROADMAP.md) defines scope. This log separates tests on a comput
 - [x] R1–R3. [Radio and Link host probes](experiments/radio.md) passed. Advance bounded scheduling to Wi-Fi integration. Retain the current headset implementation and qualify interoperability on hardware separately.
 - [x] M1–M3. [Model RAM, flash and interrupted writes](experiments/layout.md). Keep the existing partitions. A second full image cannot fit. Wireless recovery still requires a trusted loader design and hardware qualification.
 - [x] Record [toolchain choices, fallback and reproducibility evidence](experiments/handoff.md) for the Stage 1 candidate.
+- [x] V1, V2 and V4–V10. [Measure the vendor libraries and replace the Wi-Fi Bluetooth stack on the host](experiments/vendor-libs.md). The vendor archives take 126 KB of the Wi-Fi image. fm1-base's open stack links with 78,076 bytes less flash and no binary-only library. Keep the vendor stack pending a headphone port and hardware tests. V3 [trims the vendor stack](experiments/vendor-trim.md) separately.
 - [ ] Qualify candidates on a physical pair after consent.
 
 ### Host evidence
