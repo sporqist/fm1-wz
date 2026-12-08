@@ -32,14 +32,23 @@ enum { AVCTP_SET_VOLUME = 116 };
 enum { ACL_LINK_TYPE = 1, SOURCE_CHANNELS = A2DP_SRC_CH | A2DP_CH, A2DP_PROFILE_CONNECT = 50 };
 /* Pinned remote_device_db.c, same targeted call as delete_last_device_from_vm(). */
 extern void delete_link_key(u8 (*addr)[6], u8 database);
+/* ble_port.c bt_vm_interface: slot n is the SDK's VM item CFG_REMOTE_DN_00 + n. */
+extern int core_headphone_db(unsigned slot, void *data, unsigned len, int write);
 
 enum { STARTING, IDLE, INQUIRY, CHOOSING, CONNECTING, OPENING, STREAMING, STOPPING, FAILED, UNAVAILABLE, PAIR_FOUND, PAIR_DRAINING };
 enum { RECALL, SCAN, REPAIR };
+/* Failures without an HCI status (phones.fail; HCI ones are event << 8 | status). */
+enum { FAIL_REFUSED = 0xF001, FAIL_TIMEOUT, FAIL_NO_AUDIO, FAIL_CLOSED, FAIL_DROPPED, FAIL_STALE_ACL };
 static struct {
     volatile uint8_t state; /* The audio ISR reads the selected headset's route. */
     uint8_t n, selected, target[6], attempts, last[6], remembered, scan;
     uint8_t reuse_acl, page_retried, restored_media, stopping_inquiry;
     uint16_t hci, retry_ms; /* Zero while the user's manual selection takes precedence. */
+    /* The last failed attempt (event << 8 | status, or FAIL_*), failures since the last stream and since boot,
+     * the target's last disconnect. no_key: the remembered headset has no usable key (PAIR AGAIN). */
+    uint16_t fail, fail_total, disc;
+    uint8_t fails, no_key, had_key, key_lost, check_key;
+    uint8_t stale_acl; /* the SDK lists an ACL that answered no disconnect: page once instead of reusing it */
 #if WZ_WIFI_SESSION
     hp_device_t devices[8];
     uint8_t queued, pairing;
@@ -120,6 +129,40 @@ static void transition(unsigned state)
 {
     phones.state = state;
     phones.since = core_ms();
+}
+
+/* The pinned SDK erases a peer's key on any failed authentication (hci_vendor.c 452-459, with
+ * lib_btctrler_config.c config_delete_link_key = 1), on a page refused for authentication (656-657) and
+ * on a disconnect for authentication failure (816-817). Without a key every later page needs the headset in
+ * pairing mode, so retrying in the background cannot succeed. remote_device_db.c record: CRC-16/XMODEM of
+ * bytes 2..31 at 0, the address at 10, the key at 16. Slots 0..9 and 10..19 are its two databases. */
+static int key_stored(const uint8_t addr[6])
+{
+    uint8_t r[32];
+    for (unsigned slot = 0; slot < 20u; slot++) {
+        if (core_headphone_db(slot, r, sizeof r, 0) != (int)sizeof r || memcmp(r + 10, addr, 6))
+            continue;
+        unsigned crc = 0, key = 0;
+        for (unsigned i = 2; i < sizeof r; i++) {
+            crc ^= (unsigned)r[i] << 8;
+            for (unsigned k = 0; k < 8u; k++)
+                crc = crc & 0x8000u ? ((crc << 1) ^ 0x1021u) & 0xFFFFu : (crc << 1) & 0xFFFFu;
+            if (i >= 16u)
+                key |= r[i];
+        }
+        if (key && crc == (unsigned)(r[0] | r[1] << 8))
+            return 1;
+    }
+    return 0;
+}
+
+static void attempt_failed(unsigned code)
+{
+    phones.fail = (uint16_t)code;
+    phones.fail_total++;
+    if (phones.fails < 255u)
+        phones.fails++;
+    phones.check_key = 1;
 }
 
 static void disconnect_peer(const u8 *addr)
@@ -210,6 +253,7 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         user_send_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
         __set_emitter_enable_flag(1);
         phones.remembered = core_headphone_last(phones.last, 0);
+        phones.no_key = phones.remembered && !key_stored(phones.last);
         transition(a2dp_source_init(NULL, 0, 1) < 0 ? UNAVAILABLE : IDLE);
         return;
     }
@@ -230,6 +274,8 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
     if ((selected || stopping_peer) &&
         (terminal || event == HCI_EVENT_CONNECTION_COMPLETE))
         phones.hci = (uint16_t)(event << 8 | (value & 255u));
+    if (match && terminal)
+        phones.disc = (uint16_t)(event << 8 | (value & 255u));
     if (event == HCI_EVENT_USER_CONFIRMATION_REQUEST || event == HCI_EVENT_PIN_CODE_REQUEST) {
         u8 accept = selected;
 #if WZ_WIFI_SESSION
@@ -247,6 +293,8 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
     } else if ((selected || stopping_peer) && (terminal ||
                          (event == HCI_EVENT_CONNECTION_COMPLETE && value))) {
         a2dp_sbc_encoder_init(NULL);
+        if (phones.state == CONNECTING || phones.state == OPENING)
+            attempt_failed(event << 8 | (value & 255u));
         transition(phones.state == CONNECTING || phones.state == OPENING ? FAILED : IDLE);
     }
 }
@@ -299,11 +347,15 @@ static int connect_peer(const uint8_t addr[6])
     memcpy(phones.target, addr, 6);
     phones.hci = 0;
     phones.page_retried = phones.restored_media = 0;
-    phones.reuse_acl = connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
+    phones.reuse_acl = !phones.stale_acl && connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
+    phones.stale_acl = 0;
     phones.duplicate_at = core_ms();
+    phones.had_key = (uint8_t)key_stored(phones.target);
     transition(CONNECTING);
-    if (!phones.reuse_acl && user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target))
+    if (!phones.reuse_acl && user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target)) {
         transition(FAILED);
+        attempt_failed(FAIL_REFUSED);
+    }
     return phones.state == CONNECTING;
 }
 
@@ -332,6 +384,25 @@ int headphone_radio_reconnect(void)
 }
 
 unsigned headphone_radio_hci(void) { return phones.hci; }
+
+void hp_diag(uint32_t w[HP_DIAG_N])
+{
+    unsigned state = phones.state;
+    uint32_t elapsed = core_ms() - phones.since;
+    int armed = (state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && !phones.no_key;
+    w[0] = phones.fail;
+    w[1] = phones.fails | (uint32_t)phones.fail_total << 16;
+    w[2] = phones.disc;
+    w[3] = phones.remembered | (uint32_t)(phones.remembered && key_stored(phones.last)) << 1 |
+           (uint32_t)phones.no_key << 2 | (uint32_t)phones.key_lost << 8;
+    w[4] = phones.retry_ms;
+    w[5] = !armed ? 0xFFFFFFFFu : elapsed >= phones.retry_ms ? 0 : phones.retry_ms - elapsed;
+    w[6] = state | (uint32_t)phones.scan << 8;
+#if WZ_WIFI_SESSION
+    w[6] |= (uint32_t)phones.queued << 16 | (uint32_t)phones.pairing << 24;
+#endif
+    w[7] = elapsed;
+}
 
 int headphone_radio_rssi(void)
 {
@@ -373,6 +444,16 @@ unsigned hp_starts(void) { return phones.starts; }
 const hp_device_t *hp_device(unsigned index)
 {
     return phones.scan == SCAN && index < phones.n ? &phones.devices[index] : NULL;
+}
+
+unsigned hp_hint(void)
+{
+    if (phones.state != IDLE && phones.state != FAILED)
+        return HP_HINT_NONE;
+    if (phones.remembered && phones.no_key)
+        return HP_HINT_PAIR;
+    return phones.fail == (HCI_EVENT_CONNECTION_COMPLETE << 8 | ERROR_CODE_CONNECTION_REJECTED_DUE_TO_LIMITED_RESOURCES) ?
+           HP_HINT_BUSY : HP_HINT_NONE;
 }
 
 hp_status_t hp_status(void)
@@ -490,7 +571,10 @@ void headphone_radio_service(void)
         } else if (!phones.remembered || !hp_valid(phones.last)) {
             transition(FAILED);
         } else if (op == HP_CONNECT) {
+            /* A deliberate connection resumes the automatic retry, as RECONNECT does: a failed
+             * CONNECT on the HEADPHONES page left it off with the label still RETRY LAST. */
             phones.scan = RECALL;
+            phones.retry_ms = 2000;
             connect_peer(phones.last);
         } else {
             headphone_radio_pair_last();
@@ -508,8 +592,11 @@ void headphone_radio_service(void)
             }
         } else if (state == CONNECTING && core_ms() - phones.duplicate_at >= 2000u) {
             phones.reuse_acl = 0;
-            if (phones.page_retried || user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target))
+            if (phones.page_retried || user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target)) {
                 transition(FAILED);
+                attempt_failed(phones.page_retried ? HCI_EVENT_CONNECTION_COMPLETE << 8 |
+                               ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS : FAIL_REFUSED);
+            }
             phones.page_retried = 1;
             return;
         }
@@ -523,8 +610,22 @@ void headphone_radio_service(void)
         phones.restored_media = 0;
     else if (phones.restored_media && (state == OPENING || state == STREAMING))
         ready = connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
+    if (phones.check_key && (state == IDLE || state == FAILED)) {
+        /* After a failed attempt at the remembered headset: did the SDK erase its key, or did the
+         * headset refuse authentication? Then stop retrying and ask for PAIR AGAIN. */
+        unsigned status = phones.fail < 0xF000u ? phones.fail & 255u : 0;
+        phones.check_key = 0;
+        if (phones.remembered && !memcmp(phones.target, phones.last, 6)) {
+            int key = key_stored(phones.last);
+            if (!key && phones.had_key && phones.key_lost < 255u)
+                phones.key_lost++;
+            phones.no_key = !key || status == ERROR_CODE_AUTHENTICATION_FAILURE ||
+                            status == ERROR_CODE_PIN_OR_KEY_MISSING || status == ERROR_CODE_PAIRING_NOT_ALLOWED;
+        }
+    }
     uint32_t elapsed = core_ms() - phones.since;
-    if ((state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && elapsed >= phones.retry_ms) {
+    if ((state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && !phones.no_key &&
+        elapsed >= phones.retry_ms) {
         if (phones.retry_ms < 32000u)
             phones.retry_ms *= 2u;
         connect_peer(phones.last);
@@ -545,6 +646,8 @@ void headphone_radio_service(void)
     } else if (state == CONNECTING && ready) {
         wait_for_controls();
     } else if ((state == OPENING || state == STREAMING) && !ready) {
+        if (state == OPENING)
+            attempt_failed(FAIL_CLOSED);
         stop_link();
     } else if (state == OPENING && !phones.attempts) {
         /* AVRCP may arrive after AVDTP. Bound the wait for audio-only sinks. */
@@ -571,6 +674,7 @@ void headphone_radio_service(void)
 #endif
                 phones.retry_ms = 2000;
                 phones.scan = RECALL;
+                phones.fails = phones.no_key = 0;
             }
             phones.packets = packets;
 #if WZ_WIFI_SESSION
@@ -601,12 +705,22 @@ void headphone_radio_service(void)
 #endif
             phones.attempts++;
         } else if (state == OPENING && elapsed >= 8000u) {
+            attempt_failed(FAIL_NO_AUDIO);
             stop_link();
         }
     } else if ((state == CONNECTING || state == INQUIRY) && elapsed > 20000u) {
+        if (state == CONNECTING)
+            attempt_failed(FAIL_TIMEOUT);
         stop_link();
     } else if (state == STOPPING && elapsed > 8000u) {
+        /* Our disconnect went unanswered yet the SDK still lists the link (buds put away without a
+         * teardown): the next attempt pages instead of reusing it. A failed page frees the SDK's record. */
+        phones.stale_acl = !phones.stopping_inquiry && connection_handler_for_address(phones.target, ACL_LINK_TYPE);
+        if (phones.stale_acl)
+            phones.fail = FAIL_STALE_ACL;
 #if WZ_WIFI_SESSION
+        if (phones.queued)
+            phones.fail = FAIL_DROPPED;
         phones.queued = 0; /* a timed-out cancellation cannot safely start another page */
 #endif
         transition(FAILED);
@@ -619,12 +733,21 @@ const char *headphone_radio_label(void)
         return "RE-PAIR LAST";
     switch (phones.state) {
     case STARTING: return "WAIT";
-    case IDLE: return phones.remembered && !phones.scan ? "RECONNECT" : "SCAN";
-    case FAILED: return phones.remembered && !phones.scan ? "RETRY LAST" : "RETRY SCAN";
+    case IDLE: return !phones.remembered || phones.scan ? "SCAN" : phones.no_key ? "PAIR AGAIN" : "RECONNECT";
+    case FAILED:
+        if (!phones.remembered || phones.scan) return "RETRY SCAN";
+        if (phones.no_key) return "PAIR AGAIN";
+        if (phones.fail == (HCI_EVENT_CONNECTION_COMPLETE << 8 | ERROR_CODE_CONNECTION_REJECTED_DUE_TO_LIMITED_RESOURCES))
+            return "BUDS BUSY";
+        return phones.retry_ms ? "AUTO RETRY" : "RETRY LAST";
     case UNAVAILABLE: return "UNAVAILABLE";
     case INQUIRY: case PAIR_FOUND: case PAIR_DRAINING: return "SCANNING";
     case CHOOSING: return phones.selected < phones.n ? phones.devices[phones.selected].label : "SCAN AGAIN";
+#if WZ_WIFI_SESSION
+    case CONNECTING: return phones.pairing ? "PAIRING" : "CONNECTING";
+#else
     case CONNECTING: return "PAIRING";
+#endif
     case OPENING: return "START AUDIO";
     case STREAMING: return core_ms() - phones.since >= 3000u ? "AUDIO PAUSED" : "STREAMING";
     case STOPPING: return "STOPPING";

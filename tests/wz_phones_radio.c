@@ -123,5 +123,29 @@ int main(void)
     headphone_radio_service();
     headphone_radio_service();
     assert(!phones.queued && hp_status().phase == HP_FAILED && pages == count);
+    /* A deliberate CONNECT that fails keeps the automatic retry (it was switched off, the radio page still
+     * reading RETRY LAST, until another press). */
+    boot_radio(b, 0);
+    assert(!hp_status().retry && hp_request(HP_CONNECT, 0));
+    count = pages;
+    headphone_radio_service();
+    assert(pages == count + 1 && !memcmp(arg, b, 6) && !strcmp(headphone_radio_label(), "CONNECTING"));
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_PAGE_TIMEOUT);
+    headphone_radio_service();
+    assert(hp_status().phase == HP_FAILED && hp_status().retry && hp_hint() == HP_HINT_NONE);
+    assert(!strcmp(headphone_radio_label(), "AUTO RETRY"));
+    now += 4000;
+    headphone_radio_service();
+    assert(pages == count + 2);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_CONNECTION_REJECTED_DUE_TO_LIMITED_RESOURCES);
+    assert(hp_hint() == HP_HINT_BUSY);
+    key_missing = 1;
+    now += 8000;
+    headphone_radio_service();
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_PAGE_TIMEOUT);
+    headphone_radio_service();
+    assert(hp_hint() == HP_HINT_PAIR && !strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    key_missing = 0;
     puts("Headset discovery, identity, recovery, volume and targeted forget passed.");
 }

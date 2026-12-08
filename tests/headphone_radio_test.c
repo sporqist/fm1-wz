@@ -46,6 +46,29 @@ int core_headphone_last(u8 addr[6], int save)
     else if (have_last) memcpy(addr, last_addr, 6);
     return have_last;
 }
+/* The SDK's key database as ble_port.c serves it: the remembered headset's record in slot 3 (remote_device_db.c
+ * layout: CRC-16/XMODEM of bytes 2..31 at 0, the address at 10, the key at 16), erased (all 0xFF) once the
+ * SDK deleted it (key_missing). */
+static unsigned key_missing;
+int core_headphone_db(unsigned slot, void *data, unsigned len, int write)
+{
+    u8 *r = data;
+    assert(slot < 21 && len == 32 && !write);
+    memset(r, 0xFF, 32);
+    if (slot != 3 || !have_last || key_missing)
+        return 32;
+    memset(r, 0x5A, 32);
+    memcpy(r + 10, last_addr, 6);
+    unsigned crc = 0;
+    for (unsigned i = 2; i < 32; i++) {
+        crc ^= (unsigned)r[i] << 8;
+        for (unsigned k = 0; k < 8; k++)
+            crc = crc & 0x8000u ? ((crc << 1) ^ 0x1021u) & 0xFFFFu : (crc << 1) & 0xFFFFu;
+    }
+    r[0] = (u8)crc;
+    r[1] = (u8)(crc >> 8);
+    return 32;
+}
 typedef u8 (*inquiry_cb)(char *, u8, u8 *, u32, char);
 static inquiry_cb report;
 uint32_t core_ms(void) { return now; }
@@ -191,8 +214,9 @@ static void test_duplicate_without_acl(void)
     assert(pages == initial_pages + 1 && !strcmp(headphone_radio_label(), "PAIRING"));
     now++;
     headphone_radio_service();
-    assert(!strcmp(headphone_radio_label(), "RETRY LAST"));
+    assert(!strcmp(headphone_radio_label(), "AUTO RETRY"));   /* reconnect() armed the retry */
     headphone_radio_stop();
+    assert(!strcmp(headphone_radio_label(), "RECONNECT"));
     now += 21000;
     headphone_radio_service();
     assert(pages == initial_pages + 1 && !media);
@@ -325,6 +349,88 @@ static void test_autoreconnect(void)
     now += 60000;
     headphone_radio_service();
     assert(pages == initial_pages && cleared == keys && !media && !memcmp(last_addr, b, 6));
+}
+
+/* Buds back from the case: the page reaches them, authentication fails and the SDK erases the key
+ * (hci_vendor.c 452-459). Without a key no background page can succeed: PAIR AGAIN, no more retries,
+ * a deliberate RECONNECT still pages (it pairs if the buds are in pairing mode). */
+static void test_key_erased(void)
+{
+    uint32_t w[HP_DIAG_N];
+    boot_radio(b, 1);
+    hp_diag(w);
+    assert(w[3] == 3 && w[4] == 2000 && w[5] == 2000);
+    expect_scheduled_page(b, 2000);
+    acl_b = PEER_B_HANDLE;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 0);
+    key_missing = 1;
+    acl_b = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    hp_diag(w);
+    assert(w[0] == (HCI_EVENT_DISCONNECTION_COMPLETE << 8 | ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST));
+    assert(w[1] == (1u | 1u << 16) && w[2] == w[0] && w[3] == (1u | 4u | 1u << 8) && w[5] == 0xFFFFFFFFu);
+    unsigned initial_pages = pages;
+    now += 120000;
+    headphone_radio_service();
+    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    /* After a reboot without the key it says so at once and does not page by itself. */
+    boot_radio(b, 1);
+    now += 60000;
+    headphone_radio_service();
+    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    assert(headphone_radio_reconnect() && pages == initial_pages + 1);
+    key_missing = 0;                      /* paired again in pairing mode: a new key */
+    connect_b_media();
+    hp_diag(w);
+    assert(w[3] == 3 && (w[1] & 0xFFFF) == 0 && w[4] == 2000);
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+    assert(!strcmp(headphone_radio_label(), "RECONNECT"));
+    hp_diag(w);
+    assert(w[2] == (HCI_EVENT_DISCONNECTION_COMPLETE << 8 | ERROR_CODE_CONNECTION_TIMEOUT));
+    /* Refused for limited resources (multipoint buds holding two links): it says so and keeps retrying. */
+    expect_scheduled_page(b, 2000);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_CONNECTION_REJECTED_DUE_TO_LIMITED_RESOURCES);
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "BUDS BUSY"));
+    expect_scheduled_page(b, 4000);
+    /* An authentication refusal with the key still stored also asks for PAIR AGAIN. */
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_AUTHENTICATION_FAILURE);
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    hp_diag(w);
+    assert(w[3] == (1u | 2u | 4u) && w[5] == 0xFFFFFFFFu);
+    headphone_radio_stop();
+
+    /* Buds put away without a teardown: the SDK still lists the ACL, the profiles never return and our
+     * disconnect is not answered. The next attempt pages instead of reusing the dead link. */
+    boot_radio(b, 1);
+    acl_b = PEER_B_HANDLE;
+    sdk_conn_b = 1;
+    channel = A2DP_SRC_CH;
+    now += 2000;
+    initial_pages = pages;
+    headphone_radio_service();                 /* reuses the listed ACL: no page */
+    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "PAIRING"));
+    channel = 0;
+    sdk_conn_b = 0;
+    now += 20001;
+    headphone_radio_service();
+    assert(!strcmp(headphone_radio_label(), "STOPPING") && disconnected_handle == PEER_B_HANDLE);
+    now += 8001;
+    headphone_radio_service();
+    hp_diag(w);
+    assert(w[0] == 0xF006 && !strcmp(headphone_radio_label(), "AUTO RETRY"));
+    now += 4000;
+    headphone_radio_service();
+    assert(pages == initial_pages + 1 && !memcmp(arg, b, 6));
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_PAGE_TIMEOUT);
+    acl_b = sdk_conn_b = channel = 0;
+    headphone_radio_stop();
 }
 
 static void test_explicit_headset_selection(void)
@@ -587,6 +693,7 @@ int main(void)
     test_existing_acl(A2DP_SRC_CH | A2DP_CH);
     test_duplicate_without_acl();
     test_autoreconnect();
+    test_key_erased();
     test_explicit_headset_selection();
     puts("Headphone pairing, ACL recovery, media pause and automatic reconnect passed");
     return 0;
