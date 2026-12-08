@@ -11,7 +11,8 @@ static void wz_back(void);
 static void wz_list(const char *title, const char *status, const char *const *rows,
                     const char *const *values, unsigned count, unsigned sel, const char *hint)
 {
-    unsigned top = sel > 6 ? sel - 6 : 0;
+    /* sel >= count means no highlight (the pairing page passes 99): scroll only to a real row. */
+    unsigned top = sel < count && sel > 6 ? sel - 6 : 0;
     /* Hash the strings themselves. Several labels point at buffers reused
      * on the next frame. A layout change may move the background seal. */
     static uint32_t prior[9], layout;
