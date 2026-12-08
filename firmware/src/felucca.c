@@ -167,7 +167,14 @@ static void usb_serial_boot(void) {}
 #if FELUCCA_OTA
 #include "ota.c"
 static uint32_t ota_now_ms(void) { return fm1_ms; }
-static void ota_idle(void) { fm1_wdt_feed(); }
+static volatile uint8_t ota_idle_media;              /* ed_diag.c: a diagnostics reply waits for the USB queue */
+static void ota_idle(void)
+{
+    fm1_wdt_feed();
+#if WZ_LINK_DIAG && FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (ota_idle_media) ble_headphone_render_yield();   /* (the headphone stream and its radio, as a long paint does) */
+#endif
+}
 static int ota_in_area(uint32_t off, uint32_t n) { return FL_IN(off, n, OTA_AREA, OTA_AREA + OTA_AREA_LEN); }
 static int ota_erase(uint32_t off)
 {

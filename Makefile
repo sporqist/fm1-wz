@@ -46,6 +46,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/txpath.py
 	$(PYTHON) tests/wifi/relink.py
 	$(PYTHON) tests/wifi/linkdiag_test.py
+	$(PYTHON) tests/ed_diag_test.py
 	$(PYTHON) tests/wifi/remote_test.py
 	$(PYTHON) tests/wz_leave_sync.py
 	$(PYTHON) tests/wz_play_loss.py
