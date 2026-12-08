@@ -74,6 +74,26 @@ The [panel flow specification](WZ-PANEL-FLOWS.md) covers discovery, pairing, err
 
 Preserve sampler, slicer and current kits. Qualify LAYER and its presets first. Keep the previously planned sound-engine experiments separate from the new panel work. Independent delay and reverb engines per track belong to Stage 2.
 
+### Musical improvements (approved 7 December 2026)
+
+The following were approved for Stage 1 but are not yet scheduled. Each must keep existing projects bit-exact when unused. Each has to fit the measured flash, RAM and worst-block budget of both editions. Prove that on the busy eight-track set before shipping. If a change does not fit, record it as deferred rather than shrinking another feature.
+
+- **Velocity response.** Give each engine a deliberate velocity-to-level and velocity-to-timbre curve. Compare ghost notes to accents on the same pattern. Old projects keep their current response unless the player opts in.
+- **More expressive modulation.** Widen motion and LFO destinations where the engine already exposes the parameter. Keep recorded sweeps and step locks identical through the multiplayer model.
+- **Per-track filter or EQ.** Measure a fixed-point tilt or shelf against the existing filters for cost per block. Use it only where it fits the worst-case audio deadline with two headsets.
+- **Saturation and dynamics.** Improve per-track drive and the master dynamics on top of the existing peak limiter. Keep the Classic render bit-exact when disabled.
+- **Immediate performance controls.** Shorten the path to the most-used live controls without adding modes. The workflow list (undo, snapshots, macros, quantized changes) was declined. Do not reintroduce it here.
+
+### Visual language
+
+Bring in the Wanderzirkus look without a Stage 2 redesign:
+- neon track identities that are consistent on both panels and in the Neon palette
+- animated meters and scopes that stay within the partial-redraw budget
+- LEDs and animations synchronized to musical time
+- contextual branding: the WZ glyph at small sizes, and the large logo as a dark, light or colour accent behind suitable screens
+
+Every animation respects the animation-intensity setting. A decorative frame never delays input or audio.
+
 - **Master protection.** [WZ26 already links the stereo channels through a peak limiter before soft clipping](../firmware/src/fx.c). Check transient overshoot, release, pumping and stereo image with full kits. Meter gain reduction and actual overload separately. Test overdriven tracks, summed peaks and clean material. Do not count intentional distortion or every limiter action as clipping.
 - **Sound changes.** Compare short, bounded crossfades against the current transition on sustained notes, drums and sampler patches. Preserve the new attack and the shared switch time. Limit overlapping voices under rapid browsing. When CPU or voices run short, use a brief de-click ramp without a second full voice. Neither side may miss a sequencer event. Compare worst block time, unwanted transients and audible gaps.
 - **Monitoring.** Add a guided latency assistant and battery indication for headsets that provide a reliable report. Check the pinned SDK and test both headset models. Hide unsupported or stale readings. Never estimate battery from signal strength.

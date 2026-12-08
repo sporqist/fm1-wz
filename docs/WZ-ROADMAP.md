@@ -19,7 +19,7 @@ Both instrument releases keep the same basic promise. Two musicians can browse i
 
 Follow the [Stage 0 plan and experiment register](WZ-STAGE-0.md) before changing the instrument. Preserve the WZ26 vendor build, recover WZ26-WIFI and Firmware Room, and establish repeatable builds, automated comparisons and paired hardware measurements.
 
-Evaluate the open pi32v2 LLVM compiler, newer SDK, independent Bluetooth and Wi-Fi stacks, radio scheduling, packed RAM, alternative flash layouts and OTA feasibility. Run the optimization, tooling and Ableton Link experiments in the register. Record what each change costs and what it improves. Carry proven choices into Stage 1 with a documented fallback for each unresolved risk.
+**Reduce vendor dependencies as an explicit objective.** Move the release build to the open pi32v2 LLVM toolchain on native Windows and Linux. Replace vendor libraries with measured open equivalents wherever they hold up: radio stacks, crypto, SBC, compiler runtime and BSP. Keep the vendor build as the reference until each replacement passes the physical pair. Evaluate the open pi32v2 LLVM compiler, newer SDK, independent Bluetooth and Wi-Fi stacks, radio scheduling, packed RAM, alternative flash layouts and OTA feasibility. Run the optimization, tooling and Ableton Link experiments in the register. Record what each change costs and what it improves. Carry proven choices into Stage 1 with a documented fallback for each unresolved risk.
 
 ## Stage 1 · Take Hortator as far as it can go
 
@@ -35,7 +35,7 @@ Stage 1 owns the [multiplayer rules](WZ-STAGE-1.md#one-project-on-two-instrument
 
 ### 3. Change the link while keeping the instrument familiar
 
-Use a private WPA2 network created by the host. Join directly without a router, phone or internet connection. Use the later on-panel pairing flow with a fresh code and remembered partner. Avoid the earlier build with a credential baked into the image. Keep Bluetooth Classic for local headphones. Retain the BLE edition as a separate fallback during qualification. Both players use the same session transport.
+Use a private WPA2 network created by the host. Join directly without a router, phone or internet connection. Pair new partners with the [guided flow](WZ-PANEL-FLOWS.md): both players approve the same six-digit number, and remembered partners rejoin without a prompt. Avoid the earlier build with a credential baked into the image. Keep Bluetooth Classic for local headphones. Retain the BLE edition as a separate fallback during qualification. Both players use the same session transport.
 
 Keep eight tracks, Split 4+4, Shared, Time Sync, independent menus, guest sound browsing, tempo and transport from either panel, local rendering and next-bar recovery. Keep factory and user samples, the slicer, performance effects, USB audio, editor, backups, slots A–D and automatic recovery. Check older projects in both directions using copies. Validate the new LAYER voice and its three presets separately, including how an older unit handles an unknown model.
 
@@ -70,7 +70,7 @@ Run the same project on WZ26 and the Wi-Fi candidate. Swap host and guest, then 
 
 | Exercise | Evidence to keep |
 | --- | --- |
-| Cold pairing, wrong code, either boot order, link loss and deliberate leave | Correct peer only, no unwanted reconnect after Leave, no host restart, guest silent until aligned, stopped host stays stopped. |
+| Cold pairing, declined or mismatched number, either boot order, link loss and deliberate leave | Correct peer only, no unwanted reconnect after Leave, no host restart, guest silent until aligned, stopped host stays stopped. |
 | Simultaneous notes, knob bursts, pattern changes, tempo and live saves | Median, 95th percentile and worst edit latency, lost edits, clock drift, time to audible rejoin and matching step and probability state across all tracks. |
 | Both headsets, speaker, wired and USB monitoring | Listen on both headsets. Log silent starts, dropouts, late audio blocks and reconnects. Verify Digital Only remains silent on analogue outputs after link loss. Check monitor alignment independently of sequencer sync. |
 | Full kit, busy effects, scope and rapid navigation | Worst audio load, voice shedding, visible frame times, dropped LED updates and knob-to-screen delay for each role. |
