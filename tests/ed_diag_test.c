@@ -38,6 +38,10 @@ int headphone_radio_rssi(void) { return -127; }
 const char *headphone_radio_label(void) { return "RE-PAIR LAST ++++"; }   /* longer than the 15 bytes kept */
 static unsigned yields;
 void ble_headphone_render_yield(void) { ++yields; }
+/* the analog supply readout (ed_diag.c): the IRQ guard and the P33 registers, each at its widest */
+static void fm1_irq_off(void) {}
+static void fm1_irq_on(void) {}
+static uint8_t fm1_p33_read(uint32_t reg) { (void)reg; return 0xFFu; }
 
 /* the link's body: exactly WZ_LINK_DIAG_BYTES, the frame ring full, its 'X' section last (wz_link_diag.c; its
  * length is checked against the real one in tests/wifi/linkdiag_test.py) */
@@ -119,7 +123,7 @@ static int ota_wire_send(const uint8_t *p, uint32_t n)
 
 static uint32_t reply(const uint8_t *query, unsigned qn, uint8_t *body, unsigned cmd)
 {
-    uint8_t msg[1100];
+    uint8_t msg[1280];
     sent_n = 0;
     assert(ed_link_diag(query, qn));
     assert(sent_n >= 2 && sent[0] == 0xF0 && sent[sent_n - 1] == 0xF7 && sent_n <= sizeof ed_diag_wire);
@@ -140,7 +144,7 @@ int main(void)
     static const uint8_t link_query[] = {0x00, 0x32, 0x49, 0x00, 0x00, 0x00, 0x40, 0x7F};
     uint8_t panel_query[16], raw[8] = {0x00, 0x59, 0x13, 0x01, 0x00, 0x00, 0x00, 0xFF};
     unsigned pn = ota_pack7(raw, sizeof raw, panel_query);
-    uint8_t body[1100];
+    uint8_t body[1280];
     for (int round = 0; round < 3; ++round) {
         uint32_t n = reply(link_query, sizeof link_query, body, 0x12);
         printf("link reply: %u body bytes, %u on the wire (buffer %zu), %u headphone services while it waited\n",
