@@ -226,6 +226,34 @@ def installs():
     ok(rc == 0 and "update loader" in out, "--info: device in update mode")
 
 
+class TwoFM1:
+    """a MIDI backend with two FM-1s: the other one is listed first, as Windows does ("FM-1", "2 - FM-1")"""
+
+    def __init__(self, *devs):
+        self.devs = devs
+
+    def input_names(self):
+        return [n for d in self.devs for n in d.input_names()]
+
+    output_names = input_names
+
+    def open(self, in_name, out_name):
+        for d in self.devs:
+            if in_name in d.input_names():
+                return d.open(in_name, out_name)
+        raise IOError("no such port")
+
+
+def two_units():
+    raw = package()
+    image = I.logical_image(raw)
+    p = pkgfile("ok.fwsc", raw)
+    other, dev = FakeFM1(image, name="FM-1"), FakeFM1(image, name="2 - FM-1", after_name="Hortator")
+    rc, out, err = cli([p, "--yes", "--port", "2 - FM-1"], TwoFM1(other, dev))
+    ok(rc == 0 and dev.upgrades == 2 and other.upgrades == 0 and "done: the FM-1 runs FM-1_900" in out,
+       f"two units: the restarted one is found, not the other (rc {rc}: {err.strip()[-80:]})")
+
+
 def errors():
     raw = package()
     image = I.logical_image(raw)
@@ -315,6 +343,7 @@ def official():
 wire()
 port_names()
 installs()
+two_units()
 errors()
 against_js()
 official()

@@ -243,6 +243,7 @@ class Updater:
     def __init__(self, backend, port=None):
         self.backend = backend
         self.port = port
+        self.others = set()     # ports of other FM-1s that answered before the install: never taken for this one
 
     def candidates(self, only_port):
         names = self.backend.input_names()
@@ -257,6 +258,8 @@ class Updater:
         """the first matching port that answers the handshake (and want(identity))"""
         outs = self.backend.output_names()
         for name in self.candidates(only_port):
+            if name in self.others:
+                continue
             out = pair_output(name, outs)
             if not out:
                 continue
@@ -269,6 +272,23 @@ class Updater:
                 return Device(link, ident, name)
             link.close()
         return None
+
+    def bystanders(self, mine):
+        """other FM-1 ports that answer now: with two units connected, the restarted one must not be confused
+        with the other (it re-enumerates, often under another name, and a search would find the other first)"""
+        outs, found = self.backend.output_names(), []
+        for name in self.candidates(False):
+            out = pair_output(name, outs) if name != mine else None
+            if not out:
+                continue
+            try:
+                link = self.backend.open(name, out)
+            except Exception:
+                continue
+            if handshake(link, 2):
+                found.append(name)
+            link.close()
+        return found
 
     def wait_for(self, want, secs):
         end = time.monotonic() + secs
@@ -360,6 +380,7 @@ class Updater:
         if model_of(dev.id.text) != model_of(product):
             dev.link.close()
             raise InstallError("model", f"the device is {dev.id.text}, the package is for {product}")
+        self.others = set(self.bystanders(dev.name))
         ota = dev if dev.id.loader else self.check(dev, image, step)
         self.write(ota, image, step)
         return self.verify(product, step)
