@@ -53,6 +53,16 @@ wifi: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --wifi --package
 	$(PYTHON) tools/wz_space.py build/headphone-session-wz1.0-rc1
 
+# the open pi32v2 LLVM (BUILDING.md): needs `make firmware` first for the pinned build/loader/ota.bin
+.PHONY: firmware-llvm wifi-llvm
+WZ_LOADER ?= $(CURDIR)/build/loader/ota.bin
+firmware-llvm:
+	WZ_LOADER="$(WZ_LOADER)" $(PYTHON) tools/llvm_tc.py fetch
+	WZ_LOADER="$(WZ_LOADER)" $(PYTHON) tools/build.py --toolchain llvm
+wifi-llvm: wifi-test
+	WZ_LOADER="$(WZ_LOADER)" $(PYTHON) tools/llvm_tc.py fetch
+	WZ_LOADER="$(WZ_LOADER)" $(PYTHON) tools/build.py --toolchain llvm --wifi
+
 .PHONY: demo wifi-relink
 demo:
 	$(PYTHON) tools/build_firmware_room.py --fetch

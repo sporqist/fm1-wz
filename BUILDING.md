@@ -55,6 +55,45 @@ Build options (environment, `0` or `1`; defaults in `firmware/src/felucca.c`):
 | `FELUCCA_CDC` | 1 | USB serial console |
 | `FELUCCA_UART` | 0 | TRS MIDI IN (not tested on hardware) |
 
+## Open LLVM build (Linux and Windows)
+
+The Wanderzirkus editions also build with the open [pi32v2 LLVM 23.1.6-2](https://github.com/jvitkauskas/pi32v2-llvm/releases/tag/pi32v2-23.1.6-2)
+natively on x86-64 Linux and on Windows (PowerShell, no WSL). Releases still use the JieLi build; this one is the
+parallel build ([docs/experiments/llvm.md](docs/experiments/llvm.md)). `tools/llvm_tc.py` pins the release archive and
+the compiler, linker, objcopy, objdump and builtins by SHA-256 for each host; Linux and Windows make the same bytes.
+
+Inputs (from `make bootstrap` on Linux, or a copy of them on Windows):
+
+| Variable | What | Checked |
+| --- | --- | --- |
+| `AC79_BT_SDK` | the AC79 SDK 1.2.13 radio export (`$WZ_DEPS/radio-export`) | tree hash `SDK_SHA` |
+| `AC79_SDK` | the SDK 1.2.1 package, or only its `cpu/wl82/tools` `uboot.boot`, `cfg_tool.bin`, `cfg/eq_cfg_hw.bin` | per-file hash |
+| `WZ_LOADER` | the update loader the vendor build made (`build/loader/ota.bin`) | `LOADER_SHA256` |
+| `WZ_LLVM` | optional: an unpacked toolchain instead of `build/wz-llvm` | per-binary hash |
+
+Linux:
+
+```sh
+make bootstrap && make firmware            # the vendor reference and build/loader/ota.bin
+make firmware-llvm wifi-llvm
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:AC79_BT_SDK = "$env:LOCALAPPDATA\fm1-wz\reference\radio-export"
+$env:AC79_SDK = "$env:LOCALAPPDATA\fm1-wz\reference\pack"
+$env:WZ_LOADER = "$env:LOCALAPPDATA\fm1-wz\reference\loader\ota.bin"
+python tools/llvm_tc.py fetch
+python tools/build.py --toolchain llvm            # build/headphone-session-wz26-llvm
+python tools/build.py --toolchain llvm --wifi     # build/headphone-session-wz1.0-rc1-llvm
+```
+
+Each build runs the same checks as the vendor one (the dataflow ROM guard, RAM code, the update path, the Bluetooth
+boot, the BLE RAM gate, the loader pin) and stops on any failure. `python tests/wz_rom_guard_test.py` tests the guard.
+`--release` stays vendor-only. The CI workflow `wz-llvm.yml` builds both editions on Linux and Windows and compares the
+hashes.
+
 ## Samples
 
 The CC0 instrument samples that the SAMPLE engine uses are in `assets/samples-cc0/`
