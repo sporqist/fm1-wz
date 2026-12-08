@@ -43,13 +43,13 @@ Separate **Session**, **Bluetooth** and **Audio Output** in the device menu. Giv
 
 ### 4. Spend the extra capacity on responsiveness
 
-| Remaining after reserves | WZ26 | Cloud Wi-Fi build with LAYER |
+| Remaining after reserves, `2aa2996` | WZ26 | WZ1.0-RC1 (Wi-Fi) |
 | --- | ---: | ---: |
-| Application flash | 784 B | 44,896 B |
-| Static RAM | 980 B | 4,524 B |
-| Buffer pool | 196 B | 4,304 B |
+| Application flash | 2,336 B | 468 B |
+| Static RAM | 948 B | 2,760 B |
+| Buffer pool | 196 B | 3,384 B |
 
-These figures come from different target builds. Recheck them together and track the three limits separately. Extra flash cannot hold a live delay line.
+The Wi-Fi panels, sessions and guided pairing used up the extra flash the cloud build had. Both editions need reclaimed memory before the restored sound items can land. The levers are the open compiler, a smaller vendor stack, a raw 802.11 session link and a half-rate delay line. The [Stage 1 plan](WZ-STAGE-1.md#memory-reclamation) lists them with measured sizes. Track flash, static RAM and pool separately. Extra flash cannot hold a live delay line.
 
 1. Bound radio waits and prioritize clock, transport, hits and edits over bulk transfers. Measure the longest wait during a save or join. Keep audio service and knob scanning responsive.
 2. Pack ordinary project replies and check the decoded bytes. The cloud arrangement probe reduced 293 replies to 24 and 4,631 application bytes to 2,821. That is a fixture result. Measure elapsed join time separately with missing samples and packet loss.
@@ -85,8 +85,8 @@ Carry forward the verified transport, timing, audio drivers, output controls, re
 ### Musical design
 
 - **Any synth on any track.** Aim for eight interchangeable tracks with four per player in Split. Let several tracks run different patches of the same engine. Measure the full eight-track mix with independent effects, Wi-Fi and two headsets before considering a four-track limit.
-- **Synthesis only.** Generate attacks, bodies, noise and pitched voices in real time. Drop sample playback and the per-track slicer. Keep rhythmic retriggering through Repeat Step. The slicer's 64 KiB buffer also supports master capture effects. Decide which to redesign or retire before counting that memory as free.
-- **Independent effects.** A bass and a snare must be able to use different delay times, feedback and reverb decays. Existing sends into a shared processor cannot do that alone. Compare processing costs and tail memory with several simultaneous voices.
+- **Synthesis only.** Generate attacks, bodies, noise and pitched voices in real time. Drop sample playback and the recording slicer. Keep rhythmic retriggering through Repeat Step. Rebuild STUT from the synthesis itself: save the voice state at an open step and restore it at each repeat. Deterministic voices then replay the step without the 8 KiB recording per track. GATE needs no buffer. The slicer's 64 KiB buffer also holds the PERFORM capture effects (REPEAT, REVERSE, TAPE STOP, FREEZE, OCT UP/DN), which need real audio of the master mix. Give them a smaller dedicated buffer or share the delay line. Count the memory as free only after that.
+- **Independent effects.** A bass and a snare must be able to use different delay times, feedback and reverb decays. Existing sends into a shared processor cannot do that alone. Evaluate a note-echo mode: the sequencer replays a track's notes at the echo time, quieter and darker each time. It needs no tail memory and stays identical on both instruments, but costs a voice per audible echo and cannot echo a filter sweep as it was played. Keep a buffered delay for that. Compare processing costs and tail memory with several simultaneous voices.
 - **Extend the Stage 1 project model.** Register new synth engines, parameter units, voice behaviour and independent effect settings in the existing multiplayer model. Specify how each new engine reconstructs held notes and tails. Keep the same ordering, save and rejoin rules.
 - **Every musical parameter leaves a visible trace.** Cover the number and turn the knob. The player should see what changed. Step locks, automation and partner edits must drive the same drawing. Keep the playhead, track ownership and pending edits readable throughout.
 

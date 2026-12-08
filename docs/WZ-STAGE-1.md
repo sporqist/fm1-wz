@@ -76,7 +76,7 @@ Keep the sampler, slicer and current kits as features. Their implementation and 
 
 ### Musical improvements (approved 7 December 2026)
 
-The following were approved for Stage 1 but are not yet scheduled. Each must keep existing projects bit-exact when unused. Each has to fit the measured flash, RAM and worst-block budget of both editions. Prove that on the busy eight-track set before shipping. If a change does not fit, record it as deferred rather than shrinking another feature.
+The following were approved for Stage 1 but are not yet scheduled. When unused, each should leave renders unchanged so regressions stay visible. Each has to fit the measured flash, RAM and worst-block budget of both editions. Prove that on the busy eight-track set before shipping. They wait for the [memory reclamation](#memory-reclamation) below. If a change still does not fit, record it as deferred rather than removing another feature.
 
 - **Velocity response.** Give each engine a deliberate velocity-to-level and velocity-to-timbre curve. Compare ghost notes to accents on the same pattern. Old projects keep their current response unless the player opts in.
 - **More expressive modulation.** Widen motion and LFO destinations where the engine already exposes the parameter. Keep recorded sweeps and step locks identical through the multiplayer model.
@@ -99,6 +99,28 @@ Every animation respects the animation-intensity setting. A decorative frame nev
 - **Monitoring.** Add a guided latency assistant and battery indication for headsets that provide a reliable report. Check the pinned SDK and test both headset models. Hide unsupported or stale readings. Never estimate battery from signal strength.
 
 Profile fixed-point DSP, table and asset compression, incremental drawing, link-time optimization and shared scratch space. Document buffer ownership and prove lifetimes do not overlap across interrupts, transfers and saves. Compare flash, static RAM, pool, stack margin and worst render time for every candidate. Verify factory sample bytes and update safety on every release.
+
+### Memory reclamation
+
+Both editions are full. At `2aa2996`, with the vendor compiler, the headroom after stack and buffer reserves is:
+
+| Region | Size | Wi-Fi WZ1.0-RC1 | Classic WZ26 |
+| --- | ---: | ---: | ---: |
+| Application flash | 581,564 B | 468 B | 2,336 B |
+| Static RAM | 98,304 B | 2,760 B | 948 B |
+| Buffer pool | 344,064 B | 3,384 B | 196 B |
+| RAM code | 24,576 B | 132 B | 132 B |
+| No-init | 15,696 B | 32 B | 32 B |
+
+Flash binds the Wi-Fi edition and the pool binds Classic. The 1 MiB chip has no free sector, so space can only come from inside the application. Add no Wi-Fi feature larger than a fix until flash is reclaimed. Measure each lever in both editions and count only what survives packaging:
+
+- **Open compiler** (Stage 0 C1). LLVM saved 7,740 B of flash on WZ26. It leaves 20 B of RAM code, so check that region as well.
+- **Vendor libraries** (Stage 0 V-series). The JieLi block takes 130,765 B of the Wi-Fi image and pulls in TWS, LE Audio, HFP, HID, iAP, OBEX, PAN and ANCS code. Trim what is unused, and compare against a relink with the open Bluetooth stack. In Wi-Fi builds, also check the 19,456 B Bluetooth heap and 2,104 B BR/EDR profile pool.
+- **Raw 802.11 session link.** Replace WPA2 and IP between the two instruments with encrypted frames keyed by guided pairing. The dropped layers measure 11,096 B; the new hello, encryption and discovery code are expected to cost 3–4 KB. Keep IP as a build option for Ableton Link.
+- **Delay line.** Store the master delay at half rate, as PING-PONG already does. That halves its 128 KiB pool buffer with the same 1.49 s maximum. Optionally store 8-bit companded samples for a further halving, if CPU and listening tests allow. Keep the headphone alignment FIFO that borrows half the line.
+- **Double-precision soft-float.** 2,578 B is linked for a few `double` uses. Find and replace them with fixed point.
+
+Implementations and exact sound may change; features may not be silently removed (owner decision, 8 December 2026).
 
 ## Measurement targets
 

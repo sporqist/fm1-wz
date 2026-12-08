@@ -74,3 +74,5 @@ The [handoff and rollback procedure](experiments/cloud.md) preserves both refere
 - [x] Keep a rejoining guest in headset pairing and drain the playing edit queue before a stopped panel commits. Both have simulated regression tests. The Wi-Fi app grew 112 bytes.
 - [x] [Pair new partners by comparing six digits](experiments/guided-pairing.md) instead of typing a code. Simulate approval, decline, cancel at each step, a relay, tampering, timeouts, stale discovery and remembered rejoin. The Wi-Fi app grew 3,124 bytes. Typed codes are removed.
 - [ ] Two-player hardware qualification, listening tests and release documentation.
+- [x] Drop the sound-compatibility requirement (owner decision, 8 December 2026). Features stay; their implementation and exact sound may change. Projects must still open without data loss.
+- [ ] [Reclaim memory](WZ-STAGE-1.md#memory-reclamation) before scheduling the restored sound items. At `2aa2996` the Wi-Fi app has 468 bytes of flash left and the Classic pool has 196 bytes. In progress: LLVM, vendor trim and replacement, raw 802.11 link and a half-rate delay line.
