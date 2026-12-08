@@ -25,6 +25,10 @@ for wifi in 0 1; do
         "build/host/$t-$wifi"
     done
 done
-for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_concurrent_test wz_live wz_bulk wz_sound wifi/save wifi/pair wifi/guided; do
+for t in wz_recovery_test wz_overview_test wz_projects_test wz_handover_test wz_state_test wz_concurrent_test wz_live wz_bulk wz_sound wifi/save wifi/pair wifi/guided wifi/rawlink; do
     python3 -B "tests/$t.py"
+done
+# The WPA2 and IPv4/UDP transport stays buildable for an IP edition.
+for t in wifi/pair wifi/guided; do
+    WZ_WIFI_DEFS=-DWZ_WIFI_IP=1 python3 -B "tests/$t.py"
 done
