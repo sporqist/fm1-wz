@@ -575,7 +575,13 @@ def pairtest(a, b, n, swap, rec_path):
     return 0 if ok == len(results) else 1
 
 
+# Counter deltas over the run. drops: PCM frames the tap rejected (PCM ring full: the encoder fell behind);
+# drop_events: those rejections (32-frame blocks), each an audible splice. full: encodes that found the SBC queue
+# at its cap; since hpfix each is followed by shed (one whole packet, 512 frames at 4 x 128) and shed_events counts
+# those discards, each an audible splice. early: SDK polls before a whole packet was queued (not a glitch).
+# low_frames: SBC frames sent below the negotiated bitpool (rate match, no splice).
 PH_KEYS = ("drops", "full", "early", "dma_late", "packets", "halves")
+PH_NEW = ("drop_events", "shed", "shed_events", "low_frames")
 
 
 def phones_summary(samples):
@@ -601,6 +607,15 @@ def phones_summary(samples):
     out["pcm_queue_max"], out["sbc_queue_max"] = max(p["pcm_max"] for p in pool), max(p["sbc_max"] for p in pool)
     out["rssi_min"] = min((p["rssi"] for p in pool if p["rssi"] != -127), default=None)
     out["radio_slice_ms_max"] = max(p["radio_ms"] for p in pool)
+    if "bitpool" in z:                       # hpfix firmware: rate match and whole-packet discards
+        for k in PH_NEW:
+            out[k] = z[k] - a[k]
+        out["splices"] = out["drop_events"] + out["shed_events"]
+        out["bitpool_max"] = max(p["bitpool"] for p in pool)
+        out["bitpool_min"] = min(p["bitpool_min"] for p in pool if p["active"]) if act else None
+        out["low_frames_pct"] = round(100 * out["low_frames"] / max(1, 4 * out["packets"]), 1)
+        out["queue_ms_max"] = max(p["queue_max_ms"] for p in pool)
+        out["tx_level"] = z.get("tx_level")
     return out
 
 
@@ -608,12 +623,15 @@ def verdict(s):
     hints = []
     if s.get("error"):
         return s["error"]
-    if s["full"] or s["pull_ms_max"] > 200:
-        hints.append("SINK/RADIO: the headset stopped pulling (full, pull gaps)")
+    if s.get("shed_events") or s["full"] or s["pull_ms_max"] > 200:
+        hints.append("SINK/RADIO: the headset stopped pulling (full, shed, pull gaps)")
     if s["dma_late"] or s["render_load_pct_max"] > 85:
         hints.append("CPU: the render ran late (dma_late, load)")
-    if s["drops"] and not s["full"]:
-        hints.append("CPU: the encoder service was late (drops)")
+    if s["drops"]:
+        hints.append("CPU: the encoder service was late (drops: PCM ring overflowed)")
+    if s.get("low_frames"):
+        hints.append(f"rate match: {s['low_frames_pct']}% of frames below the negotiated bitpool "
+                     f"(min {s['bitpool_min']})")
     return "; ".join(hints) or "clean"
 
 
@@ -682,7 +700,9 @@ def phonestest(port, seconds, play, rec_path):
             if p:
                 print(f"  {int(time.time() - (t_end - seconds)):>4}s active={p['active']} pull {p['pull_ms']}/{p['pull_max_ms']} ms "
                       f"drops {p['drops']} full {p['full']} late {p['dma_late']} load {p['cpu_q8'] * 100 // 256}% "
-                      f"rssi {p['rssi']}", flush=True)
+                      f"rssi {p['rssi']}" + (f" bitpool {p['bitpool']}/{p['bitpool_min']} q {p['queue_ms']} ms "
+                                             f"shed {p['shed_events']} drop_ev {p['drop_events']}"
+                                             if 'bitpool' in p else ''), flush=True)
         log.stop()
         summary = phones_summary(log.samples[u.name])
         summary["verdict"] = verdict(summary)

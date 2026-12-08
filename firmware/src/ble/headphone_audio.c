@@ -3,8 +3,31 @@
 #include <sbc.h>
 
 /* Eight 256-frame DAC halves cover a measured 41 ms foreground gap,
- * including the half that can arrive immediately after the last service. */
-enum { PCM_FRAMES = 2048, ENCODED_BYTES = 2048, MAX_FRAME = UINT8_MAX, MIX_RATE = 44100 };
+ * including the half that can arrive immediately after the last service.
+ * The encoded queue is the radio's slack: 8 KiB holds 68 frames of 119
+ * bytes, 197 ms at bitpool 53, and more at a lower bitpool. */
+#ifndef HP_SBC_BYTES
+#define HP_SBC_BYTES 8192 /* 6 KiB over the old ring, from the pool reserve (2 KiB since 2026-12-08) */
+#endif
+enum { PCM_FRAMES = 2048, ENCODED_BYTES = HP_SBC_BYTES, MAX_FRAME = UINT8_MAX, MIX_RATE = 44100 };
+_Static_assert(ENCODED_BYTES >= 2048 && !(ENCODED_BYTES & (ENCODED_BYTES - 1)), "counters wrap: a power of two");
+/* The DAC clocks production and the radio drains as fast as the link
+ * delivers. Match the two with the bitrate, never by dropping audio. Every
+ * WINDOW_PACKETS packets (93 ms at four frames), while the queue grows past
+ * 2 * QUEUE_LOW_MS or stays over QUEUE_HIGH_MS, pick the bitpool whose packets
+ * fit the bytes the radio moved in that window, less a share that drains the
+ * backlog over DRAIN_PACKETS packets; at most a quarter lower per window.
+ * A radio that moved nothing gives no estimate: past QUEUE_STALL_MS, size
+ * the bitpool so the free bytes last until QUEUE_CAP_MS. Under QUEUE_LOW_MS,
+ * or after RAISE_WINDOWS calm windows under twice that, raise it by one.
+ * Half the negotiated bitpool is the floor. Out of bytes the PCM ring holds
+ * on first; only beyond QUEUE_CAP_MS, or with the PCM ring nearly full, the
+ * oldest whole packet goes: one splice instead of a run of rejected 32-frame
+ * taps. One service encodes at most ENCODE_BATCH frames unless the PCM ring
+ * is over half full (docs/experiments/headphone-queues.md). */
+enum { QUEUE_HIGH_MS = 90, QUEUE_LOW_MS = 30, QUEUE_CAP_MS = 250, WINDOW_PACKETS = 8, RAISE_WINDOWS = 2,
+       PACKET_OVERHEAD = 18, DRAIN_PACKETS = 86, QUEUE_STALL_MS = 150,
+       DEFAULT_PACKET = 4, ENCODE_BATCH = 8 };
 typedef union { int16_t ch[2]; uint32_t word; } pcm_frame_t;
 _Static_assert(sizeof(pcm_frame_t) == 4, "one stereo frame");
 static struct {
@@ -15,6 +38,7 @@ static struct {
 static struct sbc_frame format;
 static volatile unsigned active, pcm_write, pcm_read;
 static volatile unsigned pcm_dropped __attribute__((section(".pool")));
+static volatile unsigned drop_events __attribute__((section(".pool")));
 static volatile unsigned encoded_stalled __attribute__((section(".pool")));
 static struct {
     uint32_t at;
@@ -22,9 +46,31 @@ static struct {
 } wake __attribute__((section(".pool")));
 static unsigned packets;
 static unsigned rate, phase, frame_samples, frame_bytes, encoded_read, encoded_write;
+/* Queued SBC frames, the packet length in frames (fixed by the first pull,
+ * so every RTP timestamp step stays the same) and the frame it counts from. */
+static unsigned frames_written, frames_read, group, group_base;
+static struct {
+    unsigned max, floor, min, calm, window, last_ms, capped, pulled_bytes, pulled_packets, judged;
+    unsigned low_frames, shed, shed_events, queue_max_ms;
+} ctl;
 extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
 unsigned headphone_audio_packets(void) { return packets; }
+
+static unsigned sbc_bytes(unsigned bitpool)
+{
+    struct sbc_frame f = format;
+    f.bitpool = (int)bitpool;
+    return sbc_get_frame_size(&f);
+}
+
+/* The queued frame at this byte offset. Its header's third byte is its bitpool. */
+static unsigned size_at(unsigned at) { return sbc_bytes(buffers.encoded[(at + 2u) % ENCODED_BYTES]); }
+
+static unsigned queued_ms(void)
+{
+    return rate ? (frames_written - frames_read) * frame_samples * 1000u / rate : 0;
+}
 
 #if WZ_WIFI_SESSION
 extern uint32_t core_ms(void);
@@ -58,8 +104,7 @@ static uint32_t hp_pull_gap(uint32_t now)
 unsigned hp_audio_stuck(void)
 {
     uint32_t now = core_ms();
-    return active && trace.lost_signal - trace.pulled_signal >= 64 && hp_source(now) &&
-           ENCODED_BYTES - (encoded_write - encoded_read) < frame_bytes &&
+    return active && trace.lost_signal - trace.pulled_signal >= 64 && hp_source(now) && ctl.capped &&
            now - trace.pulled >= 4000u;
 }
 
@@ -78,7 +123,9 @@ void hp_audio_stats(unsigned v[HP_COUNT])
     v[HP_FULL] = encoded_stalled;
     v[HP_EMPTY] = trace.empty;
     v[HP_SOURCE] = hp_audio_input() == 2;
-    v[HP_AGE] = count > 32 ? ~0u : count ? now - trace.stamp[trace.consumed % 32] :
+    /* Past the stamp history, the queued audio's duration plus the PCM in front of it. */
+    v[HP_AGE] = count > 32 ? queued_ms() + (rate ? (write - read) * 1000u / MIX_RATE : 0) :
+                count ? now - trace.stamp[trace.consumed % 32] :
                 write != read ? now - trace.tap[(read % PCM_FRAMES) / HP_TAP] : 0;
     v[HP_PULL] = active ? now - trace.pulled : 0;
     v[HP_PEAK_PULL] = active ? hp_pull_gap(now) : 0;
@@ -87,6 +134,14 @@ void hp_audio_stats(unsigned v[HP_COUNT])
     v[HP_LAST_DROP] = prior[0];
     v[HP_LAST_FULL] = prior[1];
     v[HP_LAST_PULL] = prior[2];
+    v[HP_BITPOOL] = active ? (unsigned)format.bitpool : 0;
+    v[HP_BITPOOL_MIN] = active ? ctl.min : 0;
+    v[HP_LOW_FRAMES] = ctl.low_frames;
+    v[HP_SHED] = ctl.shed;
+    v[HP_SHED_EVENTS] = ctl.shed_events;
+    v[HP_DROP_EVENTS] = drop_events;
+    v[HP_QUEUE_MS] = queued_ms();
+    v[HP_QUEUE_MAX_MS] = ctl.queue_max_ms;
 }
 #endif
 
@@ -107,7 +162,9 @@ int a2dp_sbc_encoder_init(void *setup)
     trace.pulled = trace.service = core_ms();
 #endif
     pcm_read = pcm_write = phase = encoded_read = encoded_write = packets = 0;
-    pcm_dropped = encoded_stalled = 0;
+    frames_written = frames_read = group = group_base = 0;
+    ctl = (__typeof__(ctl)){0};
+    pcm_dropped = encoded_stalled = drop_events = 0;
     wake.at = wake.pulled = wake.written = 0;
     if (!cfg)
         return 0;
@@ -128,6 +185,8 @@ int a2dp_sbc_encoder_init(void *setup)
         return -1;
     frame_samples = format.nblocks * format.nsubbands;
     rate = (unsigned)sbc_get_freq_hz(format.freq);
+    ctl.max = ctl.min = (unsigned)format.bitpool;
+    ctl.floor = ctl.max / 2 < 2 ? 2 : ctl.max / 2;
     sbc_reset(&buffers.encoder);
     active = 1;
     return 0;
@@ -158,6 +217,7 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
         if (signal >= 64) ++trace.lost_signal;
 #endif
         pcm_dropped += frames;
+        ++drop_events;
         return; /* Never stall the DAC for a slow or suspended receiver. */
     }
 #if WZ_WIFI_SESSION
@@ -207,6 +267,75 @@ static void read_pcm(pcm_frame_t *out)
     pcm_read = read;
 }
 
+/* The bitpool for the packet that starts now, judged once per WINDOW
+ * packets. With more than QUEUE_HIGH_MS queued the radio is the limit, so
+ * what it moved in the window is what it can move: choose the largest
+ * bitpool whose packets fit that, less a share that drains the backlog in
+ * about a second (DRAIN_PACKETS). It rises by one at most per window. A
+ * stalled radio (nothing pulled) gives no estimate; only near the cap it
+ * steps down to fit more audio into the bytes. Under QUEUE_HIGH_MS, two
+ * windows that did not grow raise the bitpool by one, back to the
+ * negotiated value. A standing queue does not lower the quality. */
+static void adapt(void)
+{
+    if (++ctl.window < WINDOW_PACKETS)
+        return;
+    unsigned ms = queued_ms(), bitpool = (unsigned)format.bitpool;
+    unsigned moved = ctl.pulled_bytes, pulls = ctl.pulled_packets, f = group ? group : DEFAULT_PACKET;
+    unsigned prev = ctl.last_ms;
+    int growth = (int)ms - (int)prev;
+    ctl.window = ctl.pulled_bytes = ctl.pulled_packets = 0;
+    ctl.last_ms = ms;
+    if (prev > QUEUE_LOW_MS && pulls >= WINDOW_PACKETS / 2 &&
+        (ms > QUEUE_HIGH_MS || (growth > 0 && ms > 2 * QUEUE_LOW_MS))) {
+        /* Bytes per packet the link sustains, with the media and L2CAP headers. */
+        unsigned per = (moved + PACKET_OVERHEAD * pulls) / WINDOW_PACKETS;
+        unsigned backlog = (ms - QUEUE_LOW_MS) * rate / 1000u / (f * frame_samples);
+        unsigned target = per * DRAIN_PACKETS / (DRAIN_PACKETS + backlog);
+        unsigned next = bitpool < ctl.max ? bitpool + 1 : bitpool;
+        unsigned least = bitpool * 3u / 4u; /* at most a quarter per window */
+        while (next > ctl.floor && next > least && f * sbc_bytes(next) + PACKET_OVERHEAD > target)
+            --next;
+        bitpool = next;
+        ctl.calm = 0;
+    } else if (ms > QUEUE_STALL_MS) {
+        /* Stalled this long: make the free bytes last until the time cap. */
+        unsigned frames = (QUEUE_CAP_MS - (ms < QUEUE_CAP_MS ? ms : QUEUE_CAP_MS)) * rate / 1000u / frame_samples;
+        unsigned room = ENCODED_BYTES - (encoded_write - encoded_read);
+        while (frames && bitpool > ctl.floor && sbc_bytes(bitpool) * frames > room)
+            --bitpool;
+        ctl.calm = 0;
+    } else if (ms > QUEUE_HIGH_MS) {
+        ctl.calm = 0;
+    } else if (ms < QUEUE_LOW_MS || (ms < 2 * QUEUE_LOW_MS && growth <= 0)) {
+        if (bitpool < ctl.max && (ms < QUEUE_LOW_MS || ++ctl.calm >= RAISE_WINDOWS)) {
+            ++bitpool;
+            ctl.calm = 0;
+        }
+    } else {
+        ctl.calm = 0;
+    }
+    format.bitpool = (int)bitpool;
+    if (bitpool < ctl.min) ctl.min = bitpool;
+}
+
+/* Drop the oldest whole packet. Reads stay on packet boundaries, so the
+ * next pull still carries one packet of frames that share one size. */
+static void shed_packet(void)
+{
+    unsigned n = group ? group : DEFAULT_PACKET;
+    if (frames_written - frames_read < n)
+        return;
+    for (unsigned i = 0; i < n; ++i, ++frames_read)
+        encoded_read += size_at(encoded_read);
+    ctl.shed += n * frame_samples;
+    ++ctl.shed_events;
+#if WZ_WIFI_SESSION
+    trace.consumed += n;
+    if (hp_source(core_ms())) trace.lost_signal += n * frame_samples / HP_TAP;
+#endif
+}
+
 static int encode_one(unsigned write)
 {
     unsigned need = frame_samples;
@@ -219,11 +348,26 @@ static int encode_one(unsigned write)
     }
     if (write - pcm_read < need)
         return 0;
-    unsigned encoded_at = encoded_write, bytes = frame_bytes;
-    if (ENCODED_BYTES - (encoded_at - encoded_read) < bytes) {
-        ++encoded_stalled;
-        return 0;
+    /* Bitpool changes only where a packet starts, once the first pull has
+     * fixed the packet length. Until then every frame has the full size. */
+    if (group && (frames_written - group_base) % group == 0 && ctl.judged != frames_written + 1u) {
+        ctl.judged = frames_written + 1u; /* once per boundary, also when the queue holds the frame back */
+        adapt();
     }
+    unsigned bytes = sbc_bytes((unsigned)format.bitpool);
+    unsigned no_room = ENCODED_BYTES - (encoded_write - encoded_read) < bytes;
+    if (no_room || queued_ms() >= QUEUE_CAP_MS) {
+        ctl.capped = 1;
+        /* Out of bytes, the PCM ring holds the rest of its 46 ms first,
+         * keeping two halves of room for the tap. */
+        if (no_room && write - pcm_read + 2u * 256u <= PCM_FRAMES)
+            return 0;
+        ++encoded_stalled; /* At its cap: the receiver or the radio fell this far behind. */
+        shed_packet();
+        if (ENCODED_BYTES - (encoded_write - encoded_read) < bytes)
+            return 0;
+    }
+    unsigned encoded_at = encoded_write;
     pcm_frame_t pcm[SBC_MAX_SAMPLES];
     uint8_t frame[MAX_FRAME];
     unsigned offset = encoded_at % ENCODED_BYTES;
@@ -240,6 +384,10 @@ static int encode_one(unsigned write)
         for (unsigned i = 0; i < bytes; i++)
             buffers.encoded[(offset + i) % ENCODED_BYTES] = frame[i];
     encoded_write = encoded_at + bytes;
+    ++frames_written;
+    if ((unsigned)format.bitpool < ctl.max) ++ctl.low_frames;
+    unsigned ms = queued_ms();
+    if (ms > ctl.queue_max_ms) ctl.queue_max_ms = ms;
 #if WZ_WIFI_SESSION
     trace.stamp[trace.produced++ % 32] = stamp;
     if (encoded_write - encoded_read > trace.encoded_max)
@@ -255,14 +403,14 @@ void headphone_audio_service(void)
     /* Catch up before another long foreground slice. Snapshot the producer
      * once so a busy DAC cannot keep the radio waiting indefinitely. */
     unsigned write = pcm_write;
-    unsigned produced = 0;
+    unsigned produced = 0, limit = write - pcm_read > PCM_FRAMES / 2 ? ~0u : ENCODE_BATCH;
 #if WZ_WIFI_SESSION
     uint32_t now = core_ms(), start = HP_TEST_TICKS();
     if (now - trace.service > trace.gap) trace.gap = now - trace.service;
     trace.service = now;
 #endif
-    while (encode_one(write))
-        produced = 1;
+    while (produced < limit && encode_one(write))
+        produced++;
 #if WZ_WIFI_SESSION
     uint32_t ticks = HP_TEST_TICKS() - start;
     if (produced && ticks > trace.ticks) trace.ticks = ticks;
@@ -279,9 +427,9 @@ void headphone_audio_retry_wake(uint32_t now)
         wake.pulled = packets;
         wake.written = encoded_write;
         wake.at = now;
-    } else if (ENCODED_BYTES - (encoded_write - encoded_read) < frame_bytes && now - wake.at >= 25u) {
-        /* A full queue prevents ordinary producer wakes. Recheck controller
-         * room even if its drain event failed to reach the stack. */
+    } else if (ctl.capped && now - wake.at >= 25u) {
+        /* A queue at its cap since the last pull: recheck controller room
+         * even if its drain event failed to reach the stack. */
         wake.at = now;
         stack_run_loop_resume();
     }
@@ -295,8 +443,10 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
     if (!active || !packet)
         return 0;
     /* The AC79 packetizer computes its RTP timestamp as sequence number
-     * times this packet's frame count times 128. For a negotiated MTU,
-     * wait for a complete packet so an early pull cannot rewind the clock. */
+     * times this packet's frame count times 128 (a2dp_source.c
+     * __source_send_media_packet). Every packet of a session therefore
+     * carries the same number of frames, all of one size, and an early
+     * pull waits for a complete packet. */
     unsigned bytes = capacity < ENCODED_BYTES ? capacity : ENCODED_BYTES;
     /* High bitrate sinks like the XM5 negotiate 119-byte stereo frames.
      * Four fit in 512 bytes with the 14-byte media header, and correspond
@@ -305,31 +455,44 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
         bytes = 498;
     if (bytes > 15 * frame_bytes)
         bytes = 15 * frame_bytes; /* Four bits for frame count in an SBC media payload. */
-    bytes -= bytes % frame_bytes;
-    unsigned need = bytes;
+    unsigned frames = bytes / frame_bytes;
+    if (!group && frames) {
+        group = frames;
+        group_base = frames_read;
+    }
+    if (!frames || frames < group)
+        return 0;
+    unsigned need = group;
     /* The first pull waits for HP_EXTRA_START more packets, if the ring can
      * still take two more frames then. The queue keeps that depth after. */
-    if (!packets && (1u + HP_EXTRA_START) * bytes + 2u * frame_bytes <= ENCODED_BYTES)
-        need = (1u + HP_EXTRA_START) * bytes;
-    if (encoded_write - encoded_read < need) {
+    if (!packets && ((1u + HP_EXTRA_START) * group + 2u) * frame_bytes <= ENCODED_BYTES)
+        need = (1u + HP_EXTRA_START) * group;
+    if (frames_written - frames_read < need) {
 #if WZ_WIFI_SESSION
         ++trace.empty; /* An early poll is not necessarily an underrun. */
 #endif
         return 0;
     }
-    for (unsigned i = 0; i < bytes; i++)
-        packet[i] = buffers.encoded[(encoded_read + i) % ENCODED_BYTES];
-    encoded_read += bytes;
-#if WZ_WIFI_SESSION
-    if (bytes) {
-        trace.consumed += bytes / frame_bytes;
-        uint32_t now = core_ms();
-        trace.peak_pull = hp_pull_gap(now);
-        trace.pulled = now;
-        trace.pulled_signal = trace.lost_signal;
+    unsigned size = size_at(encoded_read), taken = 0, n = 0;
+    while (n < group && size_at(encoded_read + taken) == size) {
+        taken += size;
+        ++n;
     }
+    for (unsigned i = 0; i < taken; i++)
+        packet[i] = buffers.encoded[(encoded_read + i) % ENCODED_BYTES];
+    encoded_read += taken;
+    frames_read += n;
+    *frame_size = (int)size;
+    ctl.capped = 0;
+    ctl.pulled_bytes += taken;
+    ++ctl.pulled_packets;
+#if WZ_WIFI_SESSION
+    trace.consumed += n;
+    uint32_t now = core_ms();
+    trace.peak_pull = hp_pull_gap(now);
+    trace.pulled = now;
+    trace.pulled_signal = trace.lost_signal;
 #endif
-    if (bytes)
-        packets++;
-    return (int)bytes;
+    packets++;
+    return (int)taken;
 }

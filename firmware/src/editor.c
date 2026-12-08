@@ -777,8 +777,11 @@ static uint8_t ed_diag[7 + 880] __attribute__((section(".pool"))), ed_diag_wire[
  * pull_max_ms gap_ms encode_us prev_drops prev_full prev_pull_ms), radio_ms, starts, dma_late, dma_gap_us
  * (since the previous query: it resets, as the console's does), mix_us (since boot), mix_q_us (the longest
  * render since the previous query; resets), cpu_q8 (render load, 256 = a whole half), halves, packets, active,
- * the ACL RSSI (-127: none), extra_start, then the state label (16 bytes, NUL padded). */
-enum { ED_PHONES_N = 1 + HP_COUNT + 12 };
+ * the ACL RSSI (-127: none), extra_start, then the appended hp_audio_stats() values (bitpool bitpool_min
+ * low_frames shed shed_events drop_events queue_ms queue_max_ms), the BR/EDR power level (HP_BT_TX_LEVEL), then
+ * the state label (16 bytes, NUL padded). Older readers take the words they know and the label at the end. */
+enum { ED_PHONES_N = 1 + HP_COUNT + 13 };
+_Static_assert(4u * ED_PHONES_N + 16u <= 255u, "one-byte section length");
 static uint32_t ed_diag_phones(uint8_t *o)
 {
     unsigned v[HP_COUNT];
@@ -786,7 +789,7 @@ static uint32_t ed_diag_phones(uint8_t *o)
     const char *label = headphone_radio_label();
     hp_audio_stats(v);
     w[n++] = fm1_ms;
-    for (i = 0; i < HP_COUNT; i++)
+    for (i = 0; i < HP_WIRE_OLD; i++)
         w[n++] = v[i];
     w[n++] = hp_radio_peak();
     w[n++] = hp_starts();
@@ -802,6 +805,9 @@ static uint32_t ed_diag_phones(uint8_t *o)
     w[n++] = headphone_audio_active();
     w[n++] = (uint32_t)headphone_radio_rssi();
     w[n++] = HP_EXTRA_START;
+    for (i = HP_WIRE_OLD; i < HP_COUNT; i++)
+        w[n++] = v[i];
+    w[n++] = HP_BT_TX_LEVEL;
     o[0] = 'H';
     o[1] = (uint8_t)(4u * ED_PHONES_N + 16u);
     for (i = 0; i < 4u * ED_PHONES_N; i++)

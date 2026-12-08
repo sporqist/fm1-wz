@@ -57,7 +57,7 @@ def memory(link_map):
     # Alignment holes between sections also consume address space.
     slack = {"ram_code": 0x1C06000 - sum(sections[".ram_bss"]),
              "static": 0x1C08000 + 94160 - sum(sections[".bss"]),
-             "pool": 0x1C74000 - 8192 - sum(sections[".pool"])}
+             "pool": 0x1C74000 - 2048 - sum(sections[".pool"])}  # build.py POOL_RESERVE (2 KiB since 2026-12-08)
     if min(slack.values()) < 0:
         raise ValueError("reference reserves violated")
     return {"remaining_after_reserves": slack, "classic_dma_margin": 0x7FFF - dma,

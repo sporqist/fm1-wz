@@ -63,7 +63,15 @@ static int volume_current(void)
     return remote_volume < 0 ? 0 : remote_volume;
 }
 
-/* SDK weak callback for EVENT_VOLUME_CHANGED. Only one Classic peer. */
+/* SDK weak callback for EVENT_VOLUME_CHANGED (INTERIM and CHANGED; pinned
+ * btstack.a avrcp.c avrcp_handle_event is its only caller). Only one Classic
+ * peer. After each CHANGED the SDK re-registers the notification itself:
+ * avrcp_handle_event sets pending command bit 13 and the avctp.c dispatcher
+ * sends avrcp_register_notification(conn, 13) when more_avctp_cmd_support
+ * is 1, which bt_profile_config.c sets for TCFG_BD_NUM 1. The response to
+ * SetAbsoluteVolume is not reported, so a sink that answers a command
+ * without a CHANGED notification never calls this: see the adoption in
+ * headphone_radio_service. */
 void emitter_rx_vol_change(u8 value)
 {
     if (phones.state >= CONNECTING && phones.state <= STREAMING && value <= 127) {
@@ -94,6 +102,11 @@ int headphone_radio_volume(int direction)
             remote_volume = previous;
 #endif
     }
+#if WZ_WIFI_SESSION
+    /* The row shows a request in flight, so each K1 step is visible at once
+     * and the next one builds on it (volume_current). */
+    if (phones.pending >= 0) return phones.pending;
+#endif
     return remote_volume;
 }
 
@@ -455,8 +468,14 @@ void headphone_radio_service(void)
 {
     unsigned state = phones.state;
 #if WZ_WIFI_SESSION
-    if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u)
+    if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u) {
+        /* Unanswered: the sink accepted SetAbsoluteVolume without a CHANGED
+         * notification (many do). Adopt the request; a later notification
+         * still replaces it. Reverting showed the stale level and made the
+         * next K1 step start from it again. */
+        remote_volume = phones.pending;
         phones.pending = -1;
+    }
     if (phones.queued && (state == IDLE || state == FAILED)) {
         unsigned op = phones.queued;
         phones.queued = 0;

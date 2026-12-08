@@ -44,10 +44,10 @@ int main(void)
     channel |= AVCTP_CH;
     assert(hp_status().volume == -1 && hp_status().pending == -1);
     emitter_rx_vol_change(51);
-    assert(headphone_radio_volume(1) == 51 && sent_volume == 55);
-    assert(hp_status().volume == 51 && hp_status().pending == 55);
+    assert(headphone_radio_volume(1) == 55 && sent_volume == 55);
+    assert(hp_status().volume == 55 && hp_status().pending == 55); /* the row shows the request */
     headphone_radio_volume(1);
-    assert(sent_volume == 59 && hp_status().volume == 51);
+    assert(sent_volume == 59 && hp_status().volume == 59);
     emitter_rx_vol_change(58);
     assert(hp_status().volume == 58 && hp_status().pending == -1);
     send_error = 1;
@@ -55,9 +55,27 @@ int main(void)
     assert(hp_status().pending == -1 && hp_status().volume == 58);
     send_error = 0;
     headphone_radio_volume(-1);
+    assert(hp_status().volume == 54);
     now += 1900;
     headphone_radio_service();
-    assert(hp_status().pending == -1 && hp_status().volume == 58);
+    /* No notification: the request is adopted, not reverted to 58. */
+    assert(hp_status().pending == -1 && hp_status().volume == 54);
+    /* A sink that never notifies: three K1 turns end at the start plus 12,
+     * whether they come in one burst or each after the 1.8 s adoption. */
+    for (unsigned i = 0; i < 3; ++i) headphone_radio_volume(1);
+    assert(hp_status().volume == 66 && sent_volume == 66);
+    now += 1900;
+    headphone_radio_service();
+    assert(hp_status().volume == 66 && hp_status().pending == -1);
+    for (unsigned i = 0; i < 3; ++i) {
+        headphone_radio_volume(1);
+        now += 1900;
+        headphone_radio_service();
+    }
+    assert(hp_status().volume == 78 && sent_volume == 78 && hp_status().pending == -1);
+    /* A later notification still wins. */
+    emitter_rx_vol_change(58);
+    assert(hp_status().volume == 58);
     now += 1200;
     assert(hp_status().phase == HP_PAUSED && !hp_forget(b));
     now += 4000;

@@ -4,6 +4,31 @@
 
 `HP_EXTRA_START` ([`headphone_audio.h`](../../firmware/src/ble/headphone_audio.h)) puts that threshold in the firmware for a test build. The first pull of an encoder session waits for that many more whole packets, if the encoded ring can still take two frames then. Each packet adds its duration to the headphone latency for the whole session: 11.61 ms with four 119-byte frames. The release keeps 0. `WZ_HP_EXTRA=n` builds a package with n and runs the host queue test with it.
 
+## Dropouts on hardware (hpfix, 2026-12-08)
+
+Two diagnostics runs heard random dropouts. Without a Wi-Fi session the SDK pulled at most 90.7 packets/s in any second, where four 128-sample frames need 86.13. So after a pull gap the link could catch up by only about 5 %. The tap rejected PCM in bursts in 72 of 118 seconds, at about the rate of the packet deficit. Main-loop service gaps reached 133 ms, and one encoder batch took up to 98 ms under render load. In a busy Wi-Fi session the link moved about 52 packets/s, and pulls stopped for up to 3 s.
+
+- **Units.** `drops` counts PCM frames the tap rejected, 32 at a time. Every rejected block is a splice, so a burst sounds like stutter. `full` counted encodes refused by a full SBC ring, one per main-loop pass. The pass itself is silent, but its PCM backs up into `drops`.
+- **Capacity.** The old queues held 2,048 PCM frames (46 ms) and 2,048 SBC bytes (17 frames, 49 ms), so about 95 ms in total, against pull gaps of 90 to 145 ms.
+- **Clocking.** The DAC clocks production and nothing slows it. The SDK pulls only when the controller has 1,001 bytes free (`lmp_private_get_tx_remain_buffer` in btstack.a a2dp_source.c `__source_send_media_packet`). So the radio's throughput, not the sink's clock, sets the drain. A free-running producer that drops on full splices audio at the deficit rate.
+- **Transmit power.** Nothing in the firmware called `bt_max_pwr_set`. The controller's `rf` parameters (btctrler.a RF.c) are statically 0, and bredr_link.c clamps each link's power step to that ceiling. Headphone links, paging and inquiry therefore ran at level 0 of 11. The SDK's user_cfg.c applies 8 for links and 6 for paging and inquiry. `ble_port.c` now applies `HP_BT_TX_LEVEL` (8, or `WZ_HP_TXPWR=0..11`), 6 and 6. BLE stays at 0. The RSSI of -80 dBm and below near the unit is the headset's signal at our receiver, so it does not measure our power. If it stays that low at level 8, check the antenna match and the crystal and PA trims in `ble_port.c`, which are demo-board defaults.
+- **Vendor sizing.** The SDK's emitter demos keep a 3 KiB SBC cbuf (`512 * 6`, about 25 such frames). demo_edr clears it completely on overflow. wifi_story_machine paces sends from a timer and fills underruns with mute frames. The story machine also switches the Wi-Fi coexistence table to 5 ("balanced, Bluetooth mostly sending") while the emitter runs. The open Wi-Fi MAC writes table 0's words (fm1_wifi_wlc.h). That is outside this change.
+
+**The fix.** The SBC ring is 8 KiB: 68 frames, 197 ms at bitpool 53, with the PCM ring's 46 ms on top. The SDK's RTP timestamp is the sequence number times the frame count times 128, so a session keeps four frames per packet. Instead, the bitpool varies per packet. Every frame of a packet shares one bitpool, read back from byte 2 of each queued frame header. Every eight packets the encoder compares what the radio actually moved with what it produced. If the queue grows past 60 ms, or stays above 90 ms, it picks the largest bitpool whose packets fit that throughput, minus a share that drains the backlog in about a second. It falls at most a quarter per window and never below half the negotiated value. It rises one step per window below 30 ms, or after two windows below 60 ms without growth. A radio that pulls nothing gives no throughput estimate. After 150 ms it lowers the bitpool so the free bytes last to 250 ms. Out of bytes, the encoder first leaves PCM queued. Only beyond 250 ms, or with the PCM ring nearly full, does it drop the oldest whole packet: one 11.6 ms splice, counted as `shed`. One service encodes at most eight frames (about 2.6 ms) unless the PCM ring is over half full.
+
+The link replay in [the queue test](../../tests/wz_audio_queue.c) decodes every delivered packet. It requires the decoded stream to stay aligned with the input in every 512-frame block. Over 30 s each:
+
+| Replayed link | Throughput vs stream | Pull gaps | Rejected / discarded | Queue max | Lowest bitpool, frames lowered | Worst block SNR |
+|---|---:|---|---:|---:|---|---:|
+| good | 2 x | 150 ms every 1 s | 0 / 0 | 104 ms | 39, 9 % | 61.8 dB |
+| marginal | 1.04 x | 150 ms every 1.5 s | 0 / 0 | 174 ms | 26, 83 % | 56.6 dB |
+| starved | 0.65 x | 150 ms every 3 s | 0 / 0 | 232 ms | 26, 98 % | 56.4 dB |
+| clean | 1.5 x | none | 0 / 0 | 11 ms | 53, 0 % | 62.7 dB |
+
+RAM: the SBC ring adds 6,144 pool bytes and leaves 2,300 bytes of the pool spare. On 2026-12-08 the user lowered the build's pool reserve from 8 KiB to 2 KiB for 1.x to make room for it ([FIT.md](../ble/FIT.md)). `WZ_HP_SBC=2048` still builds the old ring, which cannot absorb such gaps. Latency is unchanged on a healthy link: one packet starts the stream, and the queue stays under 30 ms. During trouble the queue grows to at most 250 ms before a packet is dropped.
+
+**Volume.** The K1 VOLUME row showed only the volume the headset last notified. An unanswered SetAbsoluteVolume was reverted after 1.8 s. With sinks that send no CHANGED after a command, the row stayed still and the next turn started from the stale value. The row now shows a request in flight, and an unanswered request becomes the volume. A later notification still replaces it. The SDK re-registers EVENT_VOLUME_CHANGED after each CHANGED: avrcp.c `avrcp_handle_event` sets pending bit 13, and avctp.c sends `avrcp_register_notification(conn, 13)` when `more_avctp_cmd_support` is 1. bt_profile_config.c sets it to 1 for `TCFG_BD_NUM` 1. The SetAbsoluteVolume response never reaches `emitter_rx_vol_change`.
+
 ## How to diagnose
 
 On the Wi-Fi candidate, **Can you hear it?** and **No sound?** show BT Input separately from packet movement. OFF means the encoder is closed. SIGNAL means the input recently crossed the probe threshold. QUIET includes normal rests, zero volume, a muted guest and signals the small sampler missed. The probe inspects two rotating stereo positions per 32-frame render block for values outside −32…31 and holds activity for 500 ms. It samples the actual headset tap after monitor gain, including local auditions, even when a full PCM queue rejects the block. It never changes the sound. No device counter confirms that the user heard it.
@@ -13,9 +38,12 @@ Use `phones` on the serial console for media state, packets, volume, HCI reason,
 | Readings | Meaning |
 |---|---|
 | `hz`, `frame_b`, `source` | Encoder sample rate, bytes per SBC frame and the recent signal flag. |
-| `pcm_f`, `sbc_b`, `pcm_max`, `sbc_max` | Current PCM frames and encoded bytes, then high-water marks in the same units. Capacity is 2,048 each. |
-| `drops`, `full`, `early` | PCM frames rejected, encode attempts blocked by the SBC ring and SDK polls before a complete packet. Early polling alone does not establish a glitch. |
-| `age_ms` | Input age of the oldest queued SBC frame, falling back to oldest queued PCM if no SBC frame is queued. Zero when empty. −1 when over 32 SBC frames are queued and the timestamp history cannot cover them. |
+| `pcm_f`, `sbc_b`, `pcm_max`, `sbc_max` | Current PCM frames and encoded bytes, then high-water marks in the same units. Capacity is 2,048 frames and 8,192 bytes. |
+| `drops`, `full`, `early` | PCM frames rejected at the tap (the encoder fell 46 ms behind), encodes that found the queue at its cap, and SDK polls before a complete packet. Early polling alone does not establish a glitch. |
+| `bitpool`, `bitpool_min`, `low_frames` | Current and lowest bitpool of the session, and SBC frames sent below the negotiated bitpool (rate match: lower quality, no splice). |
+| `shed`, `shed_events`, `drop_events` | PCM frames discarded as whole queued packets, the number of such discards, and the number of rejected tap blocks. Each event is one audible splice. |
+| `queue_ms`, `queue_max_ms` | Queued SBC audio now and at most, in ms. |
+| `age_ms` | Input age of the oldest queued SBC frame, falling back to oldest queued PCM if no SBC frame is queued. Zero when empty. Past the 32-frame timestamp history it is the queued audio duration. |
 | `pull_ms`, `pull_max_ms`, `gap_ms`, `encode_us` | Time since last payload pull or open, peak pull gap including current wait, maximum service interval, worst productive encoder batch wall time including interrupts. |
 | `prev_drops`, `prev_full`, `prev_pull_ms` | Previous encoder session with drops, a full ring or a pull gap of at least three seconds. Preserved through reinitialization until another such session ends. |
 | `radio_ms`, `starts` | Worst cooperative radio service slice while active and cumulative media start commands this boot. |
@@ -25,7 +53,7 @@ Statistics use fixed storage. Only the DAC producer stamps accepted PCM blocks a
 
 ## Bounded recovery
 
-In the Wi-Fi candidate, three seconds without packet progress still shows **Audio paused**. A previously streaming link can attempt **one** media-only restart per connection after four seconds without a payload, with an active encoder, a full encoded queue, at least 64 rejected signal-bearing mix blocks since the last pull and current signal evidence. This is a conservative stall detector. No automatic change to volume, pairing, transport or session state is required.
+In the Wi-Fi candidate, three seconds without packet progress still shows **Audio paused**. A previously streaming link can attempt **one** media-only restart per connection after four seconds without a payload, with an active encoder, a queue at its cap since the last pull, at least 64 rejected signal-bearing mix blocks since the last pull and current signal evidence. This is a conservative stall detector. No automatic change to volume, pairing, transport or session state is required.
 
 Remote media stop or incoming AVRCP controls during streaming veto automatic repair for that connection. Incoming AVRCP control during the recovery wait cancels the attempt. A manual restart also inhibits automatic repeats. The existing volume wait applies. After one start command, a failed attempt returns to **Audio paused** after eight seconds without escalating to repeated starts. Use **Restart audio**, **Reconnect** or **Disconnect** manually. A real loss of the connection retains the existing saved-peer retry behavior.
 
