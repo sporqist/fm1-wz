@@ -207,7 +207,7 @@ if sh tests/fetch_ref.sh >/dev/null 2>&1; then
         -o "$OUT/drum_fidelity" tests/drum_fidelity.c -lm
     "$OUT/drum_fidelity" "$REF/metrics.bin"
     python3 tools/gen_grids_tables.py "$REF/eurorack/grids/resources.cc" "$OUT/grids_tables.h"
-    cmp -s "$OUT/grids_tables.h" firmware/src/grids_tables.h || { echo "FAIL  grids_tables.h differs from the reference (tools/gen_grids_tables.py)"; exit 1; }
+    tr -d '\r' < firmware/src/grids_tables.h | cmp -s "$OUT/grids_tables.h" - || { echo "FAIL  grids_tables.h differs from the reference (tools/gen_grids_tables.py)"; exit 1; }
     E="$REF/eurorack"
     c++ -std=c++11 -O1 -w -Itests/grids_stub -I"$E" -I. -o "$REF/grids_ref" tests/grids_ref.cc "$E/grids/pattern_generator.cc" \
         "$E/grids/resources.cc" "$E/avrlib/random.cc"
@@ -216,7 +216,7 @@ if sh tests/fetch_ref.sh >/dev/null 2>&1; then
         -o "$OUT/grids_fidelity" tests/grids_fidelity.c -lm
     "$OUT/grids_fidelity" "$REF/grids_ref.bin"
     python3 tools/gen_comp_tables.py "$REF/eurorack/streams/resources.cc" "$OUT/comp_tables.h"
-    cmp -s "$OUT/comp_tables.h" firmware/src/comp_tables.h || { echo "FAIL  comp_tables.h differs from the reference (tools/gen_comp_tables.py)"; exit 1; }
+    tr -d '\r' < firmware/src/comp_tables.h | cmp -s "$OUT/comp_tables.h" - || { echo "FAIL  comp_tables.h differs from the reference (tools/gen_comp_tables.py)"; exit 1; }
     python3 tools/gen_comp_tables.py "$REF/eurorack/streams/resources.cc" "$REF/comp_lp31k.h" --lp31k
     c++ -std=c++11 -O1 -w -DTEST -I"$E" -I. -o "$REF/comp_ref" tests/comp_ref.cc "$E/streams/compressor.cc" "$E/streams/resources.cc"
     "$REF/comp_ref" "$REF/comp_ref.bin"
