@@ -113,6 +113,13 @@ def sdk_config(wifi=False):
                     raise SystemExit(f"unexpected controller config for {key}")
             path = OUT / path.name
             path.write_text(config)
+        elif path.name == "bt_profile_config.c":
+            # No HFP, so no three-way-call commands (multi_bd.c).
+            config, count = re.subn(r"(const u8 more_hfp_cmd_support\s*=\s*)1;", r"\g<1>0;", path.read_text())
+            if count != 1:
+                raise SystemExit("unexpected profile config for more_hfp_cmd_support")
+            path = OUT / path.name
+            path.write_text(config)
         build.tc("cc", "-I" + str(OUT), *flags, "-c", str(path), "-o", dest)
         objects.append(dest)
     radio = OUT / "headphone_radio.o"
