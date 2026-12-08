@@ -33,6 +33,7 @@ sys.path.insert(0, str(SRC / "web"))
 import fm1pkg_make  # noqa: E402
 import lz4blk  # noqa: E402
 import make_site
+import rom_guard  # noqa: E402
 import version as drum_version  # noqa: E402
 
 APP_XIP = 0x02000120                # app.bin offset 0 in the XIP map; the SPL jumps here
@@ -379,14 +380,13 @@ def check(img, syms, dis, rt, ble=False, measure=False):
             errors.append(f".ram_text contains calls: {rt_calls[:3]}")
         else:
             notes.append(f".ram_text: {insns} insns, no calls")
-    for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
-        mm = LINE.match(ln)
-        if not mm:
-            continue
-        for v in re.findall(r"= (-?\d+) <|call -?\d+ <[^:>]*: ([0-9a-f]+) >", mm.group(3)):
-            val = (int(v[0]) & 0xFFFFFFFF) if v[0] else int(v[1], 16) & 0xFFFFFFFF
-            if 0xFFC00000 <= val < 0xFFD00000:
-                errors.append(f"reference to ROM address {val:#010x}")
+    # nothing may call, jump into, load from or store to the chip ROM: every ROM-window number is followed by
+    # dataflow to where it is used (tools/rom_guard.py)
+    rom_errors, rom_notes, _ = rom_guard.audit(dis)
+    errors += [f"ROM guard: {e}" for e in rom_errors]
+    notes += [f"ROM guard: {n}" for n in rom_notes]
+    if not rom_errors:
+        notes.append("ROM guard: no value that may be a ROM address is used as an address or leaves the analysis")
     if len(img) > APP_SLOT:
         (notes if measure else errors).append(f"image {len(img)} B exceeds the app slot ({APP_SLOT} B) by "
                                               f"{len(img) - APP_SLOT} B" + (" (BLE_MEASURE: measuring only)" if
