@@ -7,7 +7,7 @@
  * The encoded queue is the radio's slack: 8 KiB holds 68 frames of 119
  * bytes, 197 ms at bitpool 53, and more at a lower bitpool. */
 #ifndef HP_SBC_BYTES
-#define HP_SBC_BYTES 8192 /* 6 KiB over the old ring: needs that much of the pool spare (tools/build.py) */
+#define HP_SBC_BYTES 8192 /* 6 KiB over the old ring, from the pool reserve (2 KiB since 2026-12-08) */
 #endif
 enum { PCM_FRAMES = 2048, ENCODED_BYTES = HP_SBC_BYTES, MAX_FRAME = UINT8_MAX, MIX_RATE = 44100 };
 _Static_assert(ENCODED_BYTES >= 2048 && !(ENCODED_BYTES & (ENCODED_BYTES - 1)), "counters wrap: a power of two");
