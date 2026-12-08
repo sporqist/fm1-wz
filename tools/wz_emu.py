@@ -21,8 +21,8 @@ SOURCE = OUT / "fm1-emu"
 REV = "badaa012777a7d395c7af4a254abedffe622556c"
 # the packages the checkpoints below were taken from (repinned for 1.3.0): (open LLVM release build, JieLi fallback build).
 # Both make the same frames and the same audio; compare them with tools/wz_emu_diff.py
-REFERENCE = ("@@LLVM@@",
-             "@@VENDOR@@")
+REFERENCE = ("9c85c41782f6ac55bc279b1bde6962a2031ec2b4f9c7962530f17417d2cc84f9",
+             "015c8933f57b92c1eb055494b791f7ea32b71ad03e6be6b90624408a723c3959")
 PACKAGE = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc"
 PPM = b"P6\n240 240\n255\n"
 SIZE = len(PPM) + 240 * 240 * 3
