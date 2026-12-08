@@ -302,11 +302,9 @@ static void draw_menu(void)
     ui.force = 0;
 }
 
-static void enc_drop(void)                             /* knob turns nobody takes */
+static void enc_drop(void)                             /* knob turns nobody took (enc.c enc_drop_held) */
 {
-    uint32_t k;
-    for (k = 0; k < NE; k++)
-        panel_enc(k);
+    enc_drop_held();
 }
 
 static void menu_close(void)

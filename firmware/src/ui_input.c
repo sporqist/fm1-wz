@@ -1440,6 +1440,7 @@ static int wz_resume_prompt(uint32_t pressed);
 static void ui_input(void)
 {
     uint32_t pressed, notes, now, id, b, k, fam;
+    enc_hold();                                         /* enc_drop throws away no later click */
     smp_slots_sync();                                   /* dm_sample.c: a user slot changed (an upload): its lists,
                                                          * START states (the main loop's) */
     keys_chop_say();                                    /* KEYS on a CHOP track: CHOP 5/12 */

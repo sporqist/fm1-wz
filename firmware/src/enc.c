@@ -31,6 +31,8 @@ static struct {
     volatile uint32_t total[FM1_NENC];             /* steps, + = clockwise (wrapping; the ISR's) */
 } enc_st;
 static uint32_t enc_seen[FM1_NENC];               /* total as enc_take last read it (the main loop's) */
+static uint32_t enc_held[FM1_NENC];               /* total when this ui_input pass began (enc_drop's limit) */
+static uint8_t enc_taken;                          /* bit e: enc_take read encoder e in this pass */
 
 /* one scan frame (TIMER5 ISR, fm1_in.raw complete) */
 static void enc_frame(void)
@@ -83,11 +85,32 @@ static void enc_frame(void)
     enc_st.frames = fr + 1u;
 }
 
+/* the start of a ui_input pass: what its page may take, and all enc_drop may throw away */
+static void enc_hold(void)
+{
+    uint32_t e;
+    for (e = 0; e < FM1_NENC; e++)
+        enc_held[e] = enc_st.total[e];
+    enc_taken = 0;
+}
+
+/* knob turns nobody took: those from before this ui_input pass (enc_hold). A click the ISR completes while the page
+ * runs, after the page read its knob, waits for the next pass: reading the knobs again here lost it, at random with
+ * the code's timing */
+static void enc_drop_held(void)
+{
+    uint32_t e;
+    for (e = 0; e < FM1_NENC; e++)
+        if (!((enc_taken >> e) & 1u))                  /* (one the page read has nothing older left) */
+            enc_seen[e] = enc_held[e];
+}
+
 /* detent steps of encoder e turned since the last call, + = clockwise (main loop) */
 static int32_t enc_take(uint32_t e)
 {
     uint32_t t = enc_st.total[e];
     int32_t s = (int32_t)(t - enc_seen[e]);
     enc_seen[e] = t;
+    enc_taken |= (uint8_t)(1u << e);
     return s;
 }

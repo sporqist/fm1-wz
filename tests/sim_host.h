@@ -48,7 +48,10 @@ static int32_t sim_enc_acc[7];
 static uint8_t fm1_led[FM1_NCOL];
 static uint8_t fm1__tick_col;                         /* (hal/fm1_input.h: the column the scan lit last; led_dim.c) */
 static void fm1__led_lines(uint32_t rowmask) { (void)rowmask; }   /* (hal/fm1_input.h: the LED lines; led_dim.c's glow) */
-static int32_t enc_take(uint32_t e) { int32_t s = sim_enc_acc[e % 7u]; sim_enc_acc[e % 7u] = 0; return s; }   /* (enc.c) */
+static int32_t sim_enc_held[7];                       /* (enc.c enc_hold: what a pass's enc_drop may throw away) */
+static int32_t enc_take(uint32_t e) { int32_t s = sim_enc_acc[e % 7u]; sim_enc_acc[e % 7u] = sim_enc_held[e % 7u] = 0; return s; }   /* (enc.c) */
+static void enc_hold(void) { for (unsigned e = 0; e < 7u; e++) sim_enc_held[e] = sim_enc_acc[e]; }
+static void enc_drop_held(void) { for (unsigned e = 0; e < 7u; e++) sim_enc_acc[e] -= sim_enc_held[e], sim_enc_held[e] = 0; }
 static void enc_frame(void) {}                         /* (enc.c, left out: the scan's decoder; the page feeds steps) */
 static uint32_t fm1_input_edges(uint32_t *released)
 {

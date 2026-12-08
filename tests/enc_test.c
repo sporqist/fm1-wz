@@ -14,7 +14,8 @@
  *   - #63: a still knob, one contact chattering or both lost together: no step;
  *   - #126: 12-detent turns at speed over every phase of the scan: up to 300 detents/s even, 150/s bunched in half a
  *     click, 40/s bunched in a quarter (a flick that snaps), every detent; slow bouncy turns; a reversal at speed;
- *   - enc_take reads and clears: steps taken during a turn add up to the turn.
+ *   - enc_take reads and clears: steps taken during a turn add up to the turn; ui_input's enc_hold / enc_drop_held
+ *     throw away only clicks from before a pass that nobody read, in either direction.
  * -DENC_TEST_HAL measures the path before 0.23.3 instead (the HAL's own decoder, fm1_enc_take): it fails #126.
  * Prints a table: detents counted of 12 per speed and bunching. */
 #include <stdint.h>
@@ -318,6 +319,47 @@ int main(void)
         bad += sum != (ph & 1u ? -24 : 24) || enc_take(0) != 0;
     }
     check("taken during a turn (every 0.7..31 ms): the steps add up to the turn, then nothing", !bad);
+#ifndef ENC_TEST_HAL
+    for (bad = 0, ph = 0; ph < 20u; ph++) {        /* ui_input's passes: enc_hold, the page reads (or not), enc_drop */
+        uint32_t end;
+        int32_t sum = 0, other = 0;
+        reset();
+        end = en_turn(5000u + ph * 41u, 24, ph & 1u ? -1 : 1, 1e6 / 80.0, 0.5, 200u, 60u);
+        while (sim_us < end + 20000u) {
+            uint32_t pass = 700u + rnd(30000u);
+            enc_hold();
+            run_to(sim_us + pass / 2u);              /* the page runs a while: clicks complete under it */
+            if (rnd(4u))
+                sum += enc_take(0);                  /* the page reads the knob (most passes) */
+            run_to(sim_us + pass - pass / 2u);       /* clicks after the read */
+            enc_drop_held();
+        }
+        enc_hold();
+        sum += enc_take(0);
+        enc_drop_held();
+        other = enc_take(1);
+        bad += sum > 24 || sum < -24 || (ph & 1u ? sum > 0 : sum < 0) || other != 0;
+    }
+    check("ui_input passes (enc_hold, a read or none, enc_drop): never more than the turn, either way", !bad);
+    for (bad = 0, ph = 0; ph < 20u; ph++) {        /* every pass reads the knob: every click arrives, none twice */
+        uint32_t end;
+        int32_t sum = 0;
+        reset();
+        end = en_turn(5000u + ph * 41u, 24, ph & 1u ? -1 : 1, 1e6 / 80.0, 0.5, 200u, 60u);
+        while (sim_us < end + 20000u) {
+            uint32_t pass = 700u + rnd(30000u);
+            enc_hold();
+            run_to(sim_us + pass / 2u);
+            sum += enc_take(0);
+            run_to(sim_us + pass - pass / 2u);       /* a click here once was thrown away by enc_drop */
+            enc_drop_held();
+        }
+        enc_hold();
+        sum += enc_take(0);
+        bad += sum != (ph & 1u ? -24 : 24);
+    }
+    check("..read every pass: the steps add up to the turn exactly (no click lost or counted twice)", !bad);
+#endif
 
     printf(fails ? "enc_test: %d FAILED\n" : "enc_test: all passed\n", fails);
     return fails != 0;

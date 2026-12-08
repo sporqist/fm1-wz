@@ -64,13 +64,16 @@ static uint32_t fm1_ticks(void) { return host_ticks += 24u * 1000u; }
 static int32_t host_enc_late[7];                      /* detents that come in after a pass's first read of the encoder
                                                        * (the scan ISR runs while ui_input does: the next read has them) */
 static void enc_frame(void) {}                         /* (enc.c: the scan's decoder) */
+static int32_t host_enc_held[7];                      /* (enc.c enc_hold: what a pass's enc_drop may throw away) */
 static int32_t enc_take(uint32_t e)                   /* (enc.c) */
 {
     int32_t s = host_enc[e % 7u];
     host_enc[e % 7u] = host_enc_late[e % 7u];
-    host_enc_late[e % 7u] = 0;
+    host_enc_late[e % 7u] = host_enc_held[e % 7u] = 0;
     return s;
 }
+static void enc_hold(void) { for (unsigned e = 0; e < 7u; e++) host_enc_held[e] = host_enc[e]; }
+static void enc_drop_held(void) { for (unsigned e = 0; e < 7u; e++) host_enc[e] -= host_enc_held[e], host_enc_held[e] = 0; }
 static uint32_t fm1_input_edges(uint32_t *released) { uint32_t p = host_btn_edges; (void)released; host_btn_edges = 0; return p; }
 static uint32_t fm1_input_note_edges(void) { uint32_t p = host_note_edges; host_note_edges = 0; return p; }
 static void fm1_led_key(uint32_t id, int on) { (void)id; (void)on; }

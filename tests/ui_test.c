@@ -9592,6 +9592,32 @@ static void test_init_all_trx_kit(void)
 /* item 7: PERFORM has its own knobs: while it has them (FX held, the PAGE screen, a layer key held) a turn of KNOB 1..4
  * is a macro's, never the page's under it, even when the detents come in between the pass's two reads (the scan ISR
  * runs while ui_input does: before, the page's loop took the late ones); SELECT turns no page under it */
+/* a click the scan completes while a page runs, after the page read its knob, is the next pass's: the page's enc_drop
+ * ("nobody takes") throws away only what was there when the pass began (2026-12-08: the emulator lost such a click
+ * with one compiler's timing and not with the other's) */
+static void test_enc_drop_keeps_late_clicks(void)
+{
+    ui_host_init();
+    ui.menu = 1;
+    ui.menu_sel = 0;
+    ui.force = 1;
+    ui_frame();
+    host_ticks += 300u * 1000u * FM1_TICKS_PER_US;
+    turn(EN_SELECT, 1);
+    host_enc_late[panel.enc[EN_SELECT]] = panel.dir[EN_SELECT];   /* one more after menu_input's read */
+    ui_frame();
+    check("menu: a SELECT click landing after the page read it is not dropped with the rest", ui.menu_sel == 1u);
+    host_ticks += 300u * 1000u * FM1_TICKS_PER_US;
+    ui_frame();
+    check("..it moves the row on the next pass", ui.menu_sel == 2u);
+    turn(EN_K3, 2);                                  /* a knob the menu does not read: still thrown away */
+    ui_frame();
+    ui_frame();
+    check("..and a knob nobody takes is still thrown away", enc_take(panel.enc[EN_K3]) == 0);
+    menu_close();
+    ui_frame();
+}
+
 static void test_fk_perform_own_knobs(void)
 {
     int16_t e1, e0;
@@ -10891,6 +10917,7 @@ int main(void)
     test_vg_live_audio();
     test_vg_budget();
     test_init_all_trx_kit();
+    test_enc_drop_keeps_late_clicks();
     test_fk_perform_own_knobs();                     /* fixes 2026-10-21 (fix-keys) */
     test_fk_oct_under_mute_perform();                /* (fix-keys review) */
     test_fk_fx_release_knobs();
