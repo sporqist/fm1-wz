@@ -179,9 +179,9 @@ void device_step(unsigned i)
     ui_input();
 }
 void device_flash(uint8_t *out) { memcpy(out, hflash, sizeof hflash); }
-void device_colour(int neon)
+void device_colour(void)
 {
-    settings.palette = THEME_TAG | (neon ? THEME_NEON : THEME_WANDERZIRKUS);
+    settings.palette = THEME_TAG | THEME_NEON;
     theme_set(settings.palette);
     ui.force = 1;
 }

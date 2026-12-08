@@ -146,6 +146,14 @@ static uint32_t ink_in(uint32_t y0, uint32_t y1)    /* ink pixels in rows y0..y1
             n += fb[y * 240u + x] == C_INK;
     return n;
 }
+static uint32_t seal_in(uint32_t y0, uint32_t y1)    /* the violet seal's pixels (NEON) in rows y0..y1 */
+{
+    uint32_t n = 0, x, y;
+    for (y = y0; y < y1; y++)
+        for (x = 12u; x < 226u; x++)
+            n += fb[y * 240u + x] == RGB(76, 36, 100);
+    return n;
+}
 static uint32_t lit(uint32_t y0, uint32_t y1)        /* non-black pixels in rows y0..y1 */
 {
     uint32_t n = 0, i;
@@ -205,8 +213,8 @@ static void add(const uint8_t a[6], uint32_t kind, const char *name)
 static void test_menu_row(void)
 {
     fresh();
-    check("menu: BLUETOOTH is the row before ABOUT; eleven rows (BACKLIGHT, spec 2026-10-11-fixes §12)",
-          str_eq(MI_NAME[MI_BT], "BLUETOOTH") && MI_BT + 1 == MI_ABOUT && MI_COUNT == 11 &&
+    check("menu: BLUETOOTH is the row before ABOUT; ten rows (BACKLIGHT, spec 2026-10-11-fixes §12; no COLOR row since 2026-12-08)",
+          str_eq(MI_NAME[MI_BT], "BLUETOOTH") && MI_BT + 1 == MI_ABOUT && MI_COUNT == 10 &&
           str_eq(MI_NAME[MI_BACKLIGHT], "BACKLIGHT"));
     {   /* MENU > USB AUDIO is the standard build's only (owner 2026-10-26): no row, no 10 CH code, 2 CH always */
         uint32_t k, none = 1;
@@ -224,8 +232,8 @@ static void test_menu_row(void)
         snap("00_menu");
         shot("build/ui_shots/fixes/menu_backlight_ble.ppm");   /* (the Bluetooth build's menu, with BACKLIGHT) */
     }
-    check("menu: the eleven rows end above the hints", ink_in(MENU_Y0 + 10u * MENU_DY, MENU_Y0 + 10u * MENU_DY + 10u) > 50 &&
-          ink_in(MENU_Y0 + 10u * MENU_DY + 12u, MENU_HY) == 0 && ink_in(MENU_HY, MENU_HY + 14u) > 50);
+    check("menu: the ten rows end above the hints", ink_in(MENU_Y0 + 9u * MENU_DY, MENU_Y0 + 9u * MENU_DY + 10u) > 50 &&
+          ink_in(MENU_Y0 + 9u * MENU_DY + 12u, MENU_HY) == 0 && ink_in(MENU_HY, MENU_HY + 14u) > 50);
     tap(B_OCTUP);
     check("menu: OCT+ on BLUETOOTH opens the page", ui.menu == 3 && btp.sel == 0);
     check("the page opened: nothing started, no role asked", !bs.starts && !bs.wants && bs_role < 0);
@@ -321,8 +329,8 @@ static void test_autostart_row(void)
     check("AUTOSTART: nothing started; not written per change", !bs.starts && !bs.wants && !btp.on &&
           rec_palette() == 0xFFFFFFFFu);
     snap("07_autostart_on");
-    settings.palette = THEME_TAG | 1u;
-    theme_set(THEME_TAG | 1u);
+    settings.palette = THEME_TAG | THEME_NEON;
+    theme_set(THEME_TAG | THEME_NEON);
     pal = settings.palette;
     menu_close();
     check("AUTOSTART: the menu closed: saved (palette word bit 8, as the first Bluetooth page)",
@@ -429,7 +437,7 @@ static void test_devices(void)
     state(t);
     check("the ADD list: SCANNING 8 S", str_eq(t, "SCANNING 8 S"));
     snap("11_add_looking");
-    check("empty scan: the lower half of the two-tone seal is visible", ink_in(155, 194) > 200);
+    check("empty scan: the lower half of the violet seal is visible", seal_in(155, 194) > 200);
     four();
     ui_frame();
     check("scan results: the empty-state seal clears", ink_in(155, 194) == 0);

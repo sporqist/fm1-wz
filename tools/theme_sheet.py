@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 DEADACTIVE
-"""The theme review page (spec 2026-10-19-md-ui §10): build/ui_shots/themes/index.html, one column per theme, the
-screens ui_test's test_theme_sheet wrote (PNG, 2x), for reviewing by eye.
+"""The theme review page (spec 2026-10-19-md-ui §10): build/ui_shots/themes/index.html, one column per theme (NEON is the
+only one), the screens ui_test's test_theme_sheet wrote (PNG, 2x), for reviewing by eye.
   tools/theme_sheet.py [DIR]   (default build/ui_shots/themes)
 """
 import html
 import sys
 from pathlib import Path
 
-THEMES = [("md-red", "RED"), ("red-on-black", "RED INV"), ("white-on-blue", "BLUE"), ("blue-on-white", "BLUE INV"),
-          ("black-on-green", "GREEN"), ("green-on-black", "GREEN INV"), ("wanderzirkus", "WANDERZIRKUS"), ("neon", "NEON")]
+THEMES = [("neon", "NEON")]   # the one theme (owner decision 2026-12-08)
 
 
 def main(root):

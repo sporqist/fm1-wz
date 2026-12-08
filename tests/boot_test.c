@@ -183,7 +183,7 @@ static int mutebar_persists(void)
             host_init();
             persist_boot();                          /* finds the flash */
             settings.magic = SETTINGS_MAGIC;
-            settings.palette = THEME_TAG | 1u;
+            settings.palette = THEME_TAG | THEME_NEON;
             settings.lowcut = 0;
             settings.zoom = z;
             settings.mutebar = m;
@@ -208,7 +208,7 @@ static int usb_level_persists(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 2u;
+        settings.palette = THEME_TAG | THEME_NEON;
         settings.lowcut = 2;
         settings.zoom = 1;
         settings.mutebar = 1;
@@ -219,7 +219,7 @@ static int usb_level_persists(void)
         rfill(&settings, sizeof settings);           /* power off: .noinit is anything */
         persist_boot();
         settings_init();
-        ok &= settings.usbfix == u && settings.perfpage == u && fx_usb_fixed == u && settings.palette == (THEME_TAG | 2u) && settings.lowcut == 2 &&
+        ok &= settings.usbfix == u && settings.perfpage == u && fx_usb_fixed == u && settings.palette == (THEME_TAG | THEME_NEON) && settings.lowcut == 2 &&
               settings.zoom == 1 && settings.mutebar == 1 && settings.accel == 0;
     }
     return ok;
@@ -238,7 +238,7 @@ static int usb_audio_persists(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 2u;
+        settings.palette = THEME_TAG | THEME_NEON;
         settings.lowcut = 1;
         settings.usbfix = 1;
         btset.bt_auto = 1;
@@ -255,7 +255,7 @@ static int usb_audio_persists(void)
         usbaud = 7;                                  /* (.bss: the load sets it) */
         persist_boot();
         settings_init();
-        ok &= usbaud == u && settings.palette == (THEME_TAG | 2u) && settings.lowcut == 1u && settings.usbfix == 1u &&
+        ok &= usbaud == u && settings.palette == (THEME_TAG | THEME_NEON) && settings.lowcut == 1u && settings.usbfix == 1u &&
               btset.bt_auto == 1u && backlight == BL_DIM_HI;
     }
     {   /* an older record: 2 CH */
@@ -299,7 +299,7 @@ static int thru_persists(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 2u;
+        settings.palette = THEME_TAG | THEME_NEON;
         btset.bt_auto = 1;
         backlight = BL_DIM_HI;
         fx_metro = 2;
@@ -317,7 +317,7 @@ static int thru_persists(void)
         persist_boot();
         settings_init();
         ok &= midi_thru == t && fx_metro == 2u && btset.bt_auto == 1u && backlight == BL_DIM_HI &&
-              settings.palette == (THEME_TAG | 2u);
+              settings.palette == (THEME_TAG | THEME_NEON);
     }
     {   /* an older record: OFF; no record: OFF */
         persist_t p;
@@ -352,7 +352,7 @@ static int quant_persists(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 2u;
+        settings.palette = THEME_TAG | THEME_NEON;
         midi_thru = 1;
         solo_mom = 1;
         rec_quant = (uint8_t)q;
@@ -368,7 +368,7 @@ static int quant_persists(void)
         midi_thru = 0;
         persist_boot();
         settings_init();
-        ok &= rec_quant == q && midi_thru == 1u && solo_mom == 1u && settings.palette == (THEME_TAG | 2u);
+        ok &= rec_quant == q && midi_thru == 1u && solo_mom == 1u && settings.palette == (THEME_TAG | THEME_NEON);
     }
     {   /* an older record: 1/16; no record: 1/16 */
         persist_t p;
@@ -446,7 +446,7 @@ static int settings_oversize_refused(void)
     memset(&settings, 0, sizeof settings);           /* power off */
     persist_boot();
     settings_init();
-    return settings.palette == (THEME_TAG | 0u);   /* the default: MD RED */
+    return settings.palette == (THEME_TAG | THEME_NEON);   /* the default: NEON */
 }
 
 /* spec 2026-10-10 §8: an older record (no Bluetooth bits) loads exactly as before: SPEAKER EQ BASS+ stays, no device,
@@ -470,7 +470,7 @@ static int settings_old_record(void)
     persist_boot();
     settings_init();
     return lastp.set == 0u && settings.lowcut == 2u && fx_lowcut == 2u && settings.zoom == 1u && settings.mutebar == 1u && settings.accel == 1u &&
-           settings.usbfix == 1u && settings.perfpage == 1u && settings.palette == (THEME_TAG | 2u) && btset.btmode == 0u &&
+           settings.usbfix == 1u && settings.perfpage == 1u && settings.palette == (THEME_TAG | THEME_NEON) && btset.btmode == 0u &&
            btset.bt_type == 0u && btset.bt_lo == 0u && btset.bt_hi == 0u;
 }
 
@@ -485,7 +485,7 @@ static int settings_bt_round_trip(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 3u;
+        settings.palette = THEME_TAG | THEME_NEON;
         settings.lowcut = m;                         /* FLAT LOWCUT BASS+ */
         settings.zoom = 1;
         settings.mutebar = 0;
@@ -507,7 +507,7 @@ static int settings_bt_round_trip(void)
         ok &= btset.btmode == m && btset.bt_type == (m & 1u) && btset.bt_lo == 0xA1B2C3u + m &&
               btset.bt_hi == 0xFFEEDDu - m && settings.lowcut == m && fx_lowcut == m && settings.zoom == 1u &&
               settings.mutebar == 0u && settings.accel == 1u && settings.usbfix == 1u && settings.perfpage == 0u &&
-              settings.palette == (THEME_TAG | 3u);
+              settings.palette == (THEME_TAG | THEME_NEON);
     }
     return (int)ok;
 }
@@ -520,7 +520,7 @@ static int settings_bt_after_update(void)
     memset(hflash, 0xFF, sizeof hflash);             /* no settings record */
     host_init();
     settings.magic = SETTINGS_MAGIC;
-    settings.palette = THEME_TAG | 2u;
+    settings.palette = THEME_TAG | THEME_NEON;
     settings.lowcut = 1;
     settings.zoom = 1;
     settings.mutebar = 1;
@@ -531,7 +531,7 @@ static int settings_bt_after_update(void)
     persist_boot();
     settings_init();
     return sizeof settings == 32u && btset.btmode == 0u && btset.bt_type == 0u && btset.bt_lo == 0u &&
-           btset.bt_hi == 0u && settings.palette == (THEME_TAG | 2u) && settings.lowcut == 1u && settings.zoom == 1u &&
+           btset.bt_hi == 0u && settings.palette == (THEME_TAG | THEME_NEON) && settings.lowcut == 1u && settings.zoom == 1u &&
            settings.mutebar == 1u;
 }
 
@@ -566,7 +566,7 @@ static int settings_metro_round_trip(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 3u;
+        settings.palette = THEME_TAG | THEME_NEON;
         settings.lowcut = m % 3u;
         settings.zoom = 1;
         btset.btmode = 1;
@@ -583,7 +583,7 @@ static int settings_metro_round_trip(void)
         persist_boot();
         settings_init();
         ok &= fx_metro == m && settings.lowcut == m % 3u && fx_lowcut == m % 3u && btset.bt_hi == 0xFFEEDDu &&
-              btset.btmode == 1u && settings.palette == (THEME_TAG | 3u) && settings.zoom == 1u;
+              btset.btmode == 1u && settings.palette == (THEME_TAG | THEME_NEON) && settings.zoom == 1u;
     }
     {                                                /* 0.16.0's record: BASS+, no METRO bits */
         persist_t p;
@@ -622,7 +622,7 @@ static int settings_autostart_round_trip(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 3u;
+        settings.palette = THEME_TAG | THEME_NEON;
         settings.lowcut = 2;
         settings.zoom = 1;
         btset.btmode = 2;
@@ -632,7 +632,7 @@ static int settings_autostart_round_trip(void)
         backlight = 1;
         settings_save();
         st_load(OBJ_SETTINGS, &p, sizeof p);
-        ok &= p.palette == (THEME_TAG | 3u | a << 8 | 1u << 9) &&   /* (bit 9: BACKLIGHT's level DIM LO, item 9) */
+        ok &= p.palette == (THEME_TAG | THEME_NEON | a << 8 | 1u << 9) &&   /* (bit 9: BACKLIGHT's level DIM LO, item 9) */
               (p.lowcut & 0xFFu) == (2u | 1u << 7) && p.lowcut >> 8 == 0xABCDEFu && p.zoom >> 8 == 0x123456u &&
               ((p.zoom >> 5) & 3u) == 2u;
         rfill(&settings, sizeof settings);           /* power off */
@@ -641,7 +641,7 @@ static int settings_autostart_round_trip(void)
         backlight = 0;
         persist_boot();
         settings_init();
-        ok &= btset.bt_auto == a && settings.palette == (THEME_TAG | 3u) && settings.lowcut == 2u && settings.zoom == 1u &&
+        ok &= btset.bt_auto == a && settings.palette == (THEME_TAG | THEME_NEON) && settings.lowcut == 2u && settings.zoom == 1u &&
               btset.btmode == 2u && btset.bt_lo == 0x123456u && btset.bt_hi == 0xABCDEFu && backlight == 1u;
     }
     {                                                /* an older record: palette 2, no bit 8 */
@@ -657,7 +657,7 @@ static int settings_autostart_round_trip(void)
         btset.bt_auto = 1;
         persist_boot();
         settings_init();
-        ok &= btset.bt_auto == 0u && settings.palette == (THEME_TAG | 2u);
+        ok &= btset.bt_auto == 0u && settings.palette == (THEME_TAG | THEME_NEON);
     }
     {                                                /* spec 2026-10-19-md-ui §2: an old palette id (MONO) with AUTOSTART */
         persist_t p;
@@ -671,7 +671,28 @@ static int settings_autostart_round_trip(void)
         st_save(OBJ_SETTINGS, &p, sizeof p);
         persist_boot();
         settings_init();
-        ok &= btset.bt_auto == 1u && settings.palette == (THEME_TAG | 1u) && C_BG == THEMES[1].bg;   /* RED ON BLACK */
+        ok &= btset.bt_auto == 1u && settings.palette == (THEME_TAG | THEME_NEON) && C_BG == RGB(12, 8, 28);   /* an old id loads as NEON */
+    }
+    {                                                /* 2026-12-08: WANDERZIRKUS (0x16) and RED INV (0x11) stored, with AUTOSTART,
+                                                      * a BACKLIGHT level and SPEAKER EQ: NEON, the other settings kept */
+        static const uint32_t OLD[] = {THEME_TAG | 6u, THEME_TAG | 1u, THEME_TAG | 5u};
+        uint32_t k;
+        for (k = 0; k < 3u; k++) {
+            persist_t p;
+            memset(hflash, 0xFF, sizeof hflash);
+            host_init();
+            persist_boot();
+            memset(&p, 0, sizeof p);
+            p.magic = PERSIST_MAGIC;
+            p.palette = OLD[k] | 1u << 8 | (uint32_t)BL_DIM_LO << 9;
+            p.lowcut = 2u | 1u << 7;               /* SPEAKER EQ 2, BACKLIGHT on */
+            p.panel = PANEL_DEFAULT;
+            st_save(OBJ_SETTINGS, &p, sizeof p);
+            persist_boot();
+            settings_init();
+            ok &= settings.palette == (THEME_TAG | THEME_NEON) && C_BG == RGB(12, 8, 28) && btset.bt_auto == 1u &&
+                  backlight == BL_DIM_LO && settings.lowcut == 2u;
+        }
     }
     memset(hflash, 0xFF, sizeof hflash);             /* no record */
     host_init();
@@ -741,18 +762,18 @@ static int settings_backlight_round_trip(void)
         host_init();
         persist_boot();
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 2u;
+        settings.palette = THEME_TAG | THEME_NEON;
         btset.bt_auto = 1;
         backlight = b;
         settings_save();
         st_load(OBJ_SETTINGS, &p, sizeof p);
         ok &= ((p.lowcut >> 7) & 1u) == (b != 0u) && ((p.palette >> 9) & 7u) == b && (p.palette & 0x1FFu) ==
-              ((THEME_TAG | 2u) & 0xFFu) + 0x100u;
+              ((THEME_TAG | THEME_NEON) & 0xFFu) + 0x100u;
         backlight = 0;
         btset.bt_auto = 0;
         persist_boot();
         settings_init();
-        ok &= backlight == b && btset.bt_auto == 1u && theme_index(settings.palette) == 2u;
+        ok &= backlight == b && btset.bt_auto == 1u && theme_index(settings.palette) == THEME_NEON;
     }
     {                                                /* an older Hortator's record: ON (bit 7), no level: DIM LO */
         persist_t p;

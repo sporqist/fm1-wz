@@ -97,7 +97,7 @@ static void settings_init(void)
 {
     if (settings.magic != SETTINGS_MAGIC) {
         settings.magic = SETTINGS_MAGIC;
-        settings.palette = THEME_TAG | 0u;     /* MD RED (default; spec 2026-10-19-md-ui §2) */
+        settings.palette = THEME_TAG | THEME_NEON;   /* the one theme */
         settings.lowcut = 0;
         settings.zoom = 0;                     /* large readout of the touched value: off */
         settings.accel = 1;                    /* knob acceleration (calm, upstream 1.0): on */
@@ -111,7 +111,7 @@ static void settings_init(void)
         settings.accel = 1u;
     if (settings.lowcut > 2u)                  /* SPEAKER EQ: FLAT LOWCUT BASS+ */
         settings.lowcut = 0;
-    settings.palette = THEME_TAG | theme_index(settings.palette);   /* an old palette id becomes its theme */
+    settings.palette = THEME_TAG | theme_index(settings.palette);   /* every other stored colour loads as NEON */
     theme_set(settings.palette);
     fx_lowcut = (uint8_t)settings.lowcut;
     fx_usb_fixed = (uint8_t)settings.usbfix;

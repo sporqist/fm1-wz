@@ -52,7 +52,7 @@ def run(folder, so):
     guest.device_button(OK)
     until(ready)
     for i, d in enumerate((host, guest)):
-        d.device_colour(i)
+        d.device_colour()
         d.ov_open()
         assert draw(d, f"split{i}") == 240 * 240
     host.ov_step(-8, 0)
@@ -110,8 +110,6 @@ def run(folder, so):
     until(lambda: host.ov_play() == guest.ov_play() == 2)
     assert host.playing() and guest.playing()
     draw(host, "playing")
-    guest.ov_mono()
-    draw(guest, "mono")
     for packet in (b"H\1\2", b"H\1\2\x4c"):
         host.device_rx(packet, len(packet))
         assert host.ov_play() == 0

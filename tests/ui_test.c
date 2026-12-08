@@ -17,6 +17,11 @@ static void srec_open(void);
 static uint32_t fb_lit(uint32_t y0, uint32_t y1);
 static uint32_t foot_lit(void);
 static uint32_t fb_count(uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, uint16_t c);
+/* NEON's roles, as the screens draw them: the header and the knob rings and the scope trace in the secondary colour, the
+ * graphs, step cells, cursor bars and the seal in the selected track's colour (track 1 pink unless a test selects
+ * another), the stippled seal behind the pages in its violet */
+#define BAR NEON_ACCENTS.secondary
+#define SEAL RGB(76, 36, 100)
 static void tap(uint32_t b);
 #define OK0(e) do { if (!(e)) { printf("     (line %d)\n", __LINE__); ok = 0; } } while (0)
 static void hold(uint32_t label);
@@ -2888,7 +2893,7 @@ static void test_home_keys_and_lfo(void)
     check("HOME: white key 4 selects track 4 and plays it", ui.home && song.sel == 3 && hit_age(&trk[3]) != a);
     for (y = 17u, amb = 0; y < 68u; y++)
         for (x = 126; x < 163u; x++)  /* the strip's cell 2: its knob */
-            amb += fb[y * 240u + x] == C_INK;
+            amb += fb[y * 240u + x] == C_INK || fb[y * 240u + x] == NEON_ACCENTS.ok;
     x = amb;                                         /* (the knob without an LFO dot) */
     check("HOME: no LFO, no marker on the knobs", amb > 0u);
     TSEL->p[P_LFO1 + LF_WAVE] = LW_SQUARE;
@@ -2901,7 +2906,7 @@ static void test_home_keys_and_lfo(void)
     a = x;
     for (y = 17u, amb = 0; y < 68u; y++)
         for (x = 126; x < 163u; x++)  /* the strip's cell 2: its knob */
-            amb += fb[y * 240u + x] == C_INK;
+            amb += fb[y * 240u + x] == C_INK || fb[y * 240u + x] == NEON_ACCENTS.ok;
     check("HOME: an LFO on the second knob marks its live value (a hollow dot outside the ring)", amb >= a + 6u);
     snap_page("lfo/91_home_marker");
 }
@@ -3486,238 +3491,94 @@ static void test_backlight_menu(void)
     ui_frame();
 }
 
-/* Startup mark, title and frame in the stored theme. */
+/* Startup mark, title and frame in NEON, the one theme. */
 static void test_boot_title(void)
 {
-    uint32_t t, i, ok = 1;
-    for (t = 0; t < NTHEMES; t++) {
-        uint32_t stray = 0;
-        theme_set(THEME_TAG | t);
-        memset(fb, 0, sizeof fb);
-        draw_boot_title();
-        if (t == 0)
-            shot("build/ui_shots/00_boot.ppm");
-        for (i = 0; i < 240u * 240u; i++)
-            stray += fb[i] != C_BG && fb[i] != C_INK;
-        if (t == THEME_NEON) {
-            ok &= fb_count(70, 53, 100, 100, NEON_ACCENTS.secondary) > 2500 &&
-                  fb_count(70, 53, 100, 100, NEON_ACCENTS.track[0]) > 50;
-        } else
-            ok &= stray == 0u;
-    }
-    check("boot: the original inks and the cyan and pink NEON seal", ok);
-    theme_set(THEME_TAG | 0u);
+    uint32_t i, ok = 1, stray = 0;
+    theme_set(settings.palette);
     memset(fb, 0, sizeof fb);
     draw_boot_title();
+    shot("build/ui_shots/00_boot.ppm");
+    for (i = 0; i < 240u * 240u; i++)
+        stray += fb[i] != C_BG && fb[i] != C_INK && fb[i] != NEON_ACCENTS.secondary && fb[i] != NEON_ACCENTS.track[0];
+    ok &= fb_count(70, 53, 100, 100, NEON_ACCENTS.secondary) > 2500 &&
+          fb_count(70, 53, 100, 100, NEON_ACCENTS.track[0]) > 50 && stray == 0u;
+    check("boot: the cyan and pink NEON seal, and no other colour", ok);
     ok = 1;
     for (uint32_t y = 0; y < 96; y++)
-        for (uint32_t x = 0; x < 96; x++) {
-            uint16_t color = WANDERZIRKUS_LOGO[y][x / 8] & (0x80u >> (x % 8)) ? C_INK : C_BG;
-            ok &= fb[(54 + y) * 240 + 72 + x] == color;
-        }
+        for (uint32_t x = 0; x < 96; x++)
+            if (WANDERZIRKUS_LOGO[y][x / 8] & (0x80u >> (x % 8)))
+                ok &= fb[(54 + y) * 240 + 72 + x] == NEON_ACCENTS.secondary;
     check("boot: the complete Wanderzirkus mark spans both display bands", ok &&
-          fb_count(72, 54, 96, 96, C_INK) > 2500);
+          fb_count(72, 54, 96, 96, NEON_ACCENTS.secondary) > 2500);
     check("boot: HORTATOR under the mark, the 1 px frame", fb_count(80, 168, 80, 10, C_INK) > 100u &&
           fb[0] == C_INK && fb[239u * 240u + 120u] == C_INK);
-    theme_set(settings.palette);
 }
 
-/* owner 2026-10-23: every colour in both polarities, the COLOR row in the order RED, RED INV, BLUE, BLUE INV, GREEN,
- * GREEN INV (each colour, then its inverse); the stored index is the one before (the old four keep 0..3, the new
- * inverses take 4, 5) */
-static const char *const THEME_SHOWN[] = {"RED", "RED INV", "BLUE", "BLUE INV", "GREEN", "GREEN INV", "WANDERZIRKUS", "NEON"};
-
-static uint32_t c8(uint16_t c, uint32_t ch)          /* RGB565 channel ch (0 r, 1 g, 2 b) as 8 bits */
-{
-    return ch == 0 ? (c >> 11) << 3 : ch == 1 ? ((c >> 5) & 63u) << 2 : (c & 31u) << 3;
-}
-static uint32_t lum(uint16_t c) { return 2u * c8(c, 0) + 7u * c8(c, 1) + c8(c, 2); }
-static int near_c(uint16_t a, uint16_t b)             /* the same colour, retuned a little (as RED's pair) */
-{
-    uint32_t ch, d, ok = 1;
-    for (ch = 0; ch < 3u; ch++) {
-        d = c8(a, ch) > c8(b, ch) ? c8(a, ch) - c8(b, ch) : c8(b, ch) - c8(a, ch);
-        ok &= d <= 0x30u;
-    }
-    return (int)ok;
-}
-
+/* NEON is the only theme (owner decision 2026-12-08): its two colours, and the id it is stored as */
 static void test_theme_list(void)
 {
-    uint32_t i, j, pairs = 0, ok = NTHEMES == 8u;
-    char inv[24];
-    for (i = 0; i < THEME_WANDERZIRKUS; i++) {
-        size_t n = strlen(THEMES[i].name);
-        ok &= n <= 9u;                               /* "GREEN INV" the longest */
-        if (n > 4u && str_eq(THEMES[i].name + n - 4u, " INV"))
-            continue;
-        snprintf(inv, sizeof inv, "%s INV", THEMES[i].name);
-        for (j = 0; j < NTHEMES; j++)
-            if (str_eq(THEMES[j].name, inv)) {
-                const theme_t *a = &THEMES[i], *b = &THEMES[j];
-                int swapped = (lum(a->bg) > lum(a->ink)) != (lum(b->bg) > lum(b->ink));
-                if (swapped && near_c(a->bg, b->ink) && near_c(a->ink, b->bg))
-                    pairs++;
-                else
-                    printf("      %s / %s: ink and ground not swapped\n", a->name, b->name);
-            }
-    }
-    check("themes: eight choices including inverse pairs for RED, BLUE and GREEN",
-          ok && pairs == 3u);
-    for (ok = 1, i = 0; i < NTHEMES; i++)
-        ok &= THEMES[theme_index(THEME_TAG | THEME_ORDER[i])].bg == THEMES[THEME_ORDER[i]].bg &&
-              str_eq(THEMES[THEME_ORDER[i]].name, THEME_SHOWN[i]);
-    check("themes: Wanderzirkus and NEON follow the six original themes", ok);
+    check("theme: NEON is the one theme, #0c081c ground and #ececff ink", THEME_NEON == 7u &&
+          THEME_BG == RGB(12, 8, 28) && THEME_INK == RGB(236, 236, 255) && theme_index(THEME_TAG | THEME_NEON) == THEME_NEON);
+    theme_set(THEME_TAG | THEME_NEON);
+    check("theme_set: C_BG / C_INK are NEON's", C_BG == RGB(12, 8, 28) && C_INK == RGB(236, 236, 255));
 }
 
-/* a stored COLOR from any older Hortator loads as the theme it was: the palette ids 0..4 (GREEN AMBER CYAN RED MONO)
- * and THEME_TAG | 0..3 (MD RED, RED ON BLACK, WHITE ON BLUE, BLACK ON GREEN, md-ui) keep their colours; the new
- * inverses are 4, 5; anything else MD RED */
+/* a stored COLOR from any earlier firmware loads as NEON: the old palette ids 0..4, the six original themes
+ * (THEME_TAG | 0..5), WANDERZIRKUS (6), NEON (7) and anything else, with the other settings left alone */
 static void test_theme_stored(void)
 {
-    static const struct { uint32_t stored; uint16_t bg, ink; } C[] = {
-        {THEME_TAG | 0u, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},
-        {THEME_TAG | 1u, RGB(0x17, 0x06, 0x05), RGB(0xf0, 0x53, 0x2f)},
-        {THEME_TAG | 2u, RGB(0x24, 0x45, 0xc8), RGB(0xea, 0xf1, 0xff)},
-        {THEME_TAG | 3u, RGB(0xa3, 0xbf, 0x3c), RGB(0x1c, 0x2a, 0x08)},
-        {0u, RGB(0xa3, 0xbf, 0x3c), RGB(0x1c, 0x2a, 0x08)},              /* GREEN */
-        {1u, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},              /* AMBER */
-        {2u, RGB(0x24, 0x45, 0xc8), RGB(0xea, 0xf1, 0xff)},              /* CYAN */
-        {3u, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},              /* RED */
-        {4u, RGB(0x17, 0x06, 0x05), RGB(0xf0, 0x53, 0x2f)},              /* MONO */
-        {THEME_TAG | 6u, RGB(16, 24, 32), RGB(240, 244, 240)},
-        {THEME_TAG | 7u, RGB(12, 8, 28), RGB(236, 236, 255)},
-        {THEME_TAG | 8u, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},
-        {THEME_TAG | 15u, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},
-        {0x2Au, RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},
-    };
-    uint32_t i, ok = 1, keep = settings.palette;
-    for (i = 0; i < sizeof C / sizeof C[0]; i++) {
-        settings.palette = C[i].stored;
+    static const uint32_t STORED[] = {0u, 1u, 2u, 3u, 4u, 5u, 0x0Fu, THEME_TAG | 0u, THEME_TAG | 1u, THEME_TAG | 2u,
+                                      THEME_TAG | 3u, THEME_TAG | 4u, THEME_TAG | 5u, THEME_TAG | 6u, THEME_TAG | 7u,
+                                      THEME_TAG | 8u, THEME_TAG | 15u, 0x2Au, 0x20u, 0x37u, 0x80u, 0xFFu};
+    uint32_t i, ok = 1, keep = settings.palette, lowcut = settings.lowcut, zoom = settings.zoom;
+    settings.lowcut = 2u;
+    settings.zoom = 1u;
+    for (i = 0; i < sizeof STORED / sizeof STORED[0]; i++) {
+        C_BG = C_INK = 0x1234u;
+        settings.palette = STORED[i];
         settings_init();
-        if (C_BG != C[i].bg || C_INK != C[i].ink) {
+        if (settings.palette != (THEME_TAG | THEME_NEON) || C_BG != RGB(12, 8, 28) || C_INK != RGB(236, 236, 255) ||
+            settings.lowcut != 2u || settings.zoom != 1u) {
             ok = 0;
-            printf("      stored 0x%02x: the wrong theme\n", (unsigned)C[i].stored);
+            printf("      stored 0x%02x: not NEON\n", (unsigned)STORED[i]);
         }
     }
-    check("COLOR: every stored value of an older Hortator loads as the theme it was (0..4, 0x10..0x13; else MD RED)",
-          ok);
-    for (ok = 1, i = 4u; i < 6u; i++) {
-        settings.palette = THEME_TAG | i;
-        settings_init();
-        ok &= settings.palette == (THEME_TAG | i) && C_BG == THEMES[i].bg && C_INK == THEMES[i].ink;
-    }
-    check("COLOR: the new inverses stored as 0x14, 0x15 (BLUE INV, GREEN INV), kept across a restart",
-          ok && str_eq(THEMES[4].name, "BLUE INV") && str_eq(THEMES[5].name, "GREEN INV"));
+    check("COLOR: every stored value, from any earlier firmware, loads as NEON and keeps the other settings", ok);
+    settings.magic = 0;
+    settings_init();
+    check("COLOR: a unit with no settings starts in NEON", settings.palette == (THEME_TAG | THEME_NEON) &&
+          C_BG == RGB(12, 8, 28));
     settings.palette = keep;
+    settings.lowcut = lowcut;
+    settings.zoom = zoom;
     settings_init();
 }
 
-/* MENU > COLOR steps the 6 themes in their shown order (KNOB 1 and OCT+) and wraps */
+/* MENU has no COLOR row (one theme), and no key on the first row changes the colours */
 static void test_theme_menu(void)
 {
-    uint32_t k, ok, seen = 0;
+    uint32_t i, ok = 1, before;
     ui_host_init();
-    ok = settings.palette == (THEME_TAG | 0u);
+    for (i = 0; i < MI_COUNT; i++)
+        ok &= !str_eq(MI_NAME[i], "COLOR");
+    check("MENU: there is no COLOR row", ok);
+    before = settings.palette;
     ui.menu = 1;
-    ui.menu_sel = MI_COLOR;
+    ui.menu_sel = 0;
     ui.force = 1;
-    for (k = 1; k <= NTHEMES; k++) {
-        press(B_OCTUP);
+    ui_frame();
+    for (ok = 1, i = 0; i < MI_COUNT; i++) {
+        ui.menu_sel = (uint8_t)i;
+        turn(EN_K1, 1);
         ui_frame();
-        release_all();
+        turn(EN_K1, -1);
         ui_frame();
-        ok &= str_eq(THEMES[theme_index(settings.palette)].name, THEME_SHOWN[k % NTHEMES]) &&
-              C_BG == THEMES[theme_index(settings.palette)].bg;
-        seen |= 1u << theme_index(settings.palette);
+        ok &= settings.palette == before && C_BG == RGB(12, 8, 28) && C_INK == RGB(236, 236, 255);
     }
-    turn(EN_K1, -1);
-    ui_frame();
-    ok &= str_eq(THEMES[theme_index(settings.palette)].name, "NEON");
-    turn(EN_K1, -1);
-    ui_frame();
-    ok &= str_eq(THEMES[theme_index(settings.palette)].name, "WANDERZIRKUS");
-    turn(EN_K1, 1);
-    ui_frame();
-    turn(EN_K1, 1);
-    ui_frame();
-    ok &= settings.palette == (THEME_TAG | 0u);
-    check("COLOR: starts at RED, cycles all eight themes with OCT+, and wraps in both directions with K1",
-          ok && seen == (1u << NTHEMES) - 1u);
+    check("MENU: the colours and the stored COLOR stay NEON whatever row K1 turns", ok && before == (THEME_TAG | THEME_NEON));
     menu_close();
     ui_frame();
-}
-
-/* the menu row's value: s in F3 at 2x right-aligned at the row's end (list_row 10..225), the row's pen, 2 px clear */
-static int menu_value_is(uint32_t row, const char *s, int sel)
-{
-    uint32_t w = (uint32_t)md_text_w(&MD_F3, 2, s) + 4u, h = 14u, x0 = 225u - 4u - (w - 4u) - 2u,
-             y0 = MENU_Y0 + row * MENU_DY - 2u, x, y;
-    uint16_t pen = sel ? C_BG : C_INK, gr = sel ? C_INK : C_BG;
-    cv_begin(w, h, gr);
-    md_text(2, 2, &MD_F3, 2, s, pen);
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            if ((fb[(y0 + y) * 240u + x0 + x] == pen) != (cv_pixel(y * w + x) == swap16(pen)))
-                return 0;
-    return 1;
-}
-
-/* owner 2026-10-23: the COLOR row shows the theme's name as its value (as SPEAKER EQ's FLAT), no boxes */
-static void test_theme_row_name(void)
-{
-    uint32_t k, ok = 1, clear = 1;
-    ui_host_init();
-    ui.menu = 1;
-    for (k = 0; k < NTHEMES; k++) {
-        uint32_t sel;
-        settings.palette = THEME_TAG | THEME_ORDER[k];
-        theme_set(settings.palette);
-        for (sel = 0; sel < 2u; sel++) {
-            uint32_t x, w = (uint32_t)md_text_w(&MD_F3, 2, THEME_SHOWN[k]), y = MENU_Y0 + MI_COLOR * MENU_DY;
-            ui.menu_sel = sel ? MI_COLOR : MI_SPKEQ;
-            ui.force = 1;
-            ui_frame();
-            if (!menu_value_is(MI_COLOR, THEME_SHOWN[k], (int)sel)) {
-                ok = 0;
-                printf("      COLOR %s%s: no name\n", THEME_SHOWN[k], sel ? " (cursor)" : "");
-            }
-            for (x = 80; x < 221u - w - 4u; x++)     /* between COLOR and the name: nothing (no boxes) */
-                clear &= fb_count(x, y - 1u, 1, 12, sel ? C_BG : C_INK) == 0u;
-        }
-    }
-    check("MENU: COLOR shows the theme's name (RED .. GREEN INV) right-aligned as the other rows' values, cursor or not",
-          ok);
-    check("MENU: COLOR draws no boxes (nothing between the label and the name)", clear);
-    settings.palette = THEME_TAG | 0u;
-    theme_set(settings.palette);
-    menu_close();
-    ui_frame();
-}
-
-/* Review Focus 1: after a theme change every region repaints (nothing keeps the old theme's colours) */
-static void test_theme_repaint(void)
-{
-    uint32_t i, stale = 0;
-    ui_host_init();
-    tap(B_EDIT);
-    ui_frame();
-    ui_frame();
-    ui.menu = 1;
-    ui.menu_sel = MI_COLOR;
-    ui.force = 1;
-    turn(EN_K1, 1);                                  /* RED -> RED INV -> BLUE (a detent per frame) */
-    ui_frame();
-    turn(EN_K1, 1);
-    ui_frame();
-    menu_close();
-    ui_frame();
-    ui_frame();
-    for (i = 0; i < 240u * 240u; i++)
-        stale += fb[i] == THEMES[0].bg || fb[i] == THEMES[0].ink;
-    check("theme change: the whole screen repaints in the new theme (no MD RED pixel left)",
-          settings.palette == (THEME_TAG | 2u) && stale == 0);
-    theme_set(THEME_TAG | 0u);
 }
 
 /* spec 2026-10-19-md-ui §5: the pixels of colour c in a screen rectangle */
@@ -3741,19 +3602,19 @@ static void test_topbar(void)
     song.rec = 0;
     ui.force = 1;
     ui_frame();
-    check("top bar: an ink bar (rows 0..15 >= 80 % ink)", fb_count(0, 0, 240, 16, C_INK) > 240u * 16u * 8u / 10u);
+    check("top bar: a cyan bar (rows 0..15 >= 80 %)", fb_count(0, 0, 240, 16, BAR) > 240u * 16u * 8u / 10u);
     check("top bar: stopped: a solid 10x10 square", fb_count(4, 3, 10, 10, C_BG) == 100u);
     song.playing = 1;
     ui_frame();
-    ok = fb_count(4, 3, 2, 10, C_BG) == 20u && fb[3u * 240u + 12u] == C_INK;
+    ok = fb_count(4, 3, 2, 10, C_BG) == 20u && fb[3u * 240u + 12u] == NEON_ACCENTS.ok;   /* on its green tile */
     check("top bar: playing: the play triangle", ok);
     song.rec = 1u << song.sel;
     ui_frame();
     check("top bar: recording (the selected track armed): a solid circle", fb[7u * 240u + 8u] == C_BG &&
-          fb[3u * 240u + 4u] == C_INK);
+          fb[3u * 240u + 4u] == NEON_ACCENTS.error);
     song.rec = 1u << ((song.sel + 1u) % NTRK);
     ui_frame();
-    check("top bar: REC armed elsewhere: an outlined circle", fb[7u * 240u + 8u] == C_INK && fb[5u * 240u + 4u] == C_BG);
+    check("top bar: REC armed elsewhere: an outlined circle", fb[7u * 240u + 8u] == NEON_ACCENTS.error && fb[5u * 240u + 4u] == C_BG);
     song.rec = 0;
     perf_k[0] = 1;
     ui_frame();
@@ -3770,7 +3631,7 @@ static void test_crumb(void)
     tap(B_EDIT);
     ui.force = 1;
     ui_frame();
-    check("breadcrumb: an ink bar (>= 70 % ink)", fb_count(1, Y_CRUMB, 238, 27, C_INK) > 238u * 27u * 7u / 10u);
+    check("breadcrumb: an ink bar (>= 70 % ink)", fb_count(1, Y_CRUMB, 238, 27, track_ink(song.sel)) > 238u * 27u * 7u / 10u);
     check("breadcrumb: text on the left (T1...) and the page number at the right",
           fb_count(6, Y_CRUMB + 8u, 40, 10, C_BG) > 20u && fb_count(200, Y_CRUMB + 8u, 34, 10, C_BG) > 10u &&
           foot_lit() == 0u);
@@ -3790,10 +3651,10 @@ static void test_trig_strip(void)
     t->step[4].on = 1;
     ui.force = 1;
     ui_frame();
-    check("trig strip: an accent solid (box 1 at x 6, y 186)", fb_count(6, 186, 10, 10, C_INK) == 100u);
+    check("trig strip: an accent solid (box 1 at x 6, y 186)", fb_count(6, 186, 10, 10, track_ink(song.sel)) == 100u);
     check("trig strip: a plain trig outline + dither (box 5 at x 64)",
-          fb_count(64, 186, 10, 10, C_INK) > 60u && fb_count(64, 186, 10, 10, C_INK) < 76u);
-    check("trig strip: an empty step an outline (box 2 at x 20)", fb_count(20, 186, 10, 10, C_INK) == 36u);
+          fb_count(64, 186, 10, 10, track_ink(song.sel)) > 60u && fb_count(64, 186, 10, 10, track_ink(song.sel)) < 76u);
+    check("trig strip: an empty step an outline (box 2 at x 20)", fb_count(20, 186, 10, 10, NEON_ACCENTS.edge) == 36u);
 }
 
 /* §7 messages: a small popup over the graph area; the top bar keeps its BPM */
@@ -3812,7 +3673,7 @@ static void test_msg_popup(void)
             edge = k;
     check("message: a popup window over the graph area, its 2 px shadow edge", edge > 150u && edge < 239u);
     check("message: the top bar stays (ink bar with the BPM in BG)", fb_count(18, 3, 22, 10, C_BG) > 20u &&
-          fb_count(0, 0, 240, 16, C_INK) > 240u * 16u * 7u / 10u);
+          fb_count(0, 0, 240, 16, BAR) > 240u * 16u * 7u / 10u);
     for (k = 0; k < 45u; k++)
         ui_frame();
     check("message: gone after its time (its shadow edge repainted away)", !ui.msg_t &&
@@ -3836,7 +3697,7 @@ static void test_cell_knob_vs_text(void)
     check("cell: FILTER TYPE (an enum) is text, no knob (no tick / ring at x 17)", str_eq(cur_page()->title, "FILTER") &&
           fb[(Y_KNOB + 18u) * 240u + 17u] == C_BG && fb[(Y_KNOB + 20u) * 240u + 17u] == C_BG);
     check("cell: CUT (continuous) a knob: the tick and the ring's top at x 75",
-          fb[(Y_KNOB + 18u) * 240u + 75u] == C_INK && fb[(Y_KNOB + 20u) * 240u + 75u] == C_INK &&
+          fb[(Y_KNOB + 18u) * 240u + 75u] == BAR && fb[(Y_KNOB + 20u) * 240u + 75u] == BAR &&
           fb[(Y_KNOB + 19u) * 240u + 75u] == C_BG);
     check("cell: labels in ink on the theme's ground", fb_count(61, Y_KNOB + 2u, 58, 10, C_INK) > 20u &&
           fb_count(61, Y_KNOB, 58, 43, C_BG) > 58u * 43u / 2u);
@@ -3895,7 +3756,7 @@ static void test_graph_model_name(void)
     ui_frame();
     for (y = Y_GRAPH + G_OY; y < Y_GRAPH + G_OY + 30u; y++)
         for (x = 2; x < 98u; x++)
-            if (fb[y * 240u + x] == C_INK) {
+            if (fb[y * 240u + x] == track_ink(song.sel)) {
                 y0 = y < y0 ? y : y0;
                 y1 = y > y1 ? y : y1;
                 x0 = x < x0 ? x : x0;
@@ -3916,8 +3777,8 @@ static void test_graph_step_bars(void)
     open_step_page();
     ui.force = 1;
     ui_frame();
-    a = fb_count(4, Y_GRAPH + G_OY + 30u, 11, 40, C_INK);
-    n = fb_count(62, Y_GRAPH + G_OY + 40u, 11, 30, C_INK);
+    a = fb_count(4, Y_GRAPH + G_OY + 30u, 11, 40, track_ink(song.sel));
+    n = fb_count(62, Y_GRAPH + G_OY + 40u, 11, 30, track_ink(song.sel));
     check("STEP: an accent a solid bar", a == 11u * 40u);
     check("STEP: a plain trig an outline + dither (40..75 % ink)", n > 330u * 40u / 100u && n < 330u * 75u / 100u);
 }
@@ -3931,8 +3792,8 @@ static void test_graph_slots_cursor(void)
     ui_frame();
     r = song.g[G_SLOT] ? (uint32_t)song.g[G_SLOT] - 1u : 0u;
     check("PROJECT: the cursor's slot row an inverted bar", str_eq(cur_page()->title, "PROJECT") &&
-          fb_count(2, Y_GRAPH + 20u + r * 16u, 236, 14, C_INK) > 236u * 14u * 7u / 10u &&
-          fb_count(2, Y_GRAPH + 20u + ((r + 1u) % 4u) * 16u, 236, 14, C_INK) < 236u * 14u * 3u / 10u);
+          fb_count(2, Y_GRAPH + 20u + r * 16u, 236, 14, track_ink(song.sel)) > 236u * 14u * 7u / 10u &&
+          fb_count(2, Y_GRAPH + 20u + ((r + 1u) % 4u) * 16u, 236, 14, track_ink(song.sel)) < 236u * 14u * 3u / 10u);
 }
 
 static void test_graph_song_rows(void)
@@ -4014,8 +3875,8 @@ static void test_tracks_row_items(void)
     y = MX_ROW_Y(0);
     box = fb_count(MX_LX, y + 1u, MX_LW, 11, C_INK);
     inner = fb_count(MX_LX + (uint32_t)MX_LW / 2u + 4u, y + 3u, 8, 7, C_INK);   /* past the level: the dither */
-    check("TRACKS row: the number + model in ink (x 2..60)", fb_count(2, y, 58, MX_RH, C_INK) > 30u);
-    check("TRACKS row: step 1 a cell, steps 2..16 baselines", fb_count(MX_CELL_X(0), y + 4u, 6, 7, C_INK) == 42u &&
+    check("TRACKS row: the number + model in the track's colour (x 2..60)", fb_count(2, y, 58, MX_RH, track_ink(0)) > 30u);
+    check("TRACKS row: step 1 a cell, steps 2..16 baselines", fb_count(MX_CELL_X(0), y + 4u, 6, 7, track_ink(0)) == 42u &&
           fb_count(MX_CELL_X(1), y + 4u, 6, 6, C_INK) == 0u && fb_count(MX_CELL_X(1), y + 10u, 6, 1, C_INK) == 6u);
     check("TRACKS row: the level a solid bar over a dithered box", box > 60u && inner > 20u && inner < 40u);
 }
@@ -4111,7 +3972,7 @@ static void test_home_knob_values_below(void)
         uint32_t cx = 107u + c * 38u;
         if (!d->label || d->fmt == F_ENUM)
             continue;
-        ok &= fb[34u * 240u + cx] == C_INK && fb[35u * 240u + cx] == C_BG;   /* the ring's top, r 7 at y 41 */
+        ok &= fb[34u * 240u + cx] == track_ink(song.sel) && fb[35u * 240u + cx] == C_BG;   /* the ring's top, r 7 at y 41 */
         ok &= fb_count(cx - 15u, 54, 30, 10, C_INK) > 8u;                  /* the value under it */
     }
     check("HOME strip: each knob a ring (r 7 at y 41), its value under it (y 54)", ok);
@@ -4127,7 +3988,7 @@ static void test_home_scope_height(void)
     ui.force = 1;
     ui_frame();
     check("HOME: the scope fills rows 69..180 (its wave reaches y 72..95 and 160..178)",
-          fb_count(2, 72, 236, 24, C_INK) > 20u && fb_count(2, 160, 236, 19, C_INK) > 20u);
+          fb_count(2, 72, 236, 24, BAR) > 20u && fb_count(2, 160, 236, 19, BAR) > 20u);
     memset(scope_buf, 0, sizeof scope_buf);
     ui_frame();
     ui_frame();
@@ -4138,13 +3999,12 @@ static void test_home_scope_height(void)
     for (unsigned y = 0; y < 96; y++) {
         if (77 + y == 131) continue;  /* the scope draws the trace over the mark */
         for (unsigned x = 0; x < 96; x++) {
-            int dot = !(y & 1) && ((x & 1) == ((y >> 1) & 1)) &&
-                      (WANDERZIRKUS_LOGO[y][x / 8] & (0x80u >> (x & 7)));
-            ok &= fb[(77 + y) * 240 + 132 + x] == (dot ? C_INK : C_BG);
+            int dot = (WANDERZIRKUS_LOGO[y][x / 8] & (0x80u >> (x & 7))) != 0;   /* NEON draws the seal solid */
+            ok &= fb[(77 + y) * 240 + 132 + x] == (dot ? SEAL : C_BG) || fb[(77 + y) * 240 + 132 + x] == NEON_ACCENTS.edge;   /* (the scope's reference points) */
         }
     }
-    check("HOME: the playing scope retains the stippled seal and draws its trace on top",
-          ok && fb_count(132, 131, 96, 1, C_INK) == 96);
+    check("HOME: the playing scope retains the violet seal and draws its trace on top",
+          ok && fb_count(132, 131, 96, 1, BAR) == 96);
 }
 
 /* spec 2026-10-19-md-ui §7: confirms and TEMPO as MD popups over the live page; MENU a popup window (the cursor an
@@ -4162,7 +4022,7 @@ static void test_confirm_popup(void)
     ui.force = 1;
     ui_frame();
     check("confirm: a popup over the page (the knob row and the top bar still drawn)", ui.confirm != 0u &&
-          fb_count(1, Y_KNOB, 238, 43, C_INK) > 100u && fb_count(0, 0, 240, 16, C_INK) > 2000u);
+          fb_count(1, Y_KNOB, 238, 43, C_INK) > 100u && fb_count(0, 0, 240, 16, BAR) > 2000u);
     check("confirm: the popup's 2 px shadow edge at x 210..211, its title tab over the top edge",
           fb[120u * 240u + 210u] == C_INK && fb[120u * 240u + 211u] == C_INK && fb[120u * 240u + 209u] == C_BG &&
           fb_count(80, 76, 80, 6, C_INK) > 100u);
@@ -4198,7 +4058,7 @@ static void test_menu_popup_cursor(void)
     ui.force = 1;
     ui_frame();
     y = MENU_Y0 + MI_SPKEQ * MENU_DY;
-    check("MENU: the cursor's row an inverted bar", fb_count(12, y - 2u, 214, 14, C_INK) > 214u * 14u * 7u / 10u);
+    check("MENU: the cursor's row an inverted bar", fb_count(12, y - 2u, 214, 14, track_ink(song.sel)) > 214u * 14u * 7u / 10u);
     menu_close();
     ui_frame();
 }
@@ -4216,33 +4076,21 @@ static void test_name_block_cursor(void)
     ui_frame();
 }
 
-/* spec 2026-10-19-md-ui §10: the review sheet: the key pages in each theme into build/ui_shots/themes/<theme>/, every
- * one in two tones only (the theme's BG and INK) */
-static const char *const THEME_DIR[] = {"md-red", "red-on-black", "white-on-blue", "black-on-green", "blue-on-white",
-                                        "green-on-black", "wanderzirkus", "neon"};   /* by stored index */
-static uint32_t sheet_t;
+/* spec 2026-10-19-md-ui §10: the review sheet: the key pages in NEON into build/ui_shots/themes/neon/ */
 static uint32_t sheet_stray;
 static void sheet_snap(const char *page)
 {
     char path[128];
-    uint32_t i, k;
+    uint32_t k;
     for (k = 0; k < 3u; k++)
         ui_frame();
-    snprintf(path, sizeof path, "build/ui_shots/themes/%s/%s.ppm", THEME_DIR[sheet_t], page);
+    snprintf(path, sizeof path, "build/ui_shots/themes/neon/%s.ppm", page);
     shot(path);
-    if (multicolour)
-        return;
-    for (i = 0; i < 240u * 240u; i++)
-        if (fb[i] != C_BG && fb[i] != C_INK) {
-            if (!sheet_stray)
-                printf("     two tones: %s/%s has 0x%04x at %u,%u\n", THEME_DIR[sheet_t], page, fb[i], i % 240u, i / 240u);
-            sheet_stray++;
-        }
 }
-static void sheet_open(void)                          /* a fresh device in theme sheet_t */
+static void sheet_open(void)                          /* a fresh device in NEON */
 {
     ui_host_init();
-    settings.palette = THEME_TAG | sheet_t;
+    settings.palette = THEME_TAG | THEME_NEON;
     theme_set(settings.palette);
     ui.force = 1;
 }
@@ -4250,12 +4098,12 @@ static void test_theme_sheet(void)
 {
     uint32_t i;
     sheet_stray = 0;
-    for (sheet_t = 0; sheet_t < NTHEMES; sheet_t++) {
+    {
         sheet_open();
         draw_boot_title();
         shot("build/ui_shots/themes/boot.ppm");
         sheet_snap("00_home");
-        if (sheet_t == THEME_NEON) {
+        {
             for (i = 0; i < SCOPE_N; i++)
                 scope_buf[i] = (int16_t)(16000 * sin(2 * 3.14159265 * i / 72) + 3600 * sin(2 * 3.14159265 * i / 24));
             sheet_snap("17_scope");
@@ -4352,9 +4200,8 @@ static void test_theme_sheet(void)
         release_all();
         tap(B_EDIT);
     }
-    sheet_t = 0;
-    theme_set(THEME_TAG | 0u);
-    check("theme sheet: the six original themes retain their two colours on all 16 screens", sheet_stray == 0u);
+    theme_set(THEME_TAG | THEME_NEON);
+    check("theme sheet: all 16 NEON screens drawn", sheet_stray == 0u);
 }
 
 /* final review fixes (2026-10-19-md-ui): a 4-glyph value whole; ZOOM on HOME; a shorter message repaints; popups do
@@ -4448,8 +4295,8 @@ static void test_home_lev_meter(void)
     check("HOME LEV: silent: no bar above the marker", fb[45u * 240u + 74u] == C_BG);
     TSEL->peak = 20000;
     ui_frame();
-    check("HOME LEV: a loud hit raises the bar over the setting (live level)", fb[45u * 240u + 74u] == C_INK &&
-          fb[45u * 240u + 72u] == C_INK);
+    check("HOME LEV: a loud hit raises the bar over the setting (live level)", fb[45u * 240u + 74u] == track_ink(song.sel) &&
+          fb[45u * 240u + 72u] == track_ink(song.sel));
     for (k = 0; k < 40u; k++) {
         TSEL->peak = 0;
         ui_frame();
@@ -4504,7 +4351,7 @@ static void test_tracks_rows(void)
     open_tracks();
     for (r = 0; r < NTRK; r++)
         for (k = 0; k < 16; k++)
-            ok &= (fb[(MX_ROW_Y(r) + 7u) * 240u + MX_CELL_X(k) + 2u] == C_INK) == trk[r].step[k].on;
+            ok &= (fb[(MX_ROW_Y(r) + 7u) * 240u + MX_CELL_X(k) + 2u] == track_ink(r)) == trk[r].step[k].on;
     check("TRACKS: 8 rows, each shows its track's 16 steps", ok);
 }
 
@@ -4592,7 +4439,7 @@ static void test_screens(void)
     check("menu > ABOUT draws", ui.menu == 2 && fb_lit(20, 230) > 300);
     {
         uint16_t a[60 * 80];
-        uint32_t y, x, d = 0, n0 = fb_count(AB_METER_X - 2, AB_METER_Y, 80, 60, C_INK);
+        uint32_t y, x, d = 0, n0 = 80u * 60u - fb_count(AB_METER_X - 2, AB_METER_Y, 80, 60, C_BG);   /* lit: the track colours */
         for (y = 0; y < 60u; y++)
             for (x = 0; x < 80u; x++)
                 a[y * 80u + x] = fb[(AB_METER_Y + y) * 240u + AB_METER_X - 2 + x];
@@ -8974,7 +8821,7 @@ static void test_about_credits_scroll(void)
     uint32_t x, y, k, i, pos, ok = 1, okl = 1, found[sizeof WHO / sizeof WHO[0]] = {0}, px;
     uint16_t logo[60 * 76], snap[240 * (240 - AB_T_Y0)];
     about_open();
-    check("ABOUT: the full seal beside the meter", fb_count(22, 18, 96, 96, C_INK) > 2500);
+    check("ABOUT: the full seal beside the meter", fb_count(22, 18, 96, 96, NEON_ACCENTS.track[0]) > 2500);
     check("ABOUT: the first credit below the seal, the fork's under it",
           about_text_at("DRUM MACHINE ON FELUCCA", &x, &y) && x == 6u && y == AB_T_Y0 &&
           about_text_at(FELUCCA_VERSION, &x, &y) && y == AB_T_Y0 + 14u &&
@@ -9264,7 +9111,7 @@ static int graph_text_at(const char *s, uint32_t sc, uint32_t *px, uint32_t *py)
         for (x0 = 0; x0 + w <= 240u; x0++) {
             for (ok = 1, y = 0; y < h && ok; y++)
                 for (x = 0; x < w && ok; x++)
-                    ok = (fb[(y0 + y) * 240u + x0 + x] == C_INK) == (cv_pixel(y * w + x) == swap16(C_INK));
+                    ok = (fb[(y0 + y) * 240u + x0 + x] != C_BG) == (cv_pixel(y * w + x) == swap16(C_INK));   /* (any colour: the graph is the track's) */
             if (ok) {
                 *px = x0 + 2u;
                 *py = y0 + 2u;
@@ -10422,10 +10269,9 @@ static void test_lock_song_busy(void)
 static uint32_t trig_x(uint32_t i) { return 6u + i * 14u + i / 4u * 2u; }   /* (draw_foot: cv_trigs at x 6, y 5) */
 static int lock_mark(uint32_t i)                     /* the underline under trig box i (bank-relative) */
 {
-    uint16_t ink = fb[(Y_TRIG + 5u) * 240u + trig_x(i)];   /* (the box's top-left: ink) */
     uint32_t x, n = 0;
-    for (x = 0; x < 10u; x++)
-        n += fb[(Y_TRIG + 17u) * 240u + trig_x(i) + x] == ink;
+    for (x = 0; x < 10u; x++)                        /* (the mark: NEON's caution yellow) */
+        n += fb[(Y_TRIG + 17u) * 240u + trig_x(i) + x] == NEON_ACCENTS.caution;
     return n == 10u;
 }
 static void test_foot_lock_marks(void)
@@ -10643,7 +10489,7 @@ static int lock_line_whole_now(const char *where)
     char t[16];
     int ok;
     snprintf(t, sizeof t, "LOCK STEP %u", (unsigned)lock_view_step() + 1u);
-    ok = lock_view_step() < NSTEP && text_whole(t, 0, 15, C_BG, C_INK);   /* the top bar: BG on the ink bar */
+    ok = lock_view_step() < NSTEP && text_whole(t, 0, 15, C_BG, BAR);   /* the top bar: BG on the cyan bar */
     if (ok && ui.home) {                                                  /* HOME's strip: its mode line, whole */
         char sh[12];                                                      /* (its 58 px: "LOCK 5") */
         snprintf(sh, sizeof sh, "LOCK %u", (unsigned)lock_view_step() + 1u);
@@ -10857,8 +10703,6 @@ int main(void)
     test_theme_list();
     test_theme_stored();
     test_theme_menu();
-    test_theme_row_name();
-    test_theme_repaint();
     test_topbar();
     test_crumb();
     test_trig_strip();

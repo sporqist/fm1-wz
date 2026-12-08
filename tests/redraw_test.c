@@ -204,7 +204,7 @@ static uint32_t rnd(uint32_t n)
     rnd_s = rnd_s * 1664525u + 1013904223u;
     return (rnd_s >> 8) % n;
 }
-static void fuzz(uint32_t seed, uint32_t steps, uint32_t theme)
+static void fuzz(uint32_t seed, uint32_t steps)
 {
     static const uint32_t BTN[] = {B_HOME, B_EDIT, B_FX, B_SEQ, B_LFO, B_ARP, B_ENV, B_GLO, B_SCL, B_OCTUP, B_OCTDN,
                                    B_REC, B_HOME, B_HOME};
@@ -213,7 +213,7 @@ static void fuzz(uint32_t seed, uint32_t steps, uint32_t theme)
     char b[48];
     rnd_s = seed;
     ui_host_init();
-    settings.palette = THEME_TAG | theme;
+    settings.palette = THEME_TAG | THEME_NEON;
     theme_set(settings.palette);
     pattern();
     if (seed & 1u)
@@ -260,9 +260,10 @@ static void fuzz(uint32_t seed, uint32_t steps, uint32_t theme)
                 ui.force = 1;
             }
             break;
-        case 11:                                      /* the theme (the menu's COLOR) */
+        case 11:                                      /* a stored COLOR of an earlier firmware, loaded as NEON */
             if (!rnd(10)) {
-                settings.palette = THEME_TAG | rnd(NTHEMES);
+                settings.palette = THEME_TAG | rnd(8);
+                settings.palette = THEME_TAG | theme_index(settings.palette);
                 theme_set(settings.palette);
                 ui.force = 1;
             }
@@ -320,22 +321,24 @@ static void no_holes(const char *what)
 }
 static void sentinel(void)
 {
-    uint32_t p, h, l, z, x, th, ok = 1, f0;
+    uint32_t p, h, l, z, x, ok = 1, f0;
     char b[160];
-    for (th = 0; th < NTHEMES; th++)
-        ok &= THEMES[th].bg != SENTINEL && THEMES[th].ink != SENTINEL;
-    check("no theme has the sentinel colour", ok);
+    ok &= C_BG != SENTINEL && C_INK != SENTINEL;
+    for (p = 0; p < 8u; p++)
+        ok &= NEON_ACCENTS.track[p] != SENTINEL;
+    ok &= NEON_ACCENTS.surface != SENTINEL && NEON_ACCENTS.secondary != SENTINEL && NEON_ACCENTS.edge != SENTINEL &&
+          NEON_ACCENTS.caution != SENTINEL && NEON_ACCENTS.error != SENTINEL && NEON_ACCENTS.ok != SENTINEL;
+    check("NEON has no sentinel colour", ok);
     f0 = fails;
     ui_host_init();
     pattern();
     settle(5);
-    for (th = 0; th < NTHEMES; th++)
-        for (p = 0; p < NPAGES; p++)
+    for (p = 0; p < NPAGES; p++)
             for (h = 0; h < 2u; h++)
                 for (l = 0; l < 2u; l++)
                     for (z = 0; z < 2u; z++)
                         for (x = 0; x < 8u; x++) {   /* x: a message, TEMPO, PRESETS' popup */
-                            settings.palette = THEME_TAG | th;
+                            settings.palette = THEME_TAG | THEME_NEON;
                             theme_set(settings.palette);
                             ui.page = (uint8_t)p;
                             ui.home = (uint8_t)h;
@@ -349,12 +352,12 @@ static void sentinel(void)
                             ui.bpm_t = x & 2u ? 20 : 0;
                             ui.pr.pop = (uint8_t)(x >> 2 & 1u);
                             ui.pr.pop_id = (uint16_t)preset_of(TSEL);
-                            snprintf(b, sizeof b, "theme %u page %u home %u layer %u zoom %u popups %u", (unsigned)th,
+                            snprintf(b, sizeof b, "NEON page %u home %u layer %u zoom %u popups %u",
                                      (unsigned)p, (unsigned)h, (unsigned)l, (unsigned)z, (unsigned)x);
                             no_holes(b);
                         }
     ui.msg_t = ui.bpm_t = 0, ui.layer = 0, ui.home = 0, ui.pr.pop = 0, settings.zoom = 0;
-    settings.palette = THEME_TAG | 0u;
+    settings.palette = THEME_TAG | THEME_NEON;
     theme_set(settings.palette);
     ui.mute = 1;
     no_holes("MUTE");
@@ -377,8 +380,8 @@ static void sentinel(void)
     name_open(NK_RENAME, 0);
     no_holes("NAME");
     name_close();
-    snprintf(b, sizeof b, "a full repaint draws every pixel (%u pages x home x PERFORM x ZOOM x popups x %u themes, "
-             "MUTE, confirms, lists)", (unsigned)NPAGES, (unsigned)NTHEMES);
+    snprintf(b, sizeof b, "a full repaint draws every pixel (%u pages x home x PERFORM x ZOOM x popups in NEON, "
+             "MUTE, confirms, lists)", (unsigned)NPAGES);
     check(b, fails == f0);
 }
 
@@ -480,8 +483,8 @@ static void lock_icon_partial(void)
 static void scope_updates(void)
 {
     start(1, 0);
-    for (unsigned theme = 0; theme < 2; ++theme) {
-        theme_set(THEME_TAG | (theme ? THEME_NEON : THEME_WANDERZIRKUS));
+    {
+        theme_set(THEME_TAG | THEME_NEON);
         ui.force = 1;
         draw_scope(1, 1);
         ui.force = 0;
@@ -807,10 +810,8 @@ int main(void)
     sentinel();
 
     for (i = 1; i <= 24u; i++)
-        fuzz(i * 7919u, 400, 0);
-    for (i = 1; i <= 8u; i++)
-        fuzz(i * 7919u, 400, THEME_WANDERZIRKUS);
-    fuzz(47921u, 400, THEME_NEON);
+        fuzz(i * 7919u, 400);
+    fuzz(47921u, 400);
 
     printf(fails ? "redraw_test: %d FAILED\n" : "redraw_test: all passed\n", fails);
     return fails != 0;

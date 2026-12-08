@@ -229,7 +229,7 @@ def home_navigation(folder, libraries):
         select_row(dev, b"SESSION")
 
     settings = []
-    rows = (b"COLOR", b"SPEAKER EQ", b"USB LEVEL", b"PERFORM", b"ZOOM", b"ACCEL",
+    rows = (b"SPEAKER EQ", b"USB LEVEL", b"PERFORM", b"ZOOM", b"ACCEL",
             b"BACKLIGHT", b"HARDWARE CALIBRATION", b"BLUETOOTH", b"ABOUT", b"BACK")
     for dev in (host, guest):
         dev.device_button(BACK)
@@ -1493,7 +1493,7 @@ def menu_swap(folder, libs, backup, tracks_preview, wire_delay=0):
             preview = Image.new("RGB", (480, 240))
             for i, dev in enumerate((host, guest)):
                 assert dev.panel_menu() == 0 and dev.device_native_page() == b"TRACKS"
-                dev.device_colour(False)
+                dev.device_colour()
                 framebuffer = (C.c_uint16 * (240 * 240))()
                 for _ in range(42):
                     dev.device_framebuffer(framebuffer)

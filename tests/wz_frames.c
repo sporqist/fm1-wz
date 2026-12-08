@@ -63,7 +63,7 @@ int main(int argc, char **argv)
     setbuf(stdout, NULL);
     baseline = argc > 1 && !strcmp(argv[1], "--baseline");
     device_init(0, 0);
-    theme_set(THEME_TAG | (argc > 2 ? 0u : THEME_NEON));
+    theme_set(THEME_TAG | THEME_NEON);
     wz_dim = argc > 2 ? 2 : 0;
     open_page(MI_MIXER);
     show();

@@ -24,11 +24,10 @@ Tap [[GLO]] for seven pages: **GLOBAL 1/7**, **SYSTEM 2/7**, **GLOBAL 3/7**, the
 
 ## The menu
 
-Hold [[HOME]] (0.7 s) for the **MENU**. [[SELECT]] moves the cursor, [[KNOB 1]] changes the value (on COLOR it wraps; on SPEAKER EQ, BACKLIGHT and USB AUDIO it stops at the ends; on ON / OFF rows right is ON, left is OFF), [[OCT+]] is OK (it steps on and wraps, or toggles), [[OCT-]] goes back or closes, and holding [[HOME]] again closes it. The menu saves when it closes.
+Hold [[HOME]] (0.7 s) for the **MENU**. [[SELECT]] moves the cursor, [[KNOB 1]] changes the value (on SPEAKER EQ, BACKLIGHT and USB AUDIO it stops at the ends; on ON / OFF rows right is ON, left is OFF), [[OCT+]] is OK (it steps on and wraps, or toggles), [[OCT-]] goes back or closes, and holding [[HOME]] again closes it. The menu saves when it closes.
 
 | Row | Values (default) | Notes |
 | --- | --- | --- |
-| **COLOR** | RED (default), RED INV, BLUE, BLUE INV, GREEN, GREEN INV, WANDERZIRKUS, NEON | Changes the display immediately. WANDERZIRKUS and NEON give each track its own colour. |
 | **SPEAKER EQ** | FLAT, LOWCUT, BASS+ (FLAT) | LOWCUT is a high-pass at about 110 Hz; BASS+ lifts about 220 Hz and adds bass harmonics for the small speaker |
 | **USB LEVEL** | MASTER, FIXED (MASTER) | whether USB follows the MASTER knob |
 | **USB AUDIO** | 2 CH, 10 CH MIX, 10 CH FX (2 CH) | standard build only; see *USB audio* |
@@ -37,13 +36,13 @@ Hold [[HOME]] (0.7 s) for the **MENU**. [[SELECT]] moves the cursor, [[KNOB 1]] 
 | **ACCEL** | OFF, ON (ON) | knob acceleration |
 | **BACKLIGHT** | OFF, DIM LO, DIM HI, INV, INV LO, INV HI (OFF) | key and button LED levels |
 | **HARDWARE CALIBRATION** | OCT+ runs it | teach each button and knob; also reachable by holding [[OCT-]] and [[OCT+]] at power-on; times out after 30 s idle |
-| **ABOUT** | OCT+ opens | the logo, version (`DRUM-1.0.1`), build date; [[SELECT]] scrolls the credits |
+| **ABOUT** | OCT+ opens | the logo, version (`DRUM-1.1.0`), build date; [[SELECT]] scrolls the credits |
 | **BACK** | OCT+ closes the menu | the last row |
 | **BLUETOOTH** | Bluetooth version only | between HARDWARE CALIBRATION and ABOUT; the USB AUDIO row is absent there; see *Bluetooth* |
 
-### COLOR
+### Colour
 
-Red, blue and green each come with an inverse. From RED, turn [[KNOB 1]] one click left for NEON or two clicks left for WANDERZIRKUS. NEON uses a cyan scope trace and a lime playhead on a violet-black background. In both themes the selected track has the same colour in the header, mixer, step strip and session editor. Filled and outlined pads show the leader’s gates. An amber underline shows a pending edit. [[KNOB 1]] cycles in either direction and [[OCT+]] advances. Each FM-1 saves its choice when the menu closes.
+The screen has one colour scheme, NEON, and the menu has no COLOR row (the first Hortator versions had six, then WANDERZIRKUS and NEON). NEON uses a cyan scope trace and a lime playhead on a violet-black background. The selected track has the same colour in the header, mixer, step strip and session editor. Filled and outlined pads show the leader’s gates. An amber underline shows a pending edit. An FM-1 that saved another colour with an earlier version starts in NEON after the update; nothing else in its settings changes.
 
 ### Knob acceleration (ACCEL)
 
@@ -68,4 +67,4 @@ When an audio block takes more than 85 % of its time (95 % before 1.0.0, so a su
 
 ## Start screen
 
-The start screen shows the full Wanderzirkus seal in the chosen COLOR. NEON adds a pink offset behind the cyan seal. ABOUT shows the full seal alongside the animated meter. On a restart inside the first 30 s, the boot guard counts a failed start. Two in a row enter the built-in bootloader.
+The start screen shows the full Wanderzirkus seal in NEON colours, with a pink offset behind the cyan seal. ABOUT shows the full seal alongside the animated meter. On a restart inside the first 30 s, the boot guard counts a failed start. Two in a row enter the built-in bootloader.

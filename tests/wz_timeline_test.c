@@ -31,7 +31,7 @@ static void capture(const char *path)
 int main(void)
 {
     device_init(0, 0);
-    device_colour(1);
+    device_colour();
     ui.menu = ui.home = ui.hot_t = 0;
     ui.page = (uint8_t)page_first(FAM_SEQ);
     assert(grid_mode());

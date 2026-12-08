@@ -17,11 +17,11 @@ WZ26 supports eight tracks, one FM-1 peer, one local A2DP headset, the USB edito
 
 ## Read the colour display
 
-The full 96-pixel Wanderzirkus seal appears at startup and beside the animated ABOUT meter. HOME, PROJECTS, MENU, the empty Bluetooth scan and the session editor use it as a background. NEON uses violet, WANDERZIRKUS uses petrol blue, and the six classic themes use a light or dark dot pattern in their own ink. Waveforms and selection bars draw over the seal. The small Bluetooth and session headers use two Palapa Linear glyphs for **WZ**. The Bluetooth header gives long messages the full width, and the step grid keeps its space for the pads. [View the firmware screens](docs/wanderzirkus-preview.png)
+The full 96-pixel Wanderzirkus seal appears at startup and beside the animated ABOUT meter. HOME, PROJECTS, MENU, the empty Bluetooth scan and the session editor use it as a background. It is drawn in violet. Waveforms and selection bars draw over the seal. The small Bluetooth and session headers use two Palapa Linear glyphs for **WZ**. The Bluetooth header gives long messages the full width, and the step grid keeps its space for the pads. [View the firmware screens](docs/wanderzirkus-preview.png)
 
-On each unit, hold **HOME** and turn **SELECT** to **COLOR**. From the factory **RED**, turn **K1** one click left for **NEON**, or two clicks left for **WANDERZIRKUS**. From **WANDERZIRKUS**, one click right selects **NEON**. Close the menu to save the choice on that unit.
+NEON is the only colour scheme, so there is no COLOR row in the menu. A unit that saved another scheme with an earlier firmware (RED, RED INV, BLUE, BLUE INV, GREEN, GREEN INV or WANDERZIRKUS) starts in NEON after the update, with its other settings unchanged.
 
-**NEON** gives the boot seal a hot-pink offset, puts a cyan waveform on a violet grid and lights the ABOUT meter in eight track colours. On the local step strip, a lime frame follows playback and a yellow underline identifies parameter locks. Choose NEON on both FM-1s to match track colours across the session.
+**NEON** gives the boot seal a hot-pink offset, puts a cyan waveform on a violet grid and lights the ABOUT meter in eight track colours. On the local step strip, a lime frame follows playback and a yellow underline identifies parameter locks. Both FM-1s use the same track colours across the session.
 
 The track number, mixer level and active steps share a colour for each of the eight tracks. The same track has the same colour on the other player’s panel. On the follower, filled numbered pads are on, outlined pads are off, and a dash marks a step past the track length. An amber underline marks a key press awaiting the leader. The pad changes fill when the leader replies. An amber prompt asks for confirmation, a green **APPLIED** acknowledges an action, and a coral or red message identifies a conflict or lost link.
 

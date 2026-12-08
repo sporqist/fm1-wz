@@ -458,12 +458,10 @@ MASTER volume, on the speaker, the headphones and USB audio. A device setting: s
 
 ### Screen colours
 
-Hold **HOME** and select **COLOR**. From the default **RED**, turn **KNOB 1** one click left for **NEON** or two clicks left for **WANDERZIRKUS**.
-Choose the same theme on both units to match track colours across the mixer, step strip and session grid. Filled and outlined
-pads show gates, and an amber underline marks an edit awaiting the leader.
-
-The other choices are **RED**, **RED INV**, **BLUE**, **BLUE INV**, **GREEN** and **GREEN INV**. Use **KNOB 1** to
-cycle in either direction or **OCT+** to advance. Each device saves its theme when the menu closes.
+The screen uses one colour scheme, **NEON**; the menu has no COLOR row. Track colours match across the mixer, step
+strip and session grid on both units. Filled and outlined pads show gates, and an amber underline marks an edit awaiting
+the leader. A device that saved another scheme (RED, BLUE, GREEN or their inverses, WANDERZIRKUS) with an earlier
+firmware starts in NEON after the update; its other settings stay.
 
 ### Knob acceleration
 

@@ -1,18 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-/* Felucca menu (HOME held): COLOR, SPEAKER EQ (FLAT LOWCUT BASS+), USB LEVEL (MASTER FIXED), USB AUDIO (2 CH 10 CH; not in the BLE build), PERFORM (HOLD PAGE), ZOOM, KNOB ACCEL, BACKLIGHT (OFF DIM LO DIM HI INV INV LO INV HI), HARDWARE CALIBRATION, (BLE build: BLUETOOTH,) ABOUT. */
+/* Felucca menu (HOME held): SPEAKER EQ (FLAT LOWCUT BASS+), USB LEVEL (MASTER FIXED), USB AUDIO (2 CH 10 CH; not in the BLE build), PERFORM (HOLD PAGE), ZOOM, KNOB ACCEL, BACKLIGHT (OFF DIM LO DIM HI INV INV LO INV HI), HARDWARE CALIBRATION, (BLE build: BLUETOOTH,) ABOUT. */
 /* ------------------------------------------------------------ menu --- */
 #if FELUCCA_BLE                                     /* the Bluetooth page's row (bt_page.c) before ABOUT */
 /* (no USB AUDIO row: 10 CH is the standard build's only, fx.c USB10_BUILD) */
 #if WZ_WIFI_SESSION
-enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_MIXER, MI_COLOR, MI_CONTROLS, MI_DISPLAY, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_PROJECTS,
+enum { MI_SESSION, MI_BT, MI_OUTPUT, MI_MIXER, MI_CONTROLS, MI_DISPLAY, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_PROJECTS,
        MI_COUNT, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACK };
-static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "MIXER", "COLOR", "CONTROLS",
+static const char *const MI_NAME[MI_COUNT] = {"SESSION", "BLUETOOTH", "AUDIO OUTPUT", "MIXER", "CONTROLS",
                                               "DISPLAY", "KEY LIGHTS", "HARDWARE CALIBRATION", "ABOUT", "PROJECTS"};
 static void wz_open(unsigned which);
 #else
-enum { MI_COLOR, MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_BT, MI_ABOUT, MI_BACK, MI_COUNT };
-static const char *const MI_NAME[MI_COUNT] = {"COLOR", "SPEAKER EQ", "USB LEVEL", "PERFORM", "ZOOM", "ACCEL",
+enum { MI_SPKEQ, MI_USB, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_BT, MI_ABOUT, MI_BACK, MI_COUNT };
+static const char *const MI_NAME[MI_COUNT] = {"SPEAKER EQ", "USB LEVEL", "PERFORM", "ZOOM", "ACCEL",
                                               "BACKLIGHT", "HARDWARE CALIBRATION", "BLUETOOTH", "ABOUT", "BACK"};
 #endif
 #define MENU_DY 14u                                 /* eleven rows above the hints (screen y) */
@@ -34,9 +34,9 @@ static void ws_panel_draw(void);
 static int32_t bt_session_lights(void);
 static void bt_autostart(void);                     /* AUTOSTART: once, 5 s after power-on (ui_input only, gate 3) */
 #else
-enum { MI_COLOR, MI_SPKEQ, MI_USB, MI_USBAUD, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_BACK,
+enum { MI_SPKEQ, MI_USB, MI_USBAUD, MI_PERF, MI_ZOOM, MI_ACCEL, MI_BACKLIGHT, MI_PANEL, MI_ABOUT, MI_BACK,
        MI_COUNT };
-static const char *const MI_NAME[MI_COUNT] = {"COLOR", "SPEAKER EQ", "USB LEVEL", "USB AUDIO", "PERFORM", "ZOOM",
+static const char *const MI_NAME[MI_COUNT] = {"SPEAKER EQ", "USB LEVEL", "USB AUDIO", "PERFORM", "ZOOM",
                                               "ACCEL", "BACKLIGHT", "HARDWARE CALIBRATION", "ABOUT", "BACK"};
 #define MENU_DY 14u                                 /* eleven rows above the hints (screen y) */
 #define MENU_HY 196u
@@ -268,7 +268,7 @@ static void draw_menu(void)
             }
             draw_about();
         } else {                                    /* MENU: a window, the cursor an inverted bar */
-            int top = multicolour ? 28 : 30;        /* clear the long COLOR value on the first row */
+            int top = 28;
             cv_popup(6, top, 228, 214 - top, "MENU", C_INK, C_BG);
             cv_wz_background(91, 56);
             for (i = 0; i < MI_COUNT; i++) {
@@ -288,8 +288,6 @@ static void draw_menu(void)
                     v = SPK_EQ[settings.lowcut % 3u];
                 if (i == MI_BACKLIGHT)              /* (item 9: upstream's LEDS levels) */
                     v = BL_NAME[backlight % BL_COUNT];
-                if (i == MI_COLOR)                  /* the theme's name (owner 2026-10-23) */
-                    v = THEMES[theme_index(settings.palette)].name;
                 list_row(10, 225, y, MI_NAME[i], v, sel);
             }
             i = (uint32_t)cv_keycap(12, (int32_t)MENU_HY, "OCT+", "OK", C_INK);
@@ -362,11 +360,6 @@ static void menu_input(uint32_t pressed)
         ui.about_top = (uint8_t)(t < 0 ? 0 : t > mx ? mx : t);
     }
     s = panel_enc(EN_K1);
-    if (s != 0 && ui.menu == 1 && ui.menu_sel == MI_COLOR) {
-        settings.palette = theme_step(settings.palette, s);
-        theme_set(settings.palette);
-        ui.force = 1;                               /* every region in the new colours */
-    }
     if ((s != 0 || ok) && ui.menu == 1 && ui.menu_sel == MI_SPKEQ) {
         /* KNOB 1 steps FLAT LOWCUT BASS+ and stops at the ends; OCT+ steps and wraps (upstream 1.0.2) */
         settings.lowcut = s > 0 ? (settings.lowcut < 2u ? settings.lowcut + 1u : 2u)
@@ -402,11 +395,6 @@ static void menu_input(uint32_t pressed)
     }
     if (ok && ui.menu == 1) {
         switch (ui.menu_sel) {
-        case MI_COLOR:                                 /* OCT+ steps through the themes too */
-            settings.palette = theme_step(settings.palette, 1);
-            theme_set(settings.palette);
-            ui.force = 1;
-            break;
         case MI_PANEL:
             panel_setup();
             ui.force = 1;

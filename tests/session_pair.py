@@ -45,18 +45,17 @@ def select_shared(host):
     raise AssertionError("Missing session layout row")
 
 
-def run(folder, library, follower_library=None, neon=False, transfer=None):
+def run(folder, library, follower_library=None, transfer=None):
     leader = device(folder, library, "leader")
     guest = device(folder, follower_library or library, "guest", follower=True)
     if follower_library:
         select_shared(leader)
     for dev in (leader, guest):
-        dev.device_colour(neon)
+        dev.device_colour()
 
-    prefix = "neon-" if neon else ""
     def screen(name):
         assert guest.session_draw_pixels() >= 0, f"incremental paint differed from full repaint on {name}"
-        guest.device_screen(os.fsencode(ROOT / "build" / (prefix + name + ".ppm")))
+        guest.device_screen(os.fsencode(ROOT / "build" / (name + ".ppm")))
 
     def rgb565(r, g, b):
         return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
@@ -68,17 +67,12 @@ def run(folder, library, follower_library=None, neon=False, transfer=None):
                     assert (dev.pixel(x + col, y + row) == ink) == (initials.getpixel((col, row)) == 0)
 
     def seal_pixels():
-        ink = rgb565(76, 36, 100) if neon else rgb565(44, 71, 79)
+        ink = rgb565(76, 36, 100)
         return sum(guest.pixel(x, y) == ink for y in range(47, 143) for x in range(135, 231))
 
-    coral, mint = rgb565(255, 142, 112), rgb565(105, 224, 192)
-    amber, error = rgb565(255, 205, 100), rgb565(255, 148, 144)
-    edge = rgb565(110, 135, 150)
-    secondary = rgb565(176, 196, 209)
-    if neon:
-        coral, mint = rgb565(255, 56, 156), rgb565(106, 255, 110)
-        amber, error = rgb565(255, 209, 40), rgb565(255, 94, 92)
-        edge, secondary = rgb565(136, 100, 191), rgb565(48, 244, 240)
+    coral, mint = rgb565(255, 56, 156), rgb565(106, 255, 110)
+    amber, error = rgb565(255, 209, 40), rgb565(255, 94, 92)
+    edge, secondary = rgb565(136, 100, 191), rgb565(48, 244, 240)
 
     def pump(frames=8):
         for _ in range(frames):
@@ -105,7 +99,7 @@ def run(folder, library, follower_library=None, neon=False, transfer=None):
         pump()
         assert guest.status() == 0, (guest.guest_label(), guest.status(), leader.detail())
 
-    leader.device_screen(os.fsencode(ROOT / "build" / (prefix + "session-bluetooth.ppm")))
+    leader.device_screen(os.fsencode(ROOT / "build" / ("session-bluetooth.ppm")))
     check_initials(leader, 202, 25, secondary)
     leader.device_button(OK)
     guest.device_button(OK)
@@ -385,7 +379,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--headphone-leader", action="store_true")
     parser.add_argument("--headphone-pair", action="store_true")
-    parser.add_argument("--neon", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -398,10 +391,10 @@ if __name__ == "__main__":
             subprocess.run([*cc, "-DFELUCCA_HEADPHONE_AUDIO=1", "-o", phones], check=True, cwd=ROOT)
             if args.headphone_pair:
                 library = phones
-            run(folder, phones, library, neon=args.neon)
+            run(folder, phones, library)
             if args.headphone_pair:
                 reverse = folder / "reverse"
                 reverse.mkdir()
-                run(reverse, library, phones, neon=args.neon)
+                run(reverse, library, phones)
         else:
-            run(folder, library, neon=args.neon)
+            run(folder, library)

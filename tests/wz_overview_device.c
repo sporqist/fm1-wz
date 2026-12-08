@@ -15,7 +15,6 @@ int ov_sel(void) { return ov.track; }
 int ov_play(void) { return ov_transport; }
 int ov_review(void) { return ov.review; }
 void ov_play_press(void) { overview_input(1u << panel.btn[B_PLAY]); }
-void ov_mono(void) { theme_set(THEME_TAG | 0u); ui.force = 1; }
 void ov_time(int on) { if (on) bt_st.r.set |= BT_TIME_ONLY; else bt_st.r.set &= ~BT_TIME_ONLY; }
 void ov_step(int delta, int key)
 {

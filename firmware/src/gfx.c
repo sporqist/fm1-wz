@@ -32,84 +32,45 @@ static int32_t cv_sy;            /* the screen row of canvas row 0 (cv_begin_at)
 static int32_t cv_wx, cv_wy;     /* a window (cv_begin_win): where cv_px's corner lies in the canvas drawn (else 0, 0) */
 
 #define RGB(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
-/* Machinedrum-style themes (spec 2026-10-19-md-ui §2): two colours, BG and INK. Stored in settings.palette bits 0..7
- * as THEME_TAG | index (index: bits 0..3, up to 16 themes); the old palette ids 0..4 (GREEN AMBER CYAN RED MONO) map
- * on load. Every colour in both polarities (owner 2026-10-23): the colour as the ground, then INV, the colour as the
- * ink on a neutral ground pushed further out (darker / lighter: the contrast up, as RED INV's black). THEMES[] is in
- * stored order: the index is what settings keep, so a theme never moves (an older Hortator reads 4.. as MD RED);
- * THEME_ORDER is the order MENU > COLOR shows (each colour, then its INV) */
-typedef struct {
-    const char *name;          /* MENU > COLOR's value */
-    uint16_t bg, ink;
-} theme_t;
-static const theme_t THEMES[] = {
-    {"RED", RGB(0xe0, 0x47, 0x2b), RGB(0x38, 0x10, 0x0a)},          /* 0 MD RED (default) */
-    {"RED INV", RGB(0x17, 0x06, 0x05), RGB(0xf0, 0x53, 0x2f)},      /* 1 RED ON BLACK */
-    {"BLUE", RGB(0x24, 0x45, 0xc8), RGB(0xea, 0xf1, 0xff)},         /* 2 WHITE ON BLUE */
-    {"GREEN", RGB(0xa3, 0xbf, 0x3c), RGB(0x1c, 0x2a, 0x08)},        /* 3 BLACK ON GREEN */
-    {"BLUE INV", RGB(0xf4, 0xf8, 0xff), RGB(0x24, 0x45, 0xc8)},     /* 4 BLUE ON WHITE */
-    {"GREEN INV", RGB(0x0c, 0x12, 0x04), RGB(0xb4, 0xd0, 0x44)},    /* 5 GREEN ON BLACK */
-    {"WANDERZIRKUS", RGB(16, 24, 32), RGB(240, 244, 240)},
-    {"NEON", RGB(12, 8, 28), RGB(236, 236, 255)},
-};
-#define NTHEMES (sizeof(THEMES) / sizeof(THEMES[0]))
+/* One theme: NEON (owner decision 2026-12-08, WZ 1.0). BG and INK are its two colours; everything else comes from
+ * NEON_ACCENTS. Stored in settings.palette bits 0..7 as THEME_TAG | THEME_NEON, the id the NEON units of the earlier
+ * firmware already saved. Whatever else a record holds (the six original themes, WANDERZIRKUS, the old palette ids
+ * 0..4 or garbage) loads as NEON; the other settings bits are untouched. The accent palette is a compile-time
+ * constant, so the single-colour drawing paths (C_INK alone) are never reached and the compiler drops them. */
 #define THEME_TAG 0x10u
-#define THEME_WANDERZIRKUS 6u
 #define THEME_NEON 7u
-_Static_assert(NTHEMES <= 16u, "the theme index is 4 bits (THEME_TAG | index)");
-static const uint8_t THEME_ORDER[NTHEMES] = {0, 1, 2, 4, 3, 5, THEME_WANDERZIRKUS, THEME_NEON};
-static uint16_t C_BG, C_INK;
+#define THEME_BG RGB(12, 8, 28)
+#define THEME_INK RGB(236, 236, 255)
+static uint16_t C_BG = THEME_BG, C_INK = THEME_INK;
 typedef struct {
     uint16_t track[8], surface, secondary, edge, caution, error, ok;
 } accent_palette_t;
-static const accent_palette_t WZ_ACCENTS = {
-    {RGB(255, 142, 112), RGB(255, 199, 98), RGB(191, 224, 105), RGB(105, 224, 192),
-     RGB(102, 202, 249), RGB(159, 173, 255), RGB(210, 158, 250), RGB(255, 156, 196)},
-    RGB(32, 48, 64), RGB(176, 196, 209), RGB(110, 135, 150),
-    RGB(255, 205, 100), RGB(255, 148, 144), RGB(126, 234, 173)
-};
 static const accent_palette_t NEON_ACCENTS = {
     {RGB(255, 56, 156), RGB(255, 144, 40), RGB(248, 236, 64), RGB(106, 255, 110),
      RGB(48, 244, 240), RGB(72, 160, 255), RGB(170, 126, 255), RGB(252, 130, 244)},
     RGB(48, 24, 72), RGB(48, 244, 240), RGB(136, 100, 191),
     RGB(255, 209, 40), RGB(255, 94, 92), RGB(106, 255, 110)
 };
-static const accent_palette_t *accents;
-#define multicolour (accents != 0)
-static int neon_theme(void) { return accents == &NEON_ACCENTS; }
-static uint16_t panel_cyan(void) { return neon_theme() ? NEON_ACCENTS.secondary : C_INK; }
-static uint16_t panel_pink(void) { return neon_theme() ? NEON_ACCENTS.track[0] : C_INK; }
+#define accents (&NEON_ACCENTS)
+#define multicolour 1
+static int neon_theme(void) { return 1; }
+static uint16_t panel_cyan(void) { return NEON_ACCENTS.secondary; }
+static uint16_t panel_pink(void) { return NEON_ACCENTS.track[0]; }
 
-static uint16_t track_ink(uint32_t track) { return multicolour ? accents->track[track] : C_INK; }
+static uint16_t track_ink(uint32_t track) { return accents->track[track]; }
 
+/* the theme of a stored COLOR id: always NEON (see above) */
 static uint32_t theme_index(uint32_t stored)
 {
-    static const uint8_t OLD[5] = {3, 0, 2, 0, 1};   /* GREEN AMBER CYAN RED MONO */
-    stored &= 0xFFu;
-    if (stored < 5u)
-        return OLD[stored];
-    if ((stored & ~0xFu) == THEME_TAG && (stored & 0xFu) < NTHEMES)
-        return stored & 0xFu;
-    return 0;
+    (void)stored;
+    return THEME_NEON;
 }
 
-/* the stored COLOR id one theme on (dir > 0) or back in the shown order, wrapping */
-static uint32_t theme_step(uint32_t stored, int32_t dir)
-{
-    uint32_t i, cur = theme_index(stored);
-    for (i = 0; i < NTHEMES && THEME_ORDER[i] != cur; i++)
-        ;
-    return THEME_TAG | THEME_ORDER[(i + (dir > 0 ? 1u : NTHEMES - 1u)) % NTHEMES];
-}
-
-/* the theme of a stored COLOR id */
 static void theme_set(uint32_t stored)
 {
-    uint32_t index = theme_index(stored);
-    const theme_t *t = &THEMES[index];
-    accents = index == THEME_NEON ? &NEON_ACCENTS : index == THEME_WANDERZIRKUS ? &WZ_ACCENTS : 0;
-    C_BG = t->bg;
-    C_INK = t->ink;
+    (void)stored;
+    C_BG = THEME_BG;
+    C_INK = THEME_INK;
 }
 
 static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu) | ((c & 0xFFu) << 8)); }
@@ -730,13 +691,10 @@ static const box_font_t FONT_S = {2}, FONT_L = {4};
 #define C_WHITE 0xFFFFu
 
 /* one-shot: text in a box w wide, aligned 0 left, 1 centre, 2 right, blitted; ink c: C_INK on the theme's ground (the
- * update / calibration / safe-start screens), anything else on black (the frozen ones); before a theme is set, the
- * default one */
+ * update / calibration / safe-start screens), anything else on black (the frozen ones); */
 static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const box_font_t *f, const char *s, uint16_t c, int align)
 {
     int32_t tw, tx = 0;
-    if (C_BG == C_INK)
-        theme_set(THEME_TAG | 0u);
     tw = md_text_w(&MD_F3, f->sc, s);
     cv_begin(w, 5u * f->sc, c == C_INK ? C_BG : C_BLACK);
     if (align == 1)

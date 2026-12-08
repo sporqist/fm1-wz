@@ -71,6 +71,15 @@ static void test_md_text(void)
     check("md_text_w: '12' at 2x = 3 + 1 + 3 font px = 14 (no trailing gap)", md_text_w(&MD_F3, 2, "12") == 14);
 }
 
+static uint32_t edge_in(int32_t x, int32_t y, int32_t w, int32_t h)   /* NEON edge-colour pixels in a canvas rectangle */
+{
+    uint32_t n = 0;
+    int32_t i, j;
+    for (j = y; j < y + h; j++)
+        for (i = x; i < x + w; i++)
+            n += px(i, j) == NEON_ACCENTS.edge;
+    return n;
+}
 static uint32_t ink_in(int32_t x, int32_t y, int32_t w, int32_t h)   /* INK pixels in a canvas rectangle */
 {
     uint32_t n = 0;
@@ -141,25 +150,26 @@ static void test_primitives(void)
     cv_begin(240, 20, BG);
     cv_trigs(0, 2, 16, 1u | 1u << 4, 1u | 1u << 4, 99, INK, INK);
     check("trigs: box 4 starts at x 58 (+2 per beat); trig = solid 10x10, empty = outline",
-          ink_in(58, 2, 10, 10) == 100 && ink_in(0, 2, 10, 10) == 100 && ink_in(14, 2, 10, 10) == 36);
+          ink_in(58, 2, 10, 10) == 100 && ink_in(0, 2, 10, 10) == 100 && ink_in(14, 2, 10, 10) == 0 &&
+          edge_in(14, 2, 10, 10) == 36);   /* (NEON: the empty outline is its violet edge colour) */
     check("trigs: beat dots under steps 1 and 5", ink_in(4, 16, 2, 2) == 4 && ink_in(62, 16, 2, 2) == 4 &&
           ink_in(18, 16, 2, 2) == 0);
 }
 
-/* spec 2026-10-19-md-ui §2: the stored COLOR id -> theme; old palettes GREEN AMBER CYAN RED MONO map */
+/* NEON is the one theme: every stored COLOR id (the old palettes GREEN AMBER CYAN RED MONO, the original themes,
+ * WANDERZIRKUS, garbage) maps to it */
 static void test_theme_index(void)
 {
-    static const uint32_t IN[10] = {0, 1, 2, 3, 4, 0x10, 0x11, 0x12, 0x13, 0xFF}, OUT[10] = {3, 0, 2, 0, 1, 0, 1, 2, 3, 0};
     uint32_t i, ok = 1;
-    for (i = 0; i < 10u; i++)
-        ok &= theme_index(IN[i]) == OUT[i];
-    check("theme_index: old GREEN AMBER CYAN RED MONO -> BLACK ON GREEN, MD RED, WHITE ON BLUE, MD RED, RED ON BLACK; "
-          "THEME_TAG | i -> i; anything else -> MD RED", ok);
+    for (i = 0; i < 256u; i++)
+        ok &= theme_index(i) == THEME_NEON;
+    check("theme_index: every stored COLOR id (0..255) -> NEON", ok);
+    C_BG = C_INK = 0;
     theme_set(THEME_TAG | 2u);
-    check("theme_set: C_BG / C_INK are the theme's (WHITE ON BLUE)", C_BG == THEMES[2].bg && C_INK == THEMES[2].ink &&
-          C_BG == RGB(0x24, 0x45, 0xc8) && C_INK == RGB(0xea, 0xf1, 0xff));
-    check("themes: MD RED #e0472b / #38100a", THEMES[0].bg == RGB(0xe0, 0x47, 0x2b) && THEMES[0].ink == RGB(0x38, 0x10, 0x0a));
-    theme_set(THEME_TAG | 0u);
+    check("theme_set: C_BG / C_INK are NEON's whatever was stored", C_BG == RGB(12, 8, 28) && C_INK == RGB(236, 236, 255));
+    check("theme: NEON accents, track 1 pink and the cyan secondary",
+          NEON_ACCENTS.track[0] == RGB(255, 56, 156) && NEON_ACCENTS.secondary == RGB(48, 244, 240));
+    theme_set(THEME_TAG | THEME_NEON);
 }
 
 static void test_line_dot(void)

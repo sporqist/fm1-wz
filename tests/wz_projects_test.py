@@ -14,7 +14,7 @@ from session_replica_test import project_objects
 def run(folder, lib):
     def source(label):
         d = device(folder, lib, label)
-        d.device_colour(1)
+        d.device_colour()
         d.pj_message.restype = C.c_char_p
         d.pj_fixture()
         assert d.device_recovery_checkpoint()
