@@ -110,6 +110,7 @@ static void watchdog_capture_boot(void)
 }
 #endif
 static volatile uint32_t audio_halves, audio_max_us;
+volatile uint32_t core_audio_isr_ticks;                 /* this ISR's TIMER4 ticks since power-on (wifi/wz_wifi.c tx_cost) */
 static volatile uint32_t t5_nested_ticks;              /* TIMER4 ticks TIMER5 spent nested in this ISR (main.c, upstream 1.0) */
 #define SCOPE_N 512u
 #if FELUCCA_HEADPHONE_AUDIO
@@ -294,6 +295,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             felucca_dbg.max_us = us;
         felucca_dbg.cpu_q8 = song.cpu_q8;
     }
+    core_audio_isr_ticks += fm1_ticks() - t0;
     felucca_dbg.in_audio = 0;
 }
 extern void isr_alnk0(void);

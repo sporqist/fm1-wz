@@ -2,7 +2,7 @@
 
 The BLE build (`FELUCCA_BLE=1 BLE_MEASURE=1 ./build.sh`) measured step by step against the app slot
 (`APP_SLOT` = 581564 B). The goal (spec 2026-10-08, amendment 5): image ≤ APP_SLOT − 32768 = **548796 B** (aim:
-64 KB free), the pool with ≥ 8 KB headroom, `.data + .bss` ≤ 96 KB. `BLE_MEASURE=1` links against
+64 KB free), the pool with ≥ 8 KB headroom (2 KiB since 2026-12-08, see below), `.data + .bss` ≤ 96 KB. `BLE_MEASURE=1` links against
 `build/app_ble_measure.ld` (XIP and POOL widened) so an image that does not fit yet can be measured; it never makes
 a package.
 
@@ -98,6 +98,8 @@ the goal.
 | the core's `.data + .bss` (as drum-v0.14.0) | RAM | 51048 |
 | the libraries' and the BLE unit's `.data + .bss` | RAM | 11980 |
 | **`.data + .bss`** | of 98304 | **63028** (35276 spare) |
+
+**Pool reserve, 2026-12-08 (user decision).** The 1.x line keeps 2 KiB of the pool spare instead of 8 KiB (`POOL_RESERVE` in `tools/build.py`, also read by `wz_space.py` and `wz_layout.py`). 1.x is feature-frozen and growth goes into the new firmware. The first user is the headphone SBC queue (8 KiB instead of 2 KiB, [headphone-queues.md](../experiments/headphone-queues.md)). The figures below are as measured then, against 8 KiB.
 
 The heap's 26 KB is the largest round size that keeps the pool's 8 KB headroom (27296 B would leave exactly 8192).
 `.bss` had more room (35276 B) but would leave the core's RAM with none; `.pool` keeps both checks with room. The

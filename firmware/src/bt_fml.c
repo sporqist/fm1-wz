@@ -187,6 +187,14 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
 {
 #if FELUCCA_HEADPHONE_AUDIO
 #if WZ_WIFI_SESSION
+    /* Every frame here came sealed from the bonded partner, so any of them
+     * shows it is there. A host whose transmit queue is full of replica and
+     * file replies (they go out from its receive handler, first) can starve
+     * its PONG, TIME and STATE for more than FML_PEER_TICKS while it answers
+     * every query. Counting only those, the guest called the link lost,
+     * left the session (ws_editor_frame), put its own kit back and went on
+     * following the clock with it, its PLAY and STOP no longer requests. */
+    if (len && bt_fml.seen && (int32_t)(t - bt_fml.seen_at) > 0) bt_fml.seen_at = t;
     if (len && (p[0] == WZ_SOUND_REQ || p[0] == WZ_SOUND_LIST)) {
         wz_sound_rx(p, len);
         return;
@@ -215,6 +223,7 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         link_receive(p);
     if (len == 11 && p[0] == 'Q' && ctl.sent && p[10] == ctl.serial) {
         ctl.sent = 0;
+        if (ctl.target && !ctl.play) ui_message(ctl.target == 1 ? "PLAY: HOST STARTS" : "STOP: HOST STOPS");
         if (ctl.turn || ctl.play) bt_fml.next_ping = fm1_ticks();
     }
     if (len && (p[0] == WS_FILE_GET || p[0] == WS_FILE_DATA)) {
@@ -224,7 +233,8 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
     if (len && p[0] >= RP_QUERY && p[0] <= RP_LAST) {
         /* A reply can fill the only available ATT slot. Send any due clock
          * or shared start first, even when the guest polls before our frame. */
-        if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER && (bt_fml.announce || bt_fo.len) &&
+        if (ws.mode == WS_SHARE && bt_fml.role == FML_LEADER &&
+            (bt_fml.announce || bt_fo.len || bt_fml.pong_due || fml_due(fm1_ticks(), bt_fml.next_state)) &&
             (p[0] == RP_QUERY || p[0] == RP_GET))
             bt_fml_frame();
         if (!ws_file_active() || p[0] == RP_NOTE) replica_rx(p, len);
@@ -349,8 +359,19 @@ static void bt_fml_frame(void)
         bt_fo.len = 0;
         return;
     }
-    if (bt_fo.len && fm1_ms - bt_fo.ms > 50u)
+    if (bt_fo.len && fm1_ms - bt_fo.ms > 50u) {
+#if FELUCCA_HEADPHONE_AUDIO
+        /* A request's ping refused all along: the next one at once, not in 100..150 ms. */
+        if (bt_fo.b[0] == 'P' && bt_fo.len >= 10 && ctl.sent) bt_fml.next_ping = fm1_ticks();
+#endif
         bt_fo.len = 0;
+    }
+#if FELUCCA_HEADPHONE_AUDIO
+    if (ctl.lost) {
+        ctl.lost = 0;
+        ui_message("HOST DID NOT ANSWER");
+    }
+#endif
     for (;;) {
         if (!bt_fo.len) {
             fm1_irq_off();

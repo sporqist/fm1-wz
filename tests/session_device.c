@@ -16,27 +16,52 @@ int ble_midi_send(const uint8_t *m, uint32_t n)
     return 0;
 }
 uint32_t ble_midi_room(void) { return 0; }
-static unsigned length;
+/* The radio's transmit queue: one frame by default (the test takes it each pass). device_txq(n) gives it n frames,
+ * as the Wi-Fi edition's ring (wz_wifi.c TXQ - 1 = 3); a test that stops taking frames then models an air that
+ * stays busy, and every send beyond the queue is refused, as on hardware. */
+enum { OUT_MAX = 4 };
+static unsigned out_head, out_count, out_cap = 1;
 #if WZ_WIFI_SESSION
-static uint8_t outgoing[200];
-int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
+static uint8_t outgoing[OUT_MAX][200];
+#else
+static uint8_t outgoing[OUT_MAX][20];
+#endif
+static uint8_t out_len[OUT_MAX];
+void device_txq(unsigned n) { out_cap = n < 1 ? 1 : n > OUT_MAX ? OUT_MAX : n; }
+/* A radio whose transmit queue is full refuses the send (wz_wifi.c tx_full; hardware: tens of thousands of
+ * refusals during a project transfer). device_refuse(n): refuse about n sends in 100 more, by a fixed sequence. */
+static unsigned refuse_pct, refuse_seed = 1, refused;
+void device_refuse(unsigned pct) { refuse_pct = pct; }
+unsigned device_refused(void) { return refused; }
+static int out_put(const uint8_t *a, unsigned an, const uint8_t *b, unsigned bn)
 {
-    if (length || !size || size > 192) return 0;
-    memcpy(outgoing, header, 8);
-    memcpy(outgoing + 8, data, size);
-    length = size + 8;
+    if (an + bn > sizeof outgoing[0]) return 0;
+    if (out_count >= out_cap) {
+        ++refused;
+        return 0;
+    }
+    if (refuse_pct) {
+        refuse_seed = refuse_seed * 1103515245u + 12345u;
+        if ((refuse_seed >> 16) % 100u < refuse_pct) {
+            ++refused;
+            return 0;
+        }
+    }
+    unsigned at = (out_head + out_count++) % OUT_MAX;
+    memcpy(outgoing[at], a, an);
+    if (bn) memcpy(outgoing[at] + an, b, bn);
+    out_len[at] = (uint8_t)(an + bn);
     return 1;
 }
-#else
-static uint8_t outgoing[20];
+#if WZ_WIFI_SESSION
+int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned size)
+{
+    return size && size <= 192 && out_put(header, 8, data, size);
+}
 #endif
 int ble_fml_send(const uint8_t *p, uint32_t n)
 {
-    if (length || n > sizeof outgoing)
-        return 0;
-    memcpy(outgoing, p, n);
-    length = n;
-    return 1;
+    return out_put(p, n, 0, 0);
 }
 #include "../firmware/src/bt_set.c"
 #include "../firmware/src/smc.c"
@@ -103,7 +128,7 @@ void device_link(int up)
     bt_fml.seen = up;
     bt_fml.seen_at = fm1_ticks();
     if (!up)
-        length = 0;
+        out_count = 0;
 }
 void device_init(int follower, const uint8_t *saved)
 {
@@ -171,9 +196,11 @@ void device_open_session_row(void)
 #endif
 int device_take(uint8_t *out)
 {
-    unsigned n = length;
-    memcpy(out, outgoing, n);
-    length = 0;
+    if (!out_count) return 0;
+    unsigned n = out_len[out_head];
+    memcpy(out, outgoing[out_head], n);
+    out_head = (out_head + 1u) % OUT_MAX;
+    --out_count;
     return n;
 }
 void device_rx(const uint8_t *p, unsigned n) { bt_fml_rx(p, n, fm1_ticks()); }

@@ -758,6 +758,130 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
     ed.hush_ms = now;
 }
 /* main.c: every main-loop pass before ota_service(), and in its 15 ms wait. FELUCCA_BLE: the BT stack's slice first */
+#if WZ_LINK_DIAG
+/* WZ_LINK_DIAG=1 (a Wi-Fi diagnostics build): the raw link's diagnostics query, in the update protocol's framing
+ * with command 0x12, next to its handshake 0x11 (ota.c): F0 pack7(00 59 12 len24 [01 filter32] chk) F7, answered in
+ * the same framing and command with wz_link_diag()'s body (wz_link_diag.c, tools/linkdiag.py). Taken before
+ * ed_ota_frame() would read it as update traffic, so the editor stays awake. */
+#include "wifi/wz_wifi.h"
+#include "ble/headphone_audio.h"
+#include "ble/headphone_radio.h"
+#ifndef HP_EXTRA_START
+#define HP_EXTRA_START 0
+#endif
+#include "remote_panel.c"          /* command 0x13: the remote panel (injected input, screen text) */
+static uint8_t ed_diag[7 + 880] __attribute__((section(".pool"))), ed_diag_wire[2 + 1016] __attribute__((section(".pool")));
+/* After the link's body, the headphone stream's counters, the console's `phones stats`
+ * (docs/experiments/headphone-queues.md): 'H', the length, then little-endian u32s: now (ms), the HP_COUNT
+ * hp_audio_stats() values (hz frame_b pcm_f sbc_b pcm_max sbc_max drops full early source age_ms pull_ms
+ * pull_max_ms gap_ms encode_us prev_drops prev_full prev_pull_ms), radio_ms, starts, dma_late, dma_gap_us
+ * (since the previous query: it resets, as the console's does), mix_us (since boot), mix_q_us (the longest
+ * render since the previous query; resets), cpu_q8 (render load, 256 = a whole half), halves, packets, active,
+ * the ACL RSSI (-127: none), extra_start, then the appended hp_audio_stats() values (bitpool bitpool_min
+ * low_frames shed shed_events drop_events queue_ms queue_max_ms), the BR/EDR power level (HP_BT_TX_LEVEL), then
+ * the state label (16 bytes, NUL padded). Older readers take the words they know and the label at the end. */
+enum { ED_PHONES_N = 1 + HP_COUNT + 13 };
+_Static_assert(4u * ED_PHONES_N + 16u <= 255u, "one-byte section length");
+static uint32_t ed_diag_phones(uint8_t *o)
+{
+    unsigned v[HP_COUNT];
+    uint32_t w[ED_PHONES_N], n = 0, i;
+    const char *label = headphone_radio_label();
+    hp_audio_stats(v);
+    w[n++] = fm1_ms;
+    for (i = 0; i < HP_WIRE_OLD; i++)
+        w[n++] = v[i];
+    w[n++] = hp_radio_peak();
+    w[n++] = hp_starts();
+    w[n++] = felucca_dbg.late;
+    w[n++] = audio_gap_max / FM1_TICKS_PER_US;
+    audio_gap_max = 0;
+    w[n++] = felucca_dbg.max_us;
+    w[n++] = audio_max_us;
+    audio_max_us = 0;
+    w[n++] = song.cpu_q8;
+    w[n++] = felucca_dbg.halves;
+    w[n++] = headphone_audio_packets();
+    w[n++] = headphone_audio_active();
+    w[n++] = (uint32_t)headphone_radio_rssi();
+    w[n++] = HP_EXTRA_START;
+    for (i = HP_WIRE_OLD; i < HP_COUNT; i++)
+        w[n++] = v[i];
+    w[n++] = HP_BT_TX_LEVEL;
+    o[0] = 'H';
+    o[1] = (uint8_t)(4u * ED_PHONES_N + 16u);
+    for (i = 0; i < 4u * ED_PHONES_N; i++)
+        o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
+    for (i = 0; i < 16u; i++)
+        o[2 + 4u * ED_PHONES_N + i] = 0;
+    for (i = 0; label && i < 15u && label[i]; i++)
+        o[2 + 4u * ED_PHONES_N + i] = (uint8_t)label[i];
+    return 2u + 4u * ED_PHONES_N + 16u;
+}
+/* Then why the unit last restarted ('R', 52 bytes, little-endian u32s): the P33 reset source found at this boot (bit 0
+ * power-on, 2 watchdog, 6 soft), RST_SRC (bit 5 soft), the boot count, the main loop's breadcrumbs as the reset left
+ * them (stage, page, home, UI frames: felucca_dbg prev_*), and the watchdog record (audio.c wz_wdt: the boot that
+ * captured it, the radio step it was in, the BT task, the interrupted PC and its UI frame; 0 when none). */
+enum { ED_RESET_N = 13 };
+static uint32_t ed_diag_reset(uint8_t *o)
+{
+    uint32_t w[ED_RESET_N] = {felucca_dbg.prev_rst, fm1_boot.rst_src, felucca_dbg.boots, felucca_dbg.prev_stage,
+                              felucca_dbg.prev_page, felucca_dbg.prev_home, felucca_dbg.prev_frames};
+    uint32_t i;
+#if defined(__PI32V2__) && FELUCCA_BLE
+    w[7] = wz_wdt.boot;
+    w[8] = wz_wdt.saved_op;
+    w[9] = wz_wdt.saved_task;
+    w[10] = wz_wdt.saved_pc;
+    w[11] = wz_wdt.saved_frame;
+#endif
+    w[12] = fm1_boot.wdt_con;
+    o[0] = 'R';
+    o[1] = (uint8_t)(4u * ED_RESET_N);
+    for (i = 0; i < 4u * ED_RESET_N; i++)
+        o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
+    return 2u + 4u * ED_RESET_N;
+}
+static int ed_link_diag(const uint8_t *p, uint32_t n)
+{
+    uint8_t q[16];
+    uint32_t d, i, s = 0;
+    if (n < 8u || n > 20u || !ed_ota_frame(p, n))
+        return 0;
+    d = ota_unpack7(p, n, q, sizeof q);
+    if (d < 7u || d > sizeof q || q[1] != 0x59u || (q[2] != 0x12u && q[2] != 0x13u) || ota_rd24(q + 3) + 7u != d)
+        return 0;
+    for (i = 6; i + 1u < d; i++)
+        s += q[i];
+    if ((uint8_t)~s != q[d - 1u])
+        return 0;
+    ota_frame_done();                      /* decoded: the slot is free while the reply goes out */
+    if (q[2] == 0x13u) {
+        const char *ack = rp_cmd(q + 6, d - 7u);
+        n = rp_reply(ed_diag + 6, RP_BODY, ack);
+    } else {
+        n = wz_link_diag(ed_diag + 6, sizeof ed_diag - 7u, q + 6, d - 7u);
+        if (n && n + 2u + 4u * ED_PHONES_N + 16u <= sizeof ed_diag - 7u)
+            n += ed_diag_phones(ed_diag + 6 + n);
+        if (n && n + 2u + 4u * ED_RESET_N <= sizeof ed_diag - 7u)
+            n += ed_diag_reset(ed_diag + 6 + n);
+    }
+    ed_diag[0] = 0;
+    ed_diag[1] = 0x59;
+    ed_diag[2] = q[2];
+    ed_diag[3] = (uint8_t)n;
+    ed_diag[4] = (uint8_t)(n >> 8);
+    ed_diag[5] = 0;
+    for (i = 0, s = 0; i < n; i++)
+        s += ed_diag[6 + i];
+    ed_diag[6 + n] = (uint8_t)~s;
+    ed_diag_wire[0] = 0xF0;
+    i = 1u + ota_pack7(ed_diag, 7u + n, ed_diag_wire + 1);
+    ed_diag_wire[i++] = 0xF7;
+    ota_wire_send(ed_diag_wire, i);
+    return 1;
+}
+#endif
 static void ed_service(void)
 {
     const uint8_t *p;
@@ -769,11 +893,19 @@ static void ed_service(void)
     if (ed.hush && now - ed.call_ms > ED_STALL_MS)
         ed.hush_ms = now;                  /* the main loop was held (an update session): silent from now */
     ed.call_ms = now;
+#if WZ_LINK_DIAG
+    rp_service();                          /* the remote panel: its taps end on time */
+#endif
     if (ed.hush && now - ed.hush_ms >= ED_SILENCE_MS)
         ed.hush = 0;
     if (usb.ota_req)
         ed_hush(now);                      /* the upgrade command (main.c takes it after this) */
     if (ota_frame_get(&p, &n)) {
+#if WZ_LINK_DIAG
+        if (ed_link_diag(p, n))
+            ;                              /* the link diagnostics query: answered, freed */
+        else
+#endif
         if (p[0] != ED_H0) {
             if (ed_ota_frame(p, n))
                 ed_hush(now);              /* update traffic: left for ota_take() */

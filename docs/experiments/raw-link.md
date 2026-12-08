@@ -10,7 +10,7 @@ Every frame is a data frame with To DS and From DS clear. Address 1 holds the re
 | --- | --- | --- | --- |
 | 0, 4 | Pairing partner | Ping, or a [`wz_sas.c`](../../firmware/src/wifi/wz_sas.c) message | Clear. The exchange authenticates itself |
 | 5 ANNOUNCE | Pairing host → broadcast | `WZ2P-<name>` | Clear |
-| 6 HELLO1 | Guest → broadcast | Tag (4), Nj (16) | Tag only |
+| 6 HELLO1 | Either unit, not linked → broadcast | Tag (4), Nj (16), claim (1; none: a firm JOIN) | Tag only |
 | 7 HELLO2 | Host → guest | Nh (16), host confirmation (8) | HMAC from the bond |
 | 8 HELLO3 | Guest → host | Guest confirmation (8) | HMAC from the bond |
 | 9 SEALED | Session partner | PN (4), sealed type and payload, MIC (8) | AES-CCM |
@@ -62,7 +62,7 @@ Both backends also need:
 - **Reception.** Do the STA filter and own-address registers deliver unicast data with a wildcard BSSID, and broadcast data, while unassociated? Does the MAC acknowledge them?
 - **Coexistence.** Delivery rate, retries and A2DP underruns with both headsets streaming.
 - **CPU time.** Software CCM expands the AES key for every block. A 20-byte payload takes 8 block encryptions and a 192-byte file reply 30. The WL82 time is unmeasured.
-- **Oversized frames.** A frame over the 1,024-byte RX buffer makes `fm1_wifi_rx` return −1 without draining it. That behaviour is inherited from the WPA2 path. Check whether a long broadcast frame from another network stalls reception.
+- **Oversized frames.** A frame longer than the RX buffer makes `fm1_wifi_rx` return −1 without fetching it, so it stays at the head of the MAC's queue and every later read fails the same way. The STA filter passes other networks' group frames, so the raw link's buffer now holds 2,400 bytes: any non-HT MPDU (2,346 bytes) with its RXWI, for 1,368 bytes of static RAM. The IP build keeps 1,024. Whether the MAC really keeps the frame, and how often such frames arrive, the diagnostics build shows as RX errors with the length word.
 
 ## Size
 
@@ -83,10 +83,30 @@ From `rawlink.py`. Each simulated millisecond, every radio services once and rec
 
 | Transport | Join | Join frames | Join bytes | 20-byte FM-Link MPDU | Airtime with ACK | Rejoin after outage | Guest restart |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Raw link | 3 ms | 5 | 203 | 58 B | 1,002 µs | 103 ms | 3 ms |
+| Raw link | 3 ms | 5 | 203 | 58 B | 1,002 µs | 104 ms | 3 ms |
 | WPA2 and UDP | 55 ms | 11 | 1,007 | 97 B | 1,314 µs | 55 ms | 100 ms |
 
 Per-frame overhead falls from 77 to 38 bytes before the FCS. Raw uses 24 bytes of header, the sealed type, a 4-byte PN, the payload type and an 8-byte MIC. WPA2 and UDP used 24 bytes of header, 8 of CCMP header, 8 of LLC/SNAP, 20 of IPv4, 8 of UDP, the type and an 8-byte MIC. A 20-byte FM-Link frame takes 312 µs less airtime, 24%. Joining needs no beacon wait, authentication, association or 4-way handshake. HELLO1 repeats every 102 ms, the old beacon interval, so a rejoin after an outage waits up to one interval once the 3.5 s link timeout has passed. The WPA2 guest was already listening for beacons. A restarted guest relinks while the host keeps its session, because the host installs new keys only after HELLO3.
+
+## Relinking a bonded pair
+
+Each unit restores the session role saved with its own session (JOIN AT BOOT, SESSION > RECONNECT). The two saved roles can disagree. On hardware (2026-12-08) both units restarted, came up as HOST and waited for minutes: a HOST sent nothing until a guest's HELLO1 arrived, so neither unit ever transmitted. Two JOINs would have helloed with nobody answering.
+
+So every unit that is not linked broadcasts HELLO1 every 102 ms, and the hello carries a claim byte: the panel's role (1 JOIN, 2 HOST), plus 4 when that role is the one saved with the session rather than a default. Both units apply the same rule to the two claims, so exactly one answers (`wz_link.c` `answers`):
+
+- a HOST answers a JOIN, and a JOIN never answers a HOST;
+- of two equal claims, the one saved with the session keeps it: a saved HOST answers, a default HOST does not; a default JOIN answers a saved JOIN;
+- of two equally firm equal claims, the unit with the lower address answers.
+
+The unit that answered hosts the link. When that is not the role its panel claimed, `wz_wifi_link_role()` reports the settled role, the link keeps it until the panel has taken it, and the panel takes it as HOST or JOIN would (`bt_page.c` `bt_session_adopt`): the clock role, the saved role, a pending share for the host or the join offer for the guest. The saved role is then firm for the next relink. A firm JOIN sends the 21-byte HELLO1 without the claim byte, as before, so a host on older firmware still answers it; a 21-byte HELLO1 counts as a firm JOIN. `tests/wifi/relink.py` restarts a paired, synced pair from flash with real panels and radios: both JOIN AT BOOT, either unit 4 s first, RECONNECT on both at once or while the partner waits, LEAVE and RECONNECT, 30 % frame loss, and saved roles that disagree (both HOST, one without a saved role, both JOIN). Each links within 0.7 s of the later unit starting and syncs the project within 3.4 s. With `RELINK_LEGACY=1` against the previous firmware, the disagreeing roles never link.
+
+**How often a waiting unit transmits.** A unit that is not linked sends HELLO1 every 102 ms for 10 s after it starts waiting (a new role, a new bond or a lost link), then every 1,020 ms, so a unit left waiting next to a headphone stream does not use the air and the coexistence controller ten times a second for ever. The partner answers a HELLO1 at once, so a relink after a long wait takes at most about a second. HELLO3 retries keep 102 ms. The 5 s fresh-nonce restart no longer cuts off a hello the unit has just answered (with the slower pace it could land between HELLO2 and HELLO3). Measured in `tests/wifi/relink.py`: 91 HELLO1 in the first 10 s, 118 in the next 110 s, and a partner switched on after two minutes links 30 ms after its AUTOSTART. Guided pairing's ANNOUNCE keeps 102 ms: it runs only while a host is visible on the pairing page.
+
+## Coexistence table
+
+The open Wi-Fi start (`fm1_wifi_up`) writes the coexistence controller's words that JieLi's `wlc_main` writes for table 0, captured in `fm1_wifi_wlc.h`. Table 0 is the library default: `coexistence_index` is initialised to 0 in `cpu.a` `wlc.c.o` (its bitcode, read with clang: `@coexistence_index = internal global i8 0`), and `wlc_main` applies `prio_init_table[coexistence_index]`, `weight_init_table[...]` and `cca_busy_en_table[...]`. The SDK selects other tables only from application code. `include_lib/driver/cpu/wl82/asm/rf_coexistence_config.h` lists them: 0 balanced mode 1 (Wi-Fi up, before EDR pairing), 5 balanced mode 3 (EDR connected, mostly sending), 6 balanced mode 4 (EDR mostly receiving), 7 balanced mode 5 (while the device pages and reconnects over EDR). The SDK's Wi-Fi + A2DP source application `apps/wifi_story_machine` calls `switch_rf_coexistence_config_table(5)` in `bt_ble/bt_decode.c` when the emitter's SBC encoder opens ("audio bt emitter server open"), 6 when it plays as a sink, 7 before it pages a device and 0 when that ends.
+
+The FM-1 is an A2DP source. `wz_wifi_coex` (ble.c, each pass) now calls the linked `switch_rf_coexistence_config_table` with 5 while the headphone encoder runs (`headphone_audio_active`, set by `a2dp_sbc_encoder_init`, the same event) and 0 otherwise, only on a change and only once the Wi-Fi side is up: with both RF paths on it writes that table's words at once, and `fm1_wifi_up` itself writes table 0's. Table 7 while the headset pages is not taken over: the FM-1 does not know the vendor stack's paging state as the story machine does. Whether table 5 removes the dropouts heard in the Pixel Buds while Wi-Fi announces or relinks needs listening on the pair.
 
 ## Simulated checks
 
@@ -110,6 +130,53 @@ WZ_WIFI_DEFS=-DWZ_LINK_HW_CCMP=1 python3 tests/wifi/guided.py # the MAC backend,
 - **Nonce reuse.** The guest's generator repeats Nj across two sessions. The host's fresh Nh gives new keys. The same PN and plaintext seal differently, and the old traffic does not open.
 
 `pair.py`, `guided.py`, `save.py` and `wz_bulk.py` pass unchanged at the session-service layer on all three builds: raw software, raw MAC CCMP and `WZ_WIFI_IP=1`. Their harnesses now install the simulated HMAC and pass `WZ_WIFI_DEFS`. `guided.py`'s byte-offset tamper cases hold because pairing messages keep their type bytes at the end of the frame. `rawlink.py` and `guided.py` also passed under `WZ_SAN="-fsanitize=address,undefined -fno-sanitize-recover=all"`.
+
+## Transmit path
+
+Two units in a live session (diagnostics build, 2026-12-08) showed on the host 8,603 unicast sends, 3,845 TX DMA errors, 537 stale done bits and DMA waits up to 10,691 us; the guest received 2,749 frames and failed to open 264. The cause was in `fm1_wifi_tx`. It started the TX DMA without asking whether the MAC's packet buffer had room, so a transfer stalled for as long as the air was busy, and it gave up after 10 ms while the DMA stayed armed. The link built the next frame in the same single buffer, sealing it in place. When the MAC finally took the old transfer it read a half-rewritten frame, which fails its MIC at the receiver. The 537 stale done bits are such transfers completing after they were given up. Each send could also hold the main loop for 10 ms.
+
+The vendor driver (`wl_usb_to_sdio.c` `usb_submit_urb`, `wl_sdio.c` `wl30_mmc_io_rw_extended`, read from the SDK's bitcode) does it differently. It copies each frame into its own staging buffer. Before every transfer it reads TXRXQ_PCNT, TXRXQ_STA and PBF_DBG and yields until the frame's queue has room. Only then does it start the DMA and poll the done bit with no timeout. RX and TX run under separate mutexes, so the two DMAs overlap. `fm1_wifi.h` now has `fm1_wifi_tx_room`, `fm1_wifi_tx_start`, `fm1_wifi_tx_done` and `fm1_wifi_tx_abort` with those checks.
+
+`wz_wifi.c` keeps four TX buffers in a ring. `frame()` always returns one that is neither queued nor owned by the DMA. `transmit()` queues a frame and returns. `tx_pump()` starts the oldest frame only when no transfer is open and the MAC has room, and frees a buffer only after its done bit. A full queue (three frames) refuses a send and counts it. A transfer still open after 100 ms is abandoned and counted. Every service pass also drains TX_STA_FIFO. One call costs at most three starts, each followed by at most 40 us of done-bit polling, plus a few register reads. Before the change the cost was up to 10 ms for each send.
+
+The diagnostics section `X` grows to 17 words: frames queued and refused, transfers started, completed and abandoned, frames that waited for MAC room, the deepest queue, the longest main-loop time per call, and the MAC queue registers at the last wait. `tests/wifi/txpath.py` holds every transfer in a stand-in MAC (`fake_mac.h`) and checks that no buffer changes after hand-off, that no transfer starts while another is open or the packet buffer is full, and that accepted payloads arrive once and in order.
+
+## Diagnostics build
+
+The first run on two units (1.2.0, LLVM build) listed the host on the guest, so broadcast announcements arrived. The guest then showed CONNECTING / KEYS for 8 s and TIMED OUT. No individually addressed clear frame got through in at least one direction. A diagnostics build reports what each unit sends, receives and refuses, without changing the link:
+
+```sh
+WZ_LINK_DIAG=1 make wifi      # -DWZ_LINK_DIAG=1 for felucca.c and wz_wifi.c; package identity and USB descriptors unchanged
+```
+
+**Query.** The update protocol's framing ([`ota.c`](../../firmware/src/ota.c)) with command 0x12, next to its 0x11 handshake: `F0 pack7(00 59 12 len24 body chk) F7`, where `chk` is the inverted low byte of the body's sum. The plain query is `F0 00 32 49 00 00 00 40 7F F7`. A body of `01` and a little-endian 32-bit value also writes that value to the RX filter (0x1400), at once and after every role change, until power-off. A value of 0 restores the link's own filter. [`editor.c`](../../firmware/src/editor.c) answers before it would treat the frame as update traffic, so the web editor stays awake. The answer has the same framing and command. Its 604-byte body is laid out in [`wz_link_diag.c`](../../firmware/src/wifi/wz_link_diag.c). It holds:
+
+- role, pairing, link and SAS state, our address and the partner's;
+- readbacks of MAC_SYS_CTRL, MAC_ADDR_DW0/1, MAC_BSSID_DW0/1, MAX_LEN_CFG, RX_FILTR_CFG, AUTO_RSP_CFG, TX_RTY_CFG, the RF path enable and the channel register;
+- the MAC's clear-on-read RX_STA_CNT0–2 and TX_STA_CNT0–1, summed since power-on, and the TX status FIFO (entries, success, ACK required);
+- per service pass: frames taken, RX DMA errors with the last length word, passes that left a frame waiting, and the largest burst;
+- each refusal reason of `receive()` (not data, frame-control flags, BSSID, group sender, own address, unicast to another address), broadcast and to-us counts, pairing frames dropped for role or partner, failed unseals;
+- received and sent frames by body type, sent broadcast and unicast-with-ACK, TX DMA errors;
+- the last 8 received frames addressed to us or carrying the wildcard BSSID: time, length, RSSI, RXWI WCID and the first 28 bytes;
+- a tagged section `X`: transfers that found the TX DMA's done bit already set, transfers started less than 2 ms after the previous one, the shortest and longest TX DMA wait, the longest gap between service passes since the last query, and the RX DMA's frame-waiting bit;
+- a tagged section `H` from `editor.c`: the headphone stream's `phones stats` ([headphone queues](headphone-queues.md)), the render's longest time since the last query and its load, DAC halves, pulled packets, the ACL RSSI and the state label. Flags bit 32 means Bluetooth is started; bit 64 means the Wi-Fi side has been switched on since power-on. Nothing switches it off again.
+
+The script prints the headphone rows with per-second deltas and a hint. **SINK/RADIO** means the headset stopped pulling (`pull_ms`, `full`). **CPU** means the render missed its half (`dma_late`, over 85 % of the 5.8 ms budget) or the encoder service came late (`gap_ms`, `drops` while the sink pulls). **COEX** means the Wi-Fi side is on while streaming.
+
+The counters cost a few increments per frame in the main loop. Registers are read only when a query arrives and only while the link owns the MAC. Reading TX_STA_FIFO once a second drains it, which the release never does.
+
+**Remote panel.** The same build also takes keys and knob turns and answers with the screen as text (command 0x13): [`remote-panel.md`](remote-panel.md), [`tools/fm1_remote.py`](../../tools/fm1_remote.py).
+
+**Host script.** [`tools/linkdiag.py`](../../tools/linkdiag.py) polls every port named Hortator or WZ FM-1 once a second. It prints the units side by side with per-second rates and logs every answer as JSON lines. It uses python-rtmidi when installed, else winmm through ctypes. Run `python tools/linkdiag.py --list` to see the ports, `--ports "Hortator 0" "2 - Hortator 1"` to choose them, and `--filter 0x17F93` / `--filter 0x17F9F` / `--filter default` for the RX filter. [`tests/wifi/linkdiag_test.py`](../../tests/wifi/linkdiag_test.py) checks the framing and the counters on the simulated air.
+
+**Candidate causes, most likely first.** All are read from the code and Linux rt2800; none is measured yet. On the second run the host also showed CONNECTING / KEYS. The guest's unicast ping therefore reached the host, and the host's replies never made the guest connected. The host then timed out instead of reporting LOST, so its pings kept arriving with a one-byte payload. The MPDU length therefore excludes the FCS.
+
+1. **Receive starvation on the guest.** The radio took one frame per main-loop pass. Each pass also gives the Bluetooth tasks up to 5 ms. The STA filter keeps every beacon and group frame from other networks on channel 6, and the guest also receives the host's announcement every 102 ms. When the MAC's RX FIFO is full, new frames are lost, including a 400 ms unicast ping. Fixed: up to 8 frames a pass. The diagnostics show passes that left a frame waiting, the longest pass gap and the MAC's RX FIFO overflows. `--filter 0x17F9F` also drops other BSSIDs in the MAC, since the link's frames carry the wildcard BSSID that the BSSID register holds. Whether the MAC matches an all-ones BSSID is unmeasured, so the default filter is unchanged.
+2. **A long frame wedges reception.** A group frame over 1,024 bytes from another network stops every later read on that unit. Fixed: the buffer holds 2,400 bytes. The diagnostics show the wedge as RX errors with the same length word at every pass.
+3. **The guest's own-address match.** If one unit's MAC drops unicast to its address, that unit fails only as guest. Swap the roles. Compare `to us` with the partner's `TX ucast`, and the address register with the link's address. `--filter 0x17F93` keeps unicast to any address and leaves the check to `receive()`. Use it only with the fixed build.
+4. **The host's transmit path.** Only the host sends two frames back to back: an announcement, then a ping. `fm1_wifi_tx` waits for the done bit. If that bit is still set from the last transfer, it returns while the DMA still reads the shared buffer, and the next frame overwrites it. The release never drains the TX status FIFO. Section `X` counts stale done bits, back-to-back sends and the shortest DMA wait. The TX status FIFO and TX_STA_CNT show ACK failures.
+5. **The unicast TXWI.** Word 0 is the SDK's 0xB0, which sets AMPDU (bit 4) and MPDU density 5 on a CCK frame at unkeyed WCID 8. Both directions use it, so it cannot explain the asymmetry alone.
+6. **Coexistence.** Classic Bluetooth holds the shared radio. It should lower delivery but not stop it. Run once with the headsets off.
 
 ## Risks
 

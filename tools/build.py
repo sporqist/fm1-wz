@@ -46,6 +46,8 @@ DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
 SDK_MOUNT = None                    # BLE builds: the JieLi BT SDK (tools/ble_libs.py), mounted read-only at /sdk
 CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
 BLE_RAM_MAX = 94160                 # the Bluetooth build's .data + .bss at most (web editor spec 2026-10-31, Numbers)
+POOL_RESERVE = 2048                 # pool kept spare: 8 KiB until 2026-12-08, then 2 KiB for the frozen 1.x line
+                                    # (user decision: the headphone SBC queue; growth goes to the new firmware)
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
 # SDK files of AC79NN_SDK_V1.2.1_2023-12-13 (the tested version)
@@ -460,9 +462,11 @@ def check(img, syms, dis, rt, ble=False, measure=False):
                                                   (" (BLE_MEASURE: measuring only)" if measure else ""))
         else:
             notes.append(f"BLE RAM gate: .data+.bss {bss} B <= {BLE_RAM_MAX} B ({BLE_RAM_MAX - bss} B left)")
-    if 0x54000 - pool < 8192:                     # keep >= 8 KiB of the pool spare
-        (notes if measure else errors).append(f"pool headroom {0x54000 - pool} B < 8192 B" +
+    if 0x54000 - pool < POOL_RESERVE:             # keep POOL_RESERVE of the pool spare
+        (notes if measure else errors).append(f"pool headroom {0x54000 - pool} B < {POOL_RESERVE} B" +
                                               (" (BLE_MEASURE: measuring only)" if measure else ""))
+    else:
+        notes.append(f"pool headroom {0x54000 - pool} B >= {POOL_RESERVE} B ({0x54000 - pool - POOL_RESERVE} B left)")
     return errors, notes
 
 

@@ -61,6 +61,7 @@ static void wz_list(const char *title, const char *status, const char *const *ro
 {
     /* sel >= count means no highlight (the pairing page passes 99): scroll only to a real row. */
     unsigned top = sel < count && sel >= WL_VIS ? sel - (WL_VIS - 1u) : 0;
+    RP_LIST("LIST", title, status, rows, values, count, sel, hint, top, WL_VIS);
     /* Hash the strings themselves. Several labels point at buffers reused
      * on the next frame. A layout change may move the background seal. */
     enum { WL_STATUS = WL_VIS, WL_KEYS, WL_PARTS };

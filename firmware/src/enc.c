@@ -38,6 +38,9 @@ static uint8_t enc_taken;                          /* bit e: enc_take read encod
 static void enc_frame(void)
 {
     uint32_t e, fr = enc_st.frames;
+#if WZ_LINK_DIAG
+    rp_input();                                    /* injected keys and turns (remote_input.c): the frame as delivered */
+#endif
     for (e = 0; e < FM1_NENC; e++) {
         const uint8_t *m = FM1_ENC[e];
         uint32_t cur = ((fm1_in.raw[m[0]] >> m[1]) & 1u) << 1 | ((fm1_in.raw[m[2]] >> m[3]) & 1u), prev, idx;

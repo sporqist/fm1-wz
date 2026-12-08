@@ -11,7 +11,7 @@
 | WZ26 before | 579,228 | 93,212 | 948 | 335,676 |
 | WZ26 after | 578,112 | 93,036 | 1,124 | 335,676 |
 
-Both builds keep their boot, loader, update-reference (65 functions), BLE RAM gate and DMA checks. The WZ26 pool still has 196 bytes before its 8 KiB reserve.
+Both builds keep their boot, loader, update-reference (65 functions), BLE RAM gate and DMA checks. The WZ26 pool still has 196 bytes before its 8 KiB reserve (2 KiB since 2026-12-08, [FIT.md](../ble/FIT.md)).
 
 ## Knockouts
 

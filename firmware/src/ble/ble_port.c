@@ -355,6 +355,14 @@ static void ble_app_core(void *arg)
     (void)arg;
     ble_stage(4);
 #if FELUCCA_HEADPHONE_AUDIO
+    /* Nothing else sets the radio's power ceilings, so the controller kept its static default, level 0 of 11:
+     * BR/EDR links (headphones), paging and inquiry all at the lowest power (btctrler RF.c `rf`, bredr_link.c
+     * clamps every link's power step to it). The SDK's user_cfg.c applies 8 for links and 6 for paging and
+     * inquiry. BLE keeps its current level (0); FM-Link's range stays as measured. */
+    {
+        extern void bt_max_pwr_set(uint8_t pwr, uint8_t pg_pwr, uint8_t iq_pwr, uint8_t ble_pwr);
+        bt_max_pwr_set(HP_BT_TX_LEVEL, 6, 6, 0);
+    }
     headphone_radio_init();
 #endif
     btstack_init();

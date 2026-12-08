@@ -71,8 +71,13 @@ def host_test(codec, sources, sanitize=False):
     subprocess.run([executable], env={**os.environ, "HEADPHONE_SBC_CAPTURE": str(OUT / "mix.sbc")}, check=True)
     queue = OUT / "headphone-queue-test"
     subprocess.run([*cc, "-I" + str(codec / "include"), "tests/wz_audio_queue.c",
-                    *sources[1:], "-o", queue], check=True)
+                    *sources[1:], "-lm", "-o", queue], check=True)
     subprocess.run([queue], check=True)
+    extra = os.environ.get("WZ_HP_EXTRA", "0")
+    if extra != "0":                     # the startup threshold the package is built with (headphone_audio.h)
+        subprocess.run([*cc, f"-DHP_EXTRA_START={int(extra)}", "-I" + str(codec / "include"),
+                        "tests/wz_audio_queue.c", *sources[1:], "-lm", "-o", queue], check=True)
+        subprocess.run([queue], check=True)
 
 
 def sdk_config():
@@ -173,8 +178,19 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     large = ["-mllvm", "-pi32v2-large-program" + ("" if open_cc else "=true")]
     if audio_profile:
         flags.append("-DFELUCCA_AUDIO_PROFILE=1")
+    if os.environ.get("WZ_HP_TXPWR"):           # BR/EDR power ceiling 0..11 (headphone_audio.h HP_BT_TX_LEVEL)
+        level = int(os.environ["WZ_HP_TXPWR"])
+        if not 0 <= level <= 11:
+            raise SystemExit("WZ_HP_TXPWR must be 0..11")
+        flags.append(f"-DHP_BT_TX_LEVEL={level}")
+    if os.environ.get("WZ_HP_SBC"):             # encoded ring bytes, a power of two (headphone_audio.c HP_SBC_BYTES)
+        flags.append(f"-DHP_SBC_BYTES={int(os.environ['WZ_HP_SBC'])}")
     commands = []
     flags.append("-DWZ_WIFI_SESSION=1")
+    if os.environ.get("WZ_LINK_DIAG") == "1":   # the raw link's USB-MIDI diagnostics (tools/linkdiag.py)
+        flags.append("-DWZ_LINK_DIAG=1")
+    if os.environ.get("WZ_HP_EXTRA", "0") != "0":   # extra startup packets (headphone_audio.h HP_EXTRA_START)
+        flags.append(f"-DHP_EXTRA_START={int(os.environ['WZ_HP_EXTRA'])}")
     dest = OUT / "wz_wifi.o"
     commands.append(("cc", *[f for f in flags if f != "-flto"], *large, "-DFM1B_WIFI_AP=1",
                      *os.environ.get("WZ_WIFI_DEFS", "").split(), "-Ifirmware/third_party/fm1_wifi",
@@ -200,7 +216,9 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         objects.append(dest)
     for src in sources:
         dest = OUT / (src.stem + ".o")
-        commands.append(("cc", "-" + codec_opt, *codec_defines(src),
+        # headphone_audio.c takes the same HP_* choices as the units that report them (editor.c diagnostics)
+        hp = [f for f in flags if f.startswith("-DHP_")] if src.name == "headphone_audio.c" else []
+        commands.append(("cc", "-" + codec_opt, *codec_defines(src), *hp,
                  "-ffunction-sections", "-fdata-sections", *large, "-I" + (codec / "include").as_posix(),
                  "-I" + newlib, "-c", src, "-o", dest))
         objects.append(dest)
@@ -222,7 +240,8 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         ASSERT(acl_rx_pool_end - _classic_dma_start <= 0x7fff, "Classic ACL buffers exceed 15-bit DMA window");
         *(.*_bulk)""")
     linker = OUT / "fit.ld"
-    for name, size in (("wz_wifi_tx_dma", 600), ("wz_wifi_rx_dma", 1036)):
+    # wz_wifi.c: TXQ = 4 transmit buffers of 24 + TX_MAX bytes (2,400 with WZ_WIFI_IP=1, the larger), the RX buffer
+    for name, size in (("wz_wifi_tx_dma", 2400), ("wz_wifi_rx_dma", 2412)):
         script += (f'\nASSERT({name} >= 0x01c08000 && {name} + {size} <= 0x01c20000, '
                    f'"{name} outside Wi-Fi DMA memory");\n')
     linker.write_text(script, encoding="utf-8", newline="\n")

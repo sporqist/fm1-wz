@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Host-only. Compare alternative startup thresholds without changing the
- * packet format or making an RF or acoustic timing claim. */
+ * packet format or making an RF or acoustic timing claim. The link replay
+ * (link()) models the controller's byte buffer and a radio of limited
+ * throughput with pull gaps; it is a queue model, not an RF model. */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -25,7 +28,8 @@ static int pull(void)
 {
     int size;
     int got = a2dp_sbc_encoder_get_data(packet, sizeof packet, &size);
-    assert(size == 119 && (got == 476 || got == 0));
+    /* Four frames per packet always; a rate-matched packet has smaller frames. */
+    assert(size <= 119 && size >= 65 && (got == 4 * size || got == 0) && (got || size == 119));
     return got;
 }
 
@@ -42,26 +46,34 @@ static void outage(int audible)
         headphone_audio_service();
         if (i == 1 || i == 3) assert(pull());
         if (i < 670 || !audible) assert(!hp_audio_stuck());
+        hp_audio_stats(v);
+        /* The queue is capped in time; the PCM ring never overflows. */
+        assert(v[HP_QUEUE_MS] <= 253 && v[HP_PCM] <= 1792);
     }
     hp_audio_stats(v);
-    assert(v[HP_PCM_MAX] == 2048 && v[HP_SBC_MAX] == 2023 && v[HP_FULL] && v[HP_DROP]);
+    /* A receiver that stops pulling costs whole packets (one splice each),
+     * never rejected taps, and the queued audio stays at most 250 ms old. */
+    assert(!v[HP_DROP] && !v[HP_DROP_EVENTS] && v[HP_PCM_MAX] <= 1792 && v[HP_SBC_MAX] <= 8192);
+    assert(v[HP_FULL] && v[HP_SHED_EVENTS] && v[HP_SHED] == v[HP_SHED_EVENTS] * 512);
+    printf("outage: qmax %u bpmin %u shed %u full %u\n", v[HP_QUEUE_MAX_MS], v[HP_BITPOOL_MIN],
+           v[HP_SHED_EVENTS], v[HP_FULL]);
+    assert(v[HP_QUEUE_MAX_MS] <= 253 && v[HP_BITPOOL_MIN] >= 26 && v[HP_BITPOOL_MIN] < 53);
     assert(v[HP_SOURCE] == (unsigned)audible && hp_audio_stuck() == (unsigned)audible);
-    assert(v[HP_GAP] == 6 && v[HP_PULL] == 4776 && v[HP_AGE] == 4770);
+    assert(v[HP_GAP] == 6 && v[HP_PULL] == 4776 && v[HP_AGE] <= 260);
     assert(v[HP_EMPTY] == 1 && v[HP_ENCODE] == 1);
-    unsigned drops = v[HP_DROP];
     if (audible) {
         now += 501;
         assert(!hp_audio_stuck()); /* stale source evidence */
         half();
+        headphone_audio_service();
         assert(hp_audio_stuck());
         assert(pull() && !hp_audio_stuck());
-        drops += 256;
     }
     assert(!a2dp_sbc_encoder_init(NULL) && !hp_audio_stuck());
     assert(!a2dp_sbc_encoder_init(cfg));
     hp_audio_stats(v);
-    assert(v[HP_LAST_DROP] == drops && v[HP_LAST_FULL] && !v[HP_DROP] && !v[HP_SOURCE]);
-    assert(v[HP_LAST_PULL] == (audible ? 5277u : 4776u));
+    assert(!v[HP_LAST_DROP] && v[HP_LAST_FULL] && !v[HP_DROP] && !v[HP_SOURCE] && !v[HP_SHED]);
+    assert(v[HP_LAST_PULL] == (audible ? 5277u : 4776u) && v[HP_BITPOOL] == 53);
 }
 
 static void quiet(void)
@@ -84,7 +96,8 @@ static void quiet(void)
         headphone_audio_service();
     }
     hp_audio_stats(v);
-    assert(v[HP_AGE] == ~0u);
+    /* Past the 32-frame stamp history the age is the queued duration. */
+    assert(v[HP_AGE] == v[HP_QUEUE_MS] + v[HP_PCM] * 1000u / 44100u && v[HP_AGE] >= 90);
     int size;
     assert(a2dp_sbc_encoder_get_data(packet, sizeof packet, &size) > 0);
     hp_audio_stats(v);
@@ -94,7 +107,7 @@ static void quiet(void)
 }
 
 enum { STEADY, JITTER, RADIO, HALVES = 1024 };
-struct run { unsigned start, late, drops, age, full, hash, delivered; };
+struct run { unsigned start, late, drops, age, full, hash, delivered, shed, bitpool_min; };
 static struct run simulate(unsigned extra, int workload)
 {
     struct run r = {.hash = 2166136261u};
@@ -115,22 +128,181 @@ static struct run simulate(unsigned extra, int workload)
         hp_audio_stats(v);
         if (!r.start && v[HP_SBC] < (1 + extra) * 476) continue;
         if (v[HP_AGE] > r.age) r.age = v[HP_AGE];
-        if (!pull()) {
+        int got = pull();
+        if (!got) {
             if (h <= HALVES) r.late++;
             continue;
         }
         if (!r.start) r.start = h;
         r.delivered += 512;
-        for (unsigned i = 0; i < 476; i++) r.hash = (r.hash ^ packet[i]) * 16777619u;
+        for (int i = 0; i < got; i++) r.hash = (r.hash ^ packet[i]) * 16777619u;
     }
     hp_audio_stats(v);
     r.drops = v[HP_DROP];
     r.full = v[HP_FULL];
+    r.shed = v[HP_SHED];
+    r.bitpool_min = v[HP_BITPOOL_MIN];
     return r;
+}
+
+#if HP_EXTRA_START
+/* The firmware's own startup threshold: no pull before 1 + HP_EXTRA_START
+ * packets, then every pull on time, the extra packets still queued. */
+static void extra_start(void)
+{
+    now = 0;
+    assert(!a2dp_sbc_encoder_init(cfg));
+    unsigned h, start = 0;
+    for (h = 1; h <= 400; h++) {
+        now = h * 256000u / 44100u;
+        for (unsigned k = 0; k < 512; k++) mix[k] = (int)((h * 317 + k) % 20000) - 10000;
+        half();
+        headphone_audio_service();
+        if (h % 2) continue;
+        hp_audio_stats(v);
+        unsigned queued = v[HP_SBC];
+        int got = pull();
+        if (!start) {
+            assert(!got == (queued < (1 + HP_EXTRA_START) * 476u));
+            if (got) start = h;
+        } else {
+            assert(got && queued >= (1 + HP_EXTRA_START) * 476u);
+        }
+    }
+    hp_audio_stats(v);
+    assert(start == 2 * (1 + HP_EXTRA_START) && !v[HP_DROP] && !v[HP_FULL]);
+    printf("extra_start %u: first packet after %u PCM frames\n", HP_EXTRA_START, start * 256);
+}
+#endif
+
+/* Replay a radio that stops pulling for gap_ms every period_ms and
+ * otherwise moves `percent` of the full-bitrate stream (bitpool 53: four
+ * 119-byte frames, 14 media and 4 L2CAP header bytes, 86.13 packets/s).
+ * The SDK pulls while its controller buffer has 1,001 bytes free
+ * (a2dp_source.c __source_send_media_packet); the buffer drains at the link
+ * rate. Every delivered packet is decoded. With no splice the decoded
+ * stream stays aligned to the input, block by block. */
+enum { LINK_MS = 30000, LINK_FRAMES = LINK_MS * 441 / 10 + 512, CTRL_BUF = 3072, CTRL_GATE = 1001 };
+static int16_t link_in[2 * LINK_FRAMES], link_out[2 * LINK_FRAMES];
+struct link_result { unsigned drops, shed, queue_max, bitpool_min, low_pct, delivered; double snr_min; };
+static struct link_result link(const char *name, unsigned percent, unsigned gap_ms, unsigned period_ms)
+{
+    struct link_result r = {0};
+    sbc_t decoder;
+    struct sbc_frame parsed;
+    uint8_t packet_buf[640];
+    unsigned rendered = 0, decoded = 0, halves = 0, buf = 0;
+    uint64_t drain = 0; /* link credit in bytes x 1000 */
+    const uint64_t per_ms = (uint64_t)percent * 494u * 86133u / 100u / 1000u; /* bytes x 1000 per ms */
+    sbc_reset(&decoder);
+    now = 0;
+    assert(!a2dp_sbc_encoder_init(cfg));
+    for (now = 1; now <= LINK_MS + 500; ++now) {
+        /* The DAC: one 256-frame half whenever its time has come. */
+        while (rendered < LINK_FRAMES - 512 && now < LINK_MS && (halves + 1) * 256000u <= now * 44100u) {
+            for (unsigned k = 0; k < 256; ++k) {
+                unsigned n = rendered + k;
+                link_in[2 * n] = (int16_t)(9000 * sin(2 * M_PI * 441.0 * n / 44100.0));
+                link_in[2 * n + 1] = (int16_t)(7000 * sin(2 * M_PI * 1033.0 * n / 44100.0 + 1.0));
+                mix[2 * k] = link_in[2 * n];
+                mix[2 * k + 1] = link_in[2 * n + 1];
+            }
+            half();
+            rendered += 256;
+            ++halves;
+        }
+        if (now % 4 == 0)
+            headphone_audio_service();
+#ifdef LINK_TRACE
+        if (now % 50 == 0 && percent == LINK_TRACE)
+            fprintf(stderr, "%u: q %u bp %u packets %u buf %u\n", now, queued_ms(), format.bitpool, packets, buf);
+#endif
+        /* The radio: stopped during a gap, else draining at the link rate. */
+        int gap = now > 1000 && now % period_ms < gap_ms;
+        if (!gap) {
+            drain += per_ms;
+            unsigned bytes = (unsigned)(drain / 1000u);
+            drain %= 1000u;
+            buf = buf > bytes ? buf - bytes : 0;
+            if (!buf) drain = 0; /* an idle radio banks no credit */
+        }
+        while (CTRL_BUF - buf >= CTRL_GATE) {
+            int size, n = a2dp_sbc_encoder_get_data(packet_buf, sizeof packet_buf, &size);
+            if (n <= 0) break;
+            assert(size >= 65 && size <= 119 && n == 4 * size); /* constant RTP step: four frames */
+            buf += (unsigned)n + 18u;
+            for (int at = 0; at < n; at += size) {
+                assert(decoded + 128 <= LINK_FRAMES);
+                assert(!sbc_decode(&decoder, packet_buf + at, (unsigned)size, &parsed, link_out + 2 * decoded, 2,
+                                   link_out + 2 * decoded + 1, 2));
+                assert(parsed.bitpool >= 26 && parsed.bitpool <= 53 && sbc_get_frame_size(&parsed) == (unsigned)size);
+                decoded += 128;
+            }
+        }
+    }
+    hp_audio_stats(v);
+    r.drops = v[HP_DROP];
+    r.shed = v[HP_SHED];
+    r.queue_max = v[HP_QUEUE_MAX_MS];
+    r.bitpool_min = v[HP_BITPOOL_MIN];
+    r.low_pct = (unsigned)(100u * v[HP_LOW_FRAMES] / (decoded / 128u + 1u));
+    r.delivered = decoded;
+    /* Codec delay: the best match within 0..400 samples on one second. */
+    unsigned delay = 0;
+    double best = -1;
+    for (unsigned d = 0; d <= 400; ++d) {
+        double c = 0;
+        for (unsigned n = 44100; n < 88200; ++n)
+            c += (double)link_out[2 * n] * link_in[2 * (n - d)];
+        if (c > best) best = c, delay = d;
+    }
+    r.snr_min = 1e9;
+    for (unsigned b = 4; (b + 1) * 512 <= decoded; ++b) {
+        double sig = 0, err = 0;
+        for (unsigned n = b * 512; n < (b + 1) * 512; ++n)
+            for (unsigned ch = 0; ch < 2; ++ch) {
+                double x = link_in[2 * (n - delay) + ch], y = link_out[2 * n + ch];
+                sig += x * x;
+                err += (x - y) * (x - y);
+            }
+        double snr = 10 * log10(sig / (err + 1));
+        if (snr < r.snr_min) r.snr_min = snr;
+    }
+    printf("link %-9s %3u%% gap %3u/%5u ms: delivered %u of %u frames, drops %u shed %u, queue max %u ms, "
+           "bitpool min %u (%u%% of frames lowered), worst 512-frame SNR %.1f dB (delay %u)\n",
+           name, percent, gap_ms, period_ms, decoded, rendered, r.drops, r.shed, r.queue_max, r.bitpool_min,
+           r.low_pct, r.snr_min, delay);
+    fflush(stdout);
+    /* Everything encoded but the last queued packets reached the sink. */
+    assert(rendered - decoded <= 4096);
+    assert(!a2dp_sbc_encoder_init(NULL));
+    return r;
+}
+
+static void links(void)
+{
+    /* A good link: 150 ms pull gaps every second, then a fast catch-up. */
+    struct link_result r = link("good", 200, 150, 1000);
+    assert(!r.drops && !r.shed && r.queue_max <= 120 && r.snr_min > 20 && r.bitpool_min >= 35 && r.low_pct <= 15);
+    /* Measured A (no Wi-Fi session): 83 to 90 packets/s, so barely more than
+     * the stream when it moves; pull gaps of 150 ms. A fixed bitpool cannot
+     * drain one gap before the next. */
+    r = link("marginal", 104, 150, 1500);
+    assert(!r.drops && !r.shed && r.queue_max <= 250 && r.snr_min > 15 && r.bitpool_min < 53);
+    /* Measured B (busy Wi-Fi session): 52 of the 86 packets/s needed. */
+    r = link("starved", 65, 150, 3000);
+    assert(!r.drops && !r.shed && r.queue_max <= 250 && r.snr_min > 15);
+    /* No gaps, full rate: the stream is untouched. */
+    r = link("clean", 150, 0, 1000);
+    assert(!r.drops && !r.shed && r.bitpool_min == 53 && !r.low_pct && r.queue_max <= 30);
 }
 
 int main(void)
 {
+#if HP_EXTRA_START
+    extra_start();
+    return 0;
+#endif
     quiet();
     outage(0);
     outage(1);
@@ -148,11 +320,14 @@ int main(void)
             assert(r.start == (extra + 1) * 2);
             assert(r.late == (work == STEADY ? 0 : 2 - extra));
         } else {
-            assert(r.drops && r.full);
-            struct run fixed = simulate(0, RADIO);
-            assert(fixed.drops && r.drops >= fixed.drops);
-            printf("radio 0 %u %u %u %u %u\n", fixed.start * 256, fixed.late,
-                   fixed.drops, fixed.age, fixed.delivered);
+            /* A 232 ms absent sink, then no faster catch-up: 2048-byte ring
+             * rejected 6,784 PCM frames. Now the queue holds the outage. */
+            printf("radio: shed %u full %u bitpool_min %u age %u\n", r.shed, r.full, r.bitpool_min, r.age);
+            fflush(stdout);
+            /* With two extra startup packets the standing queue (outage plus
+             * 23 ms) passes the 250 ms cap: two whole packets go, not 7,808
+             * frames in 32-frame pieces as before. */
+            assert(!r.drops && (extra ? r.shed <= 1024 : !r.shed) && r.full == r.shed / 512);
         }
         if (!r.full && !r.drops) {
             if (r.late && extra < 2) ++extra;
@@ -160,4 +335,5 @@ int main(void)
         }
     }
     assert(extra == 0);
+    links();
 }

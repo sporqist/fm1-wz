@@ -66,6 +66,9 @@ void ble_ui_scan_want(int on) { bs.scans += on && !bh.scan_want; bh.scan_want = 
 void ble_ui_want(int on) { bs.wants++; bs.want = on; }
 static int bs_role = -1;                             /* the last ble_ui_role (-1 none) */
 void ble_ui_role(int device) { bs_role = device; }
+static int bs_link_firm, bs_link_role;               /* ble_ui_link_claim's; the radio's settled role (the test's) */
+void ble_ui_link_claim(int firm) { bs_link_firm = firm; }
+int ble_ui_link_role(void) { return bs_link_role; }
 uint32_t ble_ui_role_now(void) { return bs_role > 0; }
 int ble_fml_ready(void) { return conn_up; }          /* (a link up: the test's) */
 static uint8_t bs_fml_peer[7];

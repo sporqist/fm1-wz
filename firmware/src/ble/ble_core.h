@@ -102,6 +102,10 @@ int ble_fml_send(const uint8_t *p, uint32_t len);
 int ble_fml_ready(void);                               /* a link FM-Link may go on (the FM1 slot, or the device role's) */
 #if FELUCCA_HEADPHONE_AUDIO
 int ble_fml_peer(uint8_t id[7]); /* six address bytes, in controller order, then BLE address type */
+/* The Wi-Fi edition's session link (wz_link.c): firm 1 when the role given by ble_ui_role is the one saved with the
+ * session; and the role the link settled (1 JOIN, 2 HOST, 0 not linked; it may differ from ble_ui_role's). */
+void ble_ui_link_claim(int firm);
+int ble_ui_link_role(void);
 int core_session_accept(const uint8_t addr[6], unsigned type);
 #endif
 /* the Bluetooth page and the saved devices (main loop only). None of these starts the stack: the page's BLUETOOTH ON

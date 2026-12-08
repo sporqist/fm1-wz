@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from build import BLE_RAM_MAX
+from build import BLE_RAM_MAX, POOL_RESERVE
 
 HEX = r"(0x[0-9a-fA-F]+)"
 
@@ -123,7 +123,7 @@ def report(folder):
             if size and base <= address < base + capacity]
         used = meta["firmware_bytes"] if region == "XIP" else max(
             (sections[key][0] + sections[key][1] - base for key in selected), default=0)
-        reserve = {"RAM": capacity - BLE_RAM_MAX, "POOL": 8192}.get(region, 0)
+        reserve = {"RAM": capacity - BLE_RAM_MAX, "POOL": POOL_RESERVE}.get(region, 0)
         budgets[region] = dict(used=used, reserve=reserve, sections=selected)
     return dict(meta=meta, regions=regions, sections=sections, spans=attributed, symbols=symbols,
                 budgets=budgets, gate=BLE_RAM_MAX, flash=flash), raw, listing

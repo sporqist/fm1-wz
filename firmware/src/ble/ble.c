@@ -63,7 +63,8 @@ static __attribute__((unused)) void ble_stage(uint32_t s)
  * FM-1 started, connected to the SMC-Mixer and receiving (docs/ble/DEVICE_STEPS.md), so 13530, rounded up to 512 B;
  * with two links at once (ROLE HOST + LINK) 17920 B ran out (measured on the FM-1 2026-10-22: 17880 B high with the
  * controller and an FM-1 linked; a link lost, then the whole heap in use and a library assert, `fatal 1`): 23552 B,
- * what the pool keeps (8 KB spare) with the BT task table one slot smaller (ble_os.c NTASK) */
+ * what the pool kept (8 KB spare, 2 KB since 2026-12-08: tools/build.py POOL_RESERVE) with the BT task table one
+ * slot smaller (ble_os.c NTASK) */
 #if FELUCCA_HEADPHONE_AUDIO
 /* One FM-Link peer and one local A2DP sink. The physical host peaked at
  * 15,384 bytes through pairing and shared playback. Keep >25% headroom;
@@ -189,7 +190,10 @@ void ble_service(void)                             /* the main loop (ed_service)
     ble_tick();                                    /* the start's deadline */
 #if WZ_WIFI_SESSION
     role_now = role_want;
-    wz_wifi_service(st == BLE_IDLE && want, role_now);
+    wz_wifi_service(st == BLE_IDLE && want, (int)role_now | link_firm << 1);
+#if FELUCCA_HEADPHONE_AUDIO
+    wz_wifi_coex(headphone_audio_active() ? 5u : 0u);   /* (wz_wifi.c: the vendor's table while its emitter runs) */
+#endif
 #else
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the
                                                     * MIDI link up / down to the core */

@@ -11,6 +11,8 @@ void endpoint_code(const uint8_t *value)
     if (value) memcpy(code, value, 8);
 }
 void endpoint_paired(void (*hook)(void)) { paired_hook = hook; }
+/* Record the MAC register writes (linkdiag_test.py). */
+void endpoint_mac_wr(void (*fn)(uint32_t r, uint32_t v)) { fm1_fake_mac_wr = fn; }
 int core_wifi_code(uint8_t out[8]) { memcpy(out, code, 8); return have_code; }
 void core_wifi_paired(void) { if (paired_hook) paired_hook(); }
 static uint32_t clock_ms, identity, rng;
@@ -87,3 +89,23 @@ int hmacCompute(const struct HashAlgo *hash, const void *key, int key_length, co
     crypto_mac(key, key_length, data, length, digest);
     return 0;
 }
+
+/* The transmit path on a stand-in MAC that keeps each frame's buffer (fake_mac.h, txpath.py): it holds a transfer
+ * for ms on this endpoint's clock, its packet buffer has room or not, the open transfer never completes (stuck). */
+void endpoint_mac_hold(unsigned ms, unsigned room, unsigned stuck)
+{
+    fm1_fake_clock = core_ms;
+    fm1_fake_hold_ms = ms;
+    fm1_fake_room = room;
+    fm1_fake_stuck = stuck;
+}
+/* What the stand-in MAC saw: 0 transfers altered after the hand-off, 1 starts while one was open, 2 starts while the
+ * packet buffer was full, 3 starts, 4 completions, 5 aborts, 6 done-bit reads (completing), 7 transfers open now. */
+unsigned endpoint_mac_seen(unsigned which)
+{
+    const uint32_t v[] = {fm1_fake_altered, fm1_fake_overlap, fm1_fake_full_starts, fm1_fake_starts,
+                          fm1_fake_completed, fm1_fake_aborted, fm1_fake_polls, fm1_fake_dma != 0};
+    return which < sizeof v / sizeof *v ? v[which] : 0;
+}
+/* The transmit path's counters (wz_wifi.c TXC_*), then (TXC_N) the frames queued or open now. */
+unsigned endpoint_txq(unsigned i) { return i < TXC_N ? txq.c[i] : (uint8_t)(txq.put - txq.free); }

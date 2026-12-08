@@ -24,6 +24,8 @@ void ble_ui_scan_want(int on) { (void)on; }
 void ble_ui_want(int on) { (void)on; }
 int ble_ui_conn_name(char out[24]) { (void)out; return 0; }
 void ble_ui_role(int device) { (void)device; }
+void ble_ui_link_claim(int firm) { (void)firm; }
+int ble_ui_link_role(void) { return 0; }
 uint32_t ble_ui_role_now(void) { return 0; }
 #if FELUCCA_HEADPHONE_AUDIO
 int ble_fml_peer(uint8_t id[7]) { (void)id; return 0; }
@@ -67,4 +69,9 @@ int wz_sas_pick(const uint8_t id[6]) { (void)id; return 0; }
 void wz_sas_decide(int approve) { (void)approve; }
 void wz_sas_view(wz_sas_view_t *v) { *v = (wz_sas_view_t){0}; }
 int wz_sas_bond(uint8_t code[8]) { (void)code; return 0; }
+unsigned wz_link_diag(uint8_t *out, unsigned max, const uint8_t *arg, unsigned an)
+{
+    (void)out; (void)max; (void)arg; (void)an;
+    return 0;
+}
 #endif

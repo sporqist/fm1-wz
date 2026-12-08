@@ -184,6 +184,9 @@ void wz_wifi_service(int enabled, int host)
             else station_rx(p,len,now);
         }
     }
+    /* Receiving can take milliseconds (key agreement, HMACs) and stamps times
+     * with core_ms(): read the clock again, so no elapsed time below is negative. */
+    now = core_ms();
     if (pairing) sas_service(now);
     if (role==HOST && due(now,beacon_at)) {
         transmit(wifi_ap_build_beacon(&handshake.ap,(uint64_t)now*1000u,frame()),PLAIN,0);
