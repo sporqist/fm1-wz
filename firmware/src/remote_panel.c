@@ -205,8 +205,24 @@ static uint32_t rp_reply(uint8_t *o, uint32_t cap, const char *ack)
     rp_num(b, cap, &n, ui.home);
     rp_cat(b, cap, &n, " page=");
     rp_num(b, cap, &n, ui.page);
+    /* play: the transport as heard, the sequencer running and the output not held silent. A guest renders the
+     * host's pattern with its own sequencer, started with the host's (bt_fml_block), and stays silent while it
+     * syncs or waits for the next bar (session_quiet). seq: the sequencer alone. lead: the leader's transport as
+     * this follower last heard it, -1 when not following (CLK LINK). */
     rp_cat(b, cap, &n, " play=");
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    rp_num(b, cap, &n, song.playing && !session_quiet);
+#else
     rp_num(b, cap, &n, song.playing);
+#endif
+    rp_cat(b, cap, &n, " seq=");
+    rp_num(b, cap, &n, song.playing);
+    rp_cat(b, cap, &n, " lead=");
+#if FELUCCA_BLE
+    rp_num(b, cap, &n, bt_fml.role == FML_FOLLOWER ? bt_fml.l_playing : -1);
+#else
+    rp_num(b, cap, &n, -1);
+#endif
     rp_cat(b, cap, &n, " busy=");
     rp_num(b, cap, &n, transport_busy());
 #if WZ_WIFI_SESSION

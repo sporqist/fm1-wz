@@ -145,7 +145,9 @@ class Screen:
             return default
 
     menu = property(lambda s: s.num("menu"))
-    play = property(lambda s: s.num("play"))
+    play = property(lambda s: s.num("play"))      # heard: the sequencer runs and the output is not held silent
+    seq = property(lambda s: s.num("seq", s.num("play")))   # the sequencer alone (older firmware: play)
+    lead = property(lambda s: s.num("lead", -1))  # a follower's view of the leader's transport, -1 not following
     fresh = property(lambda s: s.num("fresh"))
     toast = property(lambda s: s.f.get("toast", ""))
     sas = property(lambda s: "" if s.get("sas", "-") == "-" else s.get("sas"))
@@ -629,14 +631,14 @@ def phonestest(port, seconds, play, rec_path):
 
     try:
         s = u.home()
-        if play and not s.play:
+        if play and not s.seq:                     # (seq: PLAY toggles the sequencer, also while it is held silent)
             s = u.tap("PLAY", expect_change=False)
             end = time.time() + 5
             while not u.screen().play and time.time() < end:
                 time.sleep(0.2)
             step(f"playback {'started' if u.screen().play else 'DID NOT START'}", u.screen())
         else:
-            step(f"playback {'already running' if s.play else 'not requested'}")
+            step(f"playback {'already running' if s.seq else 'not requested'}")
         s = u.nav(["HEADPHONES"])
         step("MENU > HEADPHONES", s)
         s = u.settle(timeout=3)

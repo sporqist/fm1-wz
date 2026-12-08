@@ -29,7 +29,7 @@ The update protocol's framing, next to 0x12: `F0 pack7(00 59 13 len24 op args ch
 
 ## Screen text
 
-The reply is ASCII lines. The state line first: `RP1 t=<ms> cmds=<n> ack=<ok|busy|badid|badarg|badop>`, then `menu`, `home`, `page`, `play`, `busy`, `route=<n>(<name>)`, `fresh`, the held keys and turning knobs, `toast` (the top-bar message), `btmsg` (the radio page's status message), the pairing state (`guide`, `fail`, `sas_state`, `sas` the six digits as the panel shows them, the partner's `name`, `mode` 1 guest 0 host), `linked`, `fml`, the headphone label, `media`, `stream`. Then the list the page drew last:
+The reply is ASCII lines. The state line first: `RP1 t=<ms> cmds=<n> ack=<ok|busy|badid|badarg|badop>`, then `menu`, `home`, `page`, `play` (the transport as heard: the sequencer runs and the output is not held silent, so a guest that syncs or waits for the next bar reports 0), `seq` (the sequencer alone), `lead` (a follower's view of the leader's transport, -1 when not following), `busy`, `route=<n>(<name>)`, `fresh`, the held keys and turning knobs, `toast` (the top-bar message), `btmsg` (the radio page's status message), the pairing state (`guide`, `fail`, `sas_state`, `sas` the six digits as the panel shows them, the partner's `name`, `mode` 1 guest 0 host), `linked`, `fml`, the headphone label, `media`, `stream`. Then the list the page drew last:
 
 ```
 K=LIST|MENU   T=<title>   S=<status line>   H=<hint>   N=<rows> TOP=<first row shown> SEL=<selected row, -1 none>

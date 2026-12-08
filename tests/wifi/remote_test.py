@@ -9,7 +9,7 @@ import fm1_remote as R  # noqa: E402
 import linkdiag  # noqa: E402
 
 SAMPLE = """RP1 t=123456 cmds=7 ack=ok
-menu=3 home=0 page=2 play=1 busy=0 route=5(CODE)
+menu=3 home=0 page=2 play=0 seq=1 lead=1 busy=0 route=5(CODE)
 fresh=1 input=------B-------- notes=0 turning=-------
 toast=
 btmsg=
@@ -35,7 +35,9 @@ def main():
     assert R.key_id("F3") == 14 and R.key_id("G5") == 40 and R.key_id("c4") == 14 + 7 and R.key_id(23) == 23
     assert [R.knob_id(k) for k in ("SELECT", "ALGO", "PRESETS", "K1", "k4", "5")] == [0, 1, 2, 3, 6, 5]
     s = R.Screen(SAMPLE)
-    assert (s.menu, s.route_n, s.route_name, s.play, s.fresh) == (3, 5, "CODE", 1, 1)
+    assert (s.menu, s.route_n, s.route_name, s.play, s.seq, s.lead, s.fresh) == (3, 5, "CODE", 0, 1, 1, 1)
+    old = R.Screen("RP1 t=1 cmds=1 ack=ok\nmenu=0 home=0 page=0 play=1 busy=0 route=0(ROOT)\n")
+    assert (old.play, old.seq, old.lead) == (1, 1, -1)              # firmware from before seq= and lead=
     assert s.title == "CHECK THE NUMBER" and s.status.startswith("SAME") and s.n == 2 and s.sel == -1
     assert s.labels() == ["LUNA", "123 456"] and s.find("luna") == 0 and s.find("nobody") is None
     assert s.sas == "123 456" and s.get("sas_state") == "3" and s.get("name") == "LUNA" and not s.turning
