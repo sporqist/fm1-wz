@@ -23,6 +23,8 @@ Follow the [Stage 0 plan and experiment register](WZ-STAGE-0.md) before changing
 
 ## Stage 1 · Take Hortator as far as it can go
 
+**Feature freeze (8 December 2026).** WZ 1.0-RC1 is feature-complete. The remaining Stage 1 work is the two hardware rounds, one instrument and then the pair, and fixes for what they find. RC1 stays the playable version until the Stage 2 firmware passes the same tests. The memory-reclamation items below apply only where a hardware fix needs room.
+
 **The test is an existing set.** Open an eight-track project with user samples, variations, probability steps, motion and a looping song. Play it together over direct Wi-Fi with a headset on each player. Walk away, reconnect on the next available bar and save the performance from either panel. Reopen it on the other instrument.
 
 ### 1. Start from the qualified build
@@ -80,7 +82,7 @@ Run the same project on WZ26 and the Wi-Fi candidate. Swap host and guest, then 
 
 ## Stage 2 · Build the Wanderzirkus instrument
 
-Carry forward the verified transport, timing, audio drivers, output controls, recovery, emulator and tests. Give the new instrument a distinct project version and release line. Keep the Stage 1 player available for sample-based sets. Import compatible material into a new copy and identify unsupported sounds or effects before saving. Never silently substitute a synth for a sample.
+**Approved 8 December 2026.** Stage 2 is a new firmware, developed in a separate repository on a slim open platform: felucca-bsp for the chip, the open Bluetooth and Wi-Fi stacks from fm1-base, its own platform layer and the open pi32v2 LLVM toolchain. It links no vendor radio libraries, which frees about 126 KB of flash and 33 KB of pool from the start. It evaluates m-bootloader with a new flash layout, so that a second image can make wireless updates recoverable. The guided pairing and raw 802.11 link designs from Stage 1 carry over. Carry forward the verified transport, timing, audio drivers, output controls, recovery, emulator and tests. Give the new instrument a distinct project version and release line. Keep the Stage 1 player available for sample-based sets. Import compatible material into a new copy and identify unsupported sounds or effects before saving. Never silently substitute a synth for a sample.
 
 ### Musical design
 

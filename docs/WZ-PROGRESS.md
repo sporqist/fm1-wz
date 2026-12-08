@@ -42,6 +42,8 @@ GCC 14.2 and Clang 19.1.7 passed audio, paired playback, recovery, Split, Shared
 
 ## Stage 1 · Engineering candidate
 
+**Feature freeze since 8 December 2026:** only the hardware rounds and their fixes remain. Stage 2 continues in a separate firmware.
+
 The [handoff and rollback procedure](experiments/cloud.md) preserves both reference packages. Physical qualification remains outstanding.
 
 - [x] Establish the Wi-Fi candidate on the host. Run panel pairing, independent audio encoding, outage recovery and wide saves on simulated instruments.
