@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/emu0"
 SOURCE = OUT / "fm1-emu"
 REV = "badaa012777a7d395c7af4a254abedffe622556c"
-# the packages the checkpoints below were taken from (repinned for the v1 list style of the panel pages: session and recovery change, audio unchanged; before that for the power-cut marker: four frames gained the top bar tag): (open LLVM release build, JieLi fallback build).
+# the packages the checkpoints below were taken from (repinned for the 1.4.0 Wi-Fi link and headphone fixes: package hashes only, no frame or audio changes; before that for the v1 list style of the panel pages: session and recovery change, audio unchanged; before that for the power-cut marker: four frames gained the top bar tag): (open LLVM release build, JieLi fallback build).
 # Both make the same frames and the same audio; compare them with tools/wz_emu_diff.py
-REFERENCE = ("dbe00e24b5ee1442be2484b1b1292f4d28578d830c597bd32cc3a5c66bacd4ff",
-             "f2ff64a0f0d30913a417bf59eed4eb746f2c30993cbdaa2bee33a64fb4c805e8")
+REFERENCE = ("f6637b0aeb693ea694b920b0418396ff25ab16369ca3c9c92a94949af1612139",
+             "ed5f440c94d0500afcefb26972b7c1122c5b065b9dc7189ba8b6c9f9ae0c35cf")
 PACKAGE = ROOT / "build/headphone-session-wz1.0-rc1-llvm/Wanderzirkus-FM1-WZ1.0-RC1.fwsc"
 PPM = b"P6\n240 240\n255\n"
 SIZE = len(PPM) + 240 * 240 * 3
