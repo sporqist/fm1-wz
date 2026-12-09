@@ -108,6 +108,19 @@ enum {                          /* per-track parameters */
     P_SCUT,                      /* .. CUT: 0 OFF (as before: hits overlap), 1 ON (a hit cuts the sounding one); xp3 */
     P_COUNT
 };
+enum {                          /* the arpeggiator's settings (seq.c arp_*, the ARP pages): a track's, but not in p[]:
+                                 * packed into track_t.arp (params.c arp_get / arp_set), so none of the arrays a knob
+                                 * id sizes grows (motion, the session's copies, the editor's shadows); TP has them */
+    P_AMODE = P_COUNT,           /* MODE 0 OFF (as before), UP DOWN UP-DN PLAYED RANDOM; project.c xp4 */
+    P_ARATE,                     /* .. RATE, shortest last: 1/4 1/8 8T 1/16 16T 1/32 (ARP_DIV: an N_DIV id) */
+    P_AOCT,                      /* .. OCT 1..4: the chord over that many octaves */
+    P_AGATE,                     /* .. GATE: 0 TRK (ACID's GATE knob), 1..10 = 10..100 % of the arp's step */
+    P_ALATCH,                    /* .. LATCH OFF / ON: the chord plays on after the keys are let go */
+    P_AACC,                      /* .. ACCNT: OFF, 1ST (each pass's first note), 2ND 3RD 4TH (every n-th note), RND */
+    P_ASLIDE,                    /* .. SLIDE (gated models): OFF, 2ND 3RD 4TH (every n-th note glides on), ALL, RND */
+    P_NPARAM                     /* TP's size */
+};
+#define ARP_NP (P_NPARAM - P_AMODE)
 #define P_NSTORED P_RKEY         /* the parameters in a project's block (FDRE: P_MODEL .. P_LS4DEPTH) */
 
 enum {                          /* global parameters */
@@ -269,6 +282,7 @@ typedef struct track {
                                   * every block: it carries over consecutive accents, as the 303's) */
     uint16_t pre;                /* presets.c: the preset id the voice was loaded from (PRE_NONE: none; projects: FDRD) */
     uint8_t pre_ed;              /* .. a SOUND knob moved since (preset_touch) */
+    uint32_t arp;                /* the arpeggiator's settings, packed (params.c arp_get; 0: the power-on ones, OFF) */
 } track_t;
 
 typedef struct {

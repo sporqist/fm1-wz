@@ -761,6 +761,12 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
 #endif
         if (queued) return;
     }
+    if (vp == &arp_ui) {                              /* the arpeggiator's (pages.c page_desc): in a session as a
+                                                     * knob (bt_arp.c) */
+        if (session_control(LIVE_KNOB, song.sel, arp_ui_id, v, 0))
+            return;
+        arp_set(TSEL, arp_ui_id, v);
+    }
     *vp = (int16_t)v;
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT) {
         fm1_irq_off();
@@ -1675,9 +1681,10 @@ __attribute__((always_inline)) static inline void ui_input_pass(void)
         default: {
             uint32_t f;
             for (f = FAM_HOME + 1u; f < FAM_COUNT; f++)
-                if (FAM_BTN[f] == b && f != FAM_LAY && b != B_FX && b != B_GLO && b != B_SAVE && b != B_SEQ)
-                                                        /* (FX, GLO, SAVE, SEQ: on the release) */
-                    open_family(f == FAM_SND && cur_fam() == FAM_LAY ? FAM_LAY : f);   /* in the layer: its pages */
+                if (FAM_BTN[f] == b && f != FAM_LAY && f != FAM_ARP && b != B_FX && b != B_GLO && b != B_SAVE &&
+                    b != B_SEQ)                         /* (FX, GLO, SAVE, SEQ: on the release) */
+                    open_family(f == FAM_SND && cur_fam() == FAM_LAY ? FAM_LAY   /* in the layer: its pages */
+                                : f == FAM_GRIDS && keys_mode() ? FAM_ARP : f);   /* ARP: KEYS on, the arpeggiator */
             break;
         }
         }

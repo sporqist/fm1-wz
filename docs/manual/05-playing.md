@@ -23,6 +23,18 @@ ACID is a bass voice: a saw or square into a resonant 24 dB filter, with accent,
 - On ACID tracks a step can be a **TIE** (the note continues into the next step) or a **SLIDE** (legato glide).
 - ACID's SOUND page shows its filter and the note's shape. A held ACID note is the last voice to be stopped when the CPU is overloaded.
 
+## ARP: the arpeggiator
+
+With KEYS on, [[ARP]] opens the selected track's arpeggiator (with KEYS off it opens Grids). Tap it again for the second page.
+
+- **ARP 1/2: MODE RATE OCT GATE.** **MODE** turns it on: OFF, UP, DOWN, UP-DN (up and down, the top and bottom notes once), PLAYD (in the order pressed) or RND. **RATE**: 1/4, 1/8, 8T, 1/16 (the default), 16T, 1/32. **OCT**: the chord over 1 to 4 octaves. **GATE**: TRK (the track's own note length) or 10 % to 100 % of an arp step.
+- **ARP 2/2: LATCH ACCNT SLIDE.** **LATCH** ON keeps the chord playing after you let go; a chord pressed while no key is held replaces it, a key added while one is held joins it; a latched chord plays on with KEYS off, MODE OFF ends it. **ACCNT**: OFF, 1ST (the first note of each pass), every 2ND, 3RD or 4TH note, or RND. **SLIDE**: OFF, every 2ND, 3RD or 4TH note, ALL or RND.
+- **Playing it.** Hold up to 8 keys: they are the chord, played one note at a time. While the sequencer plays, the notes fall exactly where a step of a track at that RATE falls (SWING included for 1/8, 1/16, 1/32; on an external MIDI clock too), and a chord pressed just after a grid point starts at once. Stopped, the arp starts with the first key and runs at the tempo.
+- **Any track.** An ACID track plays the notes as a bass line (ACCNT is its accent, SLIDE its glide, GATE its note length). A drum or SAMPLE track plays them transposed, as its KEYS notes: ACCNT is the velocity (127 against 96), and GATE sets a SAMPLE's sustain when its SUS is on. Drums have no note length or glide and just retrigger; their GATE and SLIDE columns stay empty.
+- **Recording.** On an armed track, while playing, each arp note goes into the nearest step (QUANT) with its note, as a KEYS note does: one note a step, so a 1/32 arp on a 1/16 track records every other note.
+- **The page** shows the sounding note, the chord, `HELD` or `LATCHED`, and one pass of the pattern with the current note marked.
+- The settings are saved per track in the project; projects from before load with ARP OFF. One chord plays at a time, on the track it was pressed on (selecting another track and pressing keys ends it). In a shared session each player has an arp of their own, and both units play the same notes at the same steps; starting or ending a session ends the arps.
+
 ## Live recording
 
 - **Arm one track.** On TRACKS, a [[REC]] tap arms or disarms the selected track (`T3 REC ARMED` / `T3 REC OFF`).

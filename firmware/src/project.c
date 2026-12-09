@@ -9,6 +9,8 @@
  * micro 0. An older firmware reads an FDRG record as no record (LOAD FAILED). The SAMPLE model's ATK SUS REL LOOP
  * (2026-11-03) follow in xp2 (4 B a track, the same encoding) of the reserved area: 0 in every record before them, so
  * such a record loads with their power-on values; an FDRG firmware before them ignores them (the format unchanged).
+ * PLAY CUT (1.0.0) in xp3 and the arpeggiator's 7 settings (1.4.0, MODE .. SLIDE) in xp4 follow the same way: a record
+ * from before them loads with ARP OFF.
  * "FDRF" (the 15th, 2026-10-24 parameter locks): as "FDRE", but its motion block is gone: the motion and the
  * parameter locks are the slot's lock bank (lockbank.c), its own flash object (storage.c OBJ_LOCKS0 + slot), saved
  * just before the record; the record links it (lk_link: a hash of the bank, lk_n: its count), so a save torn by a
@@ -57,8 +59,9 @@ typedef struct {
 #define PROJ_XP (P_SATK - P_NSTORED)            /* the parameters past the block: 7 (KEYF, SRR, the INSERT) */
 #define PROJ_XP2 (P_SPLAY - P_SATK)             /* .. and after them (xp2: the SAMPLE model's ATK SUS REL LOOP) */
 #define PROJ_XP3 (P_COUNT - P_SPLAY)            /* .. (xp3: its PLAY CUT) */
-typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && P_NSTORED == 69 ? 1 : -1];   /* (FDRE's
-                                                                    * block: 69; xp 56 B, xp2 32 B, xp3 16 B of rsv_mo's) */
+#define PROJ_XP4 ARP_NP                         /* the arpeggiator's MODE RATE OCT GATE LATCH ACCNT SLIDE (track_t.arp) */
+typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && PROJ_XP4 == 7 && P_NSTORED == 69 ? 1 : -1];
+                                                /* (FDRE's block: 69; xp 56 B, xp2 32 B, xp3 16 B, xp4 56 B of rsv_mo's) */
 /* a parameter past the block as stored (0 = the power-on value) */
 static uint8_t proj_xp_enc(uint32_t id, int32_t v) { return (uint8_t)(clamp(v, -128, 255) - TP[id].def); }
 typedef struct {
@@ -75,7 +78,9 @@ typedef struct {
     uint8_t xp2[NTRK][PROJ_XP2];                /* FDRG (2026-11-03): ATK SUS REL LOOP (proj_xp_enc; 0 in every record
                                                  * before them: the power-on values; an older firmware ignores them) */
     uint8_t xp3[NTRK][PROJ_XP3];                /* FDRG (1.0.0): PLAY CUT (as xp2; 0 before them: KEY, OFF) */
-    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3)];   /* FDRF: reserved, 0 */
+    uint8_t xp4[NTRK][PROJ_XP4];                /* FDRG (1.4.0): the arpeggiator (as xp2; 0 before it: MODE OFF, the
+                                                 * power-on settings; an older firmware ignores them) */
+    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3 + PROJ_XP4)];   /* FDRF: reserved, 0 */
     chain_config_t song;                        /* FDR9: the song (song.c) */
     char name[NAME_LEN];                        /* FDR9: the name (NAME_SET, 0-padded; "" = none) */
     uint16_t pre[NTRK];                         /* FDRD: each track's preset: a factory one's uid, 0x8000 | a user
@@ -97,6 +102,19 @@ static void proj_xp_set(project_t *p, uint32_t k, uint32_t id, int32_t v)   /* .
         p->xp2[k][id - P_SATK] = proj_xp_enc(id, v);
     else
         p->xp3[k][id - P_SPLAY] = proj_xp_enc(id, v);
+}
+static uint32_t proj_arp_get(const project_t *p, uint32_t k)   /* track k's arpeggiator settings (track_t.arp) */
+{
+    uint32_t w = 0, id;
+    for (id = P_AMODE; id < P_NPARAM; id++)
+        w = arp_wset(w, id, TP[id].def + (int8_t)p->xp4[k][id - P_AMODE]);
+    return w;
+}
+static void proj_arp_set(project_t *p, uint32_t k, uint32_t w)   /* .. stored */
+{
+    uint32_t id;
+    for (id = P_AMODE; id < P_NPARAM; id++)
+        p->xp4[k][id - P_AMODE] = proj_xp_enc(id, arp_wget(w, id));
 }
 /* an FDRF (or older) record's tracks as FDRG's: the parameters out of steps 0..6's spare bytes, every micro 0 */
 static void proj_xp_move(project_t *q)
@@ -664,6 +682,7 @@ static __attribute__((noinline)) void proj_image_bank(project_t *p, lk_bank_t *b
         }
         for (i = P_NSTORED; i < P_COUNT; i++)           /* KEYF, SRR, the INSERT, ATK .. LOOP: past the block */
             proj_xp_set(p, k, i, motion_rest(k, i));
+        proj_arp_set(p, k, trk[k].arp);
         p->pre[k] = (uint16_t)preset_rec_enc(trk[k].pre);   /* (stable: a uid / a user slot, presets.c) */
         p->pre_ed[k] = trk[k].pre_ed;
     }
@@ -982,6 +1001,7 @@ static __attribute__((noinline)) void proj_tracks_in(const project_t *p, int cue
             const param_desc_t *d = i >= P_E0 && i <= P_E7 ? model_edit(&DMODELS[m], i - P_E0) : &TP[i];
             t->p[i] = (int16_t)knob_in(d, i < P_NSTORED ? s->p[i] : proj_xp_get(p, k, i));
         }
+        t->arp = proj_arp_get(p, k);
         smpl_knobs_conv(&t->p[P_E0], m);                /* (presets.c: a KEY stored before SLOT) */
         layer_knobs_conv(t->p);
         if (cue_in)
@@ -1140,6 +1160,7 @@ typedef struct {
     step_t st[NTRK][NSTEP];
     int16_t tm[NTRK][4];
     int16_t p[NTRK][P_COUNT];
+    uint32_t arp[NTRK];                             /* the arpeggiator's settings (track_t.arp) */
 } cue_stage_t;
 #if FELUCCA_FLASH
 typedef char cue_stage_fits[sizeof(cue_stage_t) <= sizeof st_buf ? 1 : -1];
@@ -1270,6 +1291,8 @@ static int cue_stage(uint32_t s, uint32_t v)
         if (!lk_valid(&lk_slot[s], s))
             lk_empty(s);
         cue_stage_knobs(&proj_slot[s], g->p, cue.stg_pre, cue.stg_pre_ed);
+        for (k = 0; k < NTRK; k++)
+            g->arp[k] = proj_arp_get(&proj_slot[s], k);
         if (v && var_unused(nb, v)) {                 /* never used: a copy of its last-played one (or variation 1) */
             uint32_t need;
             w = cue.last[s] != v && cue.last[s] && !var_unused(nb, cue.last[s]) ? cue.last[s] : 0u;
@@ -1361,6 +1384,7 @@ static __attribute__((noinline)) int proj_cue_apply(void)
             mute = t->p[P_MUTE];
             drum_cut(t);
             mem_swap(t->p, g->p[k], sizeof g->p[k]);
+            mem_swap(&t->arp, &g->arp[k], sizeof t->arp);
             t->p[P_MUTE] = mute;                      /* (the mutes are the performance's) */
             t->model = (uint8_t)t->p[P_MODEL];
             t->pre = cue.stg_pre[k];
@@ -1417,6 +1441,7 @@ static void cue_file_out(void)
                 memcpy(p->t[k].step, g->st[k], sizeof p->t[k].step);
             for (i = P_NSTORED; i < P_COUNT; i++)      /* KEYF, SRR, the INSERT, ATK .. LOOP: past the block */
                 proj_xp_set(p, k, i, g->p[k][i]);
+            proj_arp_set(p, k, g->arp[k]);
             p->pre[k] = (uint16_t)preset_rec_enc(cue.out_pre[k]);
             p->pre_ed[k] = cue.out_pre_ed[k];
             var_sp[k] = g->st[k];
@@ -1452,6 +1477,7 @@ static void cue_file_out(void)
                 memcpy(p->t[k].step, var_sp[k], sizeof p->t[k].step);
                 for (i = P_NSTORED; i < P_COUNT; i++)
                     proj_xp_set(p, k, i, motion_rest(k, i));
+                proj_arp_set(p, k, trk[k].arp);
                 for (j = 0; j < 4u; j++)
                     p->t[k].p[CHAIN_TIMING[j]] = var_tm[k][j];
             }

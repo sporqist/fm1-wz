@@ -380,7 +380,8 @@ static int ed_page(uint32_t i, uint32_t s, uint16_t *ids)
     const page_t *pg = &PAGES[i];
     uint32_t c, any = 0;
     if ((pg->scope != SC_TRACK && pg->scope != SC_GLOBAL) || pg->graph == GR_SLOTS || pg->graph == GR_MOTION ||
-        pg->graph == GR_SONG || s >= (pg->graph == GR_LDEST ? LS_N : 1u))
+        pg->graph == GR_SONG || pg->graph == GR_ARP ||   /* (the arp: not in DUMP's knobs) */
+        s >= (pg->graph == GR_LDEST ? LS_N : 1u))
         return 0;
     for (c = 0; c < 4u; c++)
         if (pg->scope == SC_GLOBAL && pg->id[c] != 0xFFu && pg->id[c] >= G_COUNT)

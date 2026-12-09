@@ -12,6 +12,15 @@ released yet are listed under Unreleased.
   by the guest's SAVE tap, SESSION → RECOVERY, the PROJECTS browser's "USE SESSION EDITOR" note and the host's
   SESSION → SHARING row: PROJECTS (SAVE HOST, LOAD, CUE, SAVE GUEST) and VARIATIONS (the variation cue). The grid
   poll that kept the guest's step overlay current is gone with it. The PROJECT wire protocol is unchanged.
+- **Arpeggiator**: with KEYS on, ARP opens the selected track's arpeggiator (with KEYS off it still opens Grids). MODE
+  (UP, DOWN, UP-DN, PLAYD, RND), RATE (1/4 to 1/32 with 8T and 16T), OCT (1 to 4), GATE (the track's own or 10 to
+  100 %), LATCH, ACCNT and SLIDE. The held keys are its chord; playing, the notes fall on the grid of a track at that
+  division, swing and external clock included; stopped, it runs at the tempo. It works on any track: ACID plays a bass
+  line with accent and slide, drums and SAMPLE play the notes transposed with accents as velocity. Armed and playing,
+  the notes are recorded into the steps. Saved per track in the project; older projects load with ARP OFF, and older
+  firmware loads the new projects without it. In a shared session each player has an arpeggiator of their own, and it
+  plays the same notes at the same steps on both units (only the settings and the chord travel; the session
+  replica format is now version 4, so both units need this release).
 - **No WIRELESS page, fewer duplicate rows**: SESSION → WIRELESS is gone. Its BLUETOOTH and AUTOSTART rows are the last
   two rows of MENU → HEADPHONES (the page now always opens on its main list); the headphone, volume, route and sync
   rows already exist under HEADPHONES and AUDIO OUTPUT. SESSION no longer lists SESSION EDITOR (SHARING, OCT+, opens it)

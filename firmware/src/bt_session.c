@@ -37,6 +37,7 @@ static void ws_edit_drop(unsigned affected);
 static void we_reset(void);
 static void we_guest_frame(void);
 static void we_rx(const uint8_t *p, unsigned n);
+static void arp_host_frame(void);                     /* (bt_arp.c) */
 #endif
 typedef struct {
     uint8_t track, section, field, target;
@@ -244,6 +245,9 @@ static void ws_frame(void)
     if (ws.mode == WS_SHARE) {
         /* Publish the new steps in this service pass, before background traffic. */
         if (!ws_file_active()) rp_host_frame();
+#if WZ_WIFI_SESSION
+        arp_host_frame();                               /* (bt_arp.c: the arps' chords again) */
+#endif
         live_transmit();
     }
 #endif

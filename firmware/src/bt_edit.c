@@ -14,8 +14,8 @@
  *   difference leaves as EDITs (we_pass_end). During playback the guest's sequencer plays such a step's old value
  *   until the echo (we_played). Every other change waits for the echo; until then the pages show the pending value
  *   (session_value, ws_shown, lock_get).
- *   The guest uses the normal pages only after the host answered a probe (serial 0): an older host keeps the native
- *   panel.
+ *   The guest shows SYNCING until the host answered a probe (serial 0), then edits on the normal pages; there is no
+ *   native fallback, and an older host is not supported.
  * One unit is host or guest, so the host's duplicate filter shares the guest table's memory. Wire (little endian):
  *   EDIT  0 tag, 1 action | WE_RECORD | WE_ORDERED | WE_CAS, 2 track, 3 id, 4 value:i32, 8 live key:u32, 12 serial,
  *         13 handover revision:u16, 15 ordered serial (0: none), 16 base:i32 (the step seen, the song hash)
@@ -43,7 +43,7 @@ static union {
         uint8_t serial, oseq, said, snap;     /* snap: the panel pass's track + 1 */
         uint8_t full;                         /* the ISR may queue PERFORM keys */
         uint8_t held;                         /* a held step may be pending (we_played) */
-        uint8_t able;                         /* the host answered: it takes EDIT (an older host: native panel) */
+        uint8_t able;                         /* the host answered: it takes EDIT (until then the guest shows SYNCING) */
         uint32_t probed;                      /* the last probe */
     } g;
     struct {
@@ -551,6 +551,8 @@ static void we_guest_ack(const uint8_t *p, unsigned n)
     we_say(said);
 }
 
+#include "bt_arp.c"                                  /* the arpeggiators in a session */
+
 /* ---- the host */
 static void we_answer(const uint8_t *p, unsigned status, int32_t value)
 {
@@ -628,10 +630,11 @@ static unsigned we_apply(const uint8_t *p, int32_t *current)
         session_event(LIVE_PERF, 0, id, (uint32_t)value, 0);
         return WE_OK | WE_LOCAL;
     }
+    if (action == LIVE_ARP) return arp_guest(track, id, value, base);   /* (bt_arp.c: a guest's chord) */
     switch (action) {
-    case LIVE_KNOB:
-        if (id >= P_COUNT) return WE_REFUSED;
-        if (!session_asset_ok(track, id, value)) return WE_ASSET;
+    case LIVE_KNOB:                                   /* (P_AMODE .. : the arp's settings) */
+        if (id >= P_NPARAM) return WE_REFUSED;
+        if (id < P_COUNT && !session_asset_ok(track, id, value)) return WE_ASSET;
         break;
     case LIVE_GLOBAL:
         if (id >= G_COUNT || !rp_musical_global(id)) return WE_REFUSED;
@@ -654,7 +657,8 @@ static unsigned we_apply(const uint8_t *p, int32_t *current)
     int queued = session_control(action, track, id, value, record);
     if (queued < 0) return WE_BUSY;
     if (!queued) session_event(action, track, id, (uint32_t)value, (int)record);
-    if (action == LIVE_KNOB) *current = session_value(LIVE_KNOB, track, id, motion_rest(track, id));
+    if (action == LIVE_KNOB)
+        *current = session_value(LIVE_KNOB, track, id, id < P_COUNT ? motion_rest(track, id) : arp_get(t, id));
     if (action == LIVE_GLOBAL) *current = session_value(LIVE_GLOBAL, 0, id, song.g[id]);
     return queued ? WE_OK : WE_OK | WE_LOCAL;
 }
@@ -716,3 +720,4 @@ static void we_rx(const uint8_t *p, unsigned n)
     if (p[0] == WE_EDIT && ws.mode == WS_SHARE) we_host_rx(p, n);
     else if (p[0] == WE_ACK && ws.mode == WS_EDIT) we_guest_ack(p, n);
 }
+

@@ -865,6 +865,13 @@ static void t_project(void)
     trk[3].p[P_SLOOP] = 3;
     trk[4].p[P_SLOOP] = 4;
     trk[5].p[P_SREL] = 127;
+    arp_set(&trk[6], P_AMODE, 3);                           /* the arpeggiator (xp4): UP-DN 1/32 OCT 4 GATE 70 % LATCH 4TH RND */
+    arp_set(&trk[6], P_ARATE, 5);
+    arp_set(&trk[6], P_AOCT, 4);
+    arp_set(&trk[6], P_AGATE, 7);
+    arp_set(&trk[6], P_ALATCH, 1);
+    arp_set(&trk[6], P_AACC, 4);
+    arp_set(&trk[6], P_ASLIDE, 5);
     project_save(0);
     power_cycle();
     project_load(0);
@@ -872,10 +879,16 @@ static void t_project(void)
                                                 trk[2].p[P_SREL] == 3 && trk[2].p[P_SLOOP] == 2 &&
                                                 trk[5].p[P_SREL] == 127 && trk[2].p[P_SPLAY] == 1 &&
                                                 trk[2].p[P_SCUT] == 1 && trk[3].p[P_SLOOP] == 3 && trk[4].p[P_SLOOP] == 4);
+    check("a project keeps each track's ARP (MODE RATE OCT GATE LATCH ACCNT SLIDE; the others' at their defaults)",
+          arp_get(&trk[6], P_AMODE) == 3 && arp_get(&trk[6], P_ARATE) == 5 && arp_get(&trk[6], P_AOCT) == 4 && arp_get(&trk[6], P_AGATE) == 7 &&
+              arp_get(&trk[6], P_ALATCH) == 1 && arp_get(&trk[6], P_AACC) == 4 && arp_get(&trk[6], P_ASLIDE) == 5 && arp_get(&trk[5], P_AMODE) == 0 &&
+              arp_get(&trk[5], P_ARATE) == 3 && arp_get(&trk[5], P_AOCT) == 1 && proj_slot[0].xp4[5][0] == 0 &&
+              proj_slot[0].xp4[6][1] == 2 && proj_slot[0].xp4[6][2] == 3);
     check(".. the other parameters past the block where they were (xp)", proj_slot[0].xp[2][0] == 0 &&
                                                                        proj_xp_get(&proj_slot[0], 2, P_IMIX) == 127);
     memset(proj_slot[0].xp2, 0, sizeof proj_slot[0].xp2);   /* a record from before them: 0 there */
     memset(proj_slot[0].xp3, 0, sizeof proj_slot[0].xp3);
+    memset(proj_slot[0].xp4, 0, sizeof proj_slot[0].xp4);
     proj_slot[0].sum = proj_sum(&proj_slot[0]);
     proj_load(0, 0);
     check("a project from before: ATK 0, SUS 0, REL 40, LOOP OFF, PLAY KEY", trk[2].p[P_SATK] == 0 &&
@@ -884,6 +897,9 @@ static void t_project(void)
                                                                              trk[2].p[P_SLOOP] == 0 &&
                                                                              trk[2].p[P_SPLAY] == 0 &&
                                                                              trk[2].p[P_SCUT] == 0);
+    check("a project from before the arpeggiator: ARP OFF, 1/16, OCT 1, the rest 0", arp_get(&trk[6], P_AMODE) == 0 &&
+          arp_get(&trk[6], P_ARATE) == 3 && arp_get(&trk[6], P_AOCT) == 1 && arp_get(&trk[6], P_AGATE) == 0 && arp_get(&trk[6], P_ALATCH) == 0 &&
+          arp_get(&trk[6], P_AACC) == 0 && arp_get(&trk[6], P_ASLIDE) == 0);
 }
 static void t_presets(void)
 {
