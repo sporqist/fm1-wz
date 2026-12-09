@@ -111,7 +111,9 @@ PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "dr
           "hp_fail", "hp_fails", "hp_disc", "hp_key", "hp_retry_ms", "hp_next_ms", "hp_state", "hp_state_ms",
           "hp_store",
           # appended (hp-swi, headphone_audio.h hp_swi_diag): the encoder in its software interrupt
-          "swi_runs", "swi_us_max", "swi_main", "swi_deferred")
+          "swi_runs", "swi_us_max", "swi_main", "swi_deferred", "send_gap_ms",
+          # the longest single SDK task run or inline timer since the previous query (ble.c hp_run_diag)
+          "run_us", "run_what", "run_fn", "run_pc")
 HP_STATES = ("STARTING", "IDLE", "INQUIRY", "CHOOSING", "CONNECTING", "OPENING", "STREAMING", "STOPPING", "FAILED",
              "UNAVAILABLE", "PAIR_FOUND", "PAIR_DRAINING")
 HP_FAILS = {0xF001: "page refused by the SDK", 0xF002: "page timed out (no HCI answer in 20 s)",
@@ -267,6 +269,12 @@ def phones_rows(d, prev):
         out.append(("encoder interrupt", f"runs {rate('swi_runs')}  longest {p['swi_us_max']} us  "
                                          f"main-loop fallback {rate('swi_main')}  put off by a pull "
                                          f"{rate('swi_deferred')}"))
+    if "run_pc" in p:
+        w = p["run_what"]
+        who = f"task {w & 255}" if w & 255 else "timer"
+        out.append(("longest SDK run", f"{p['run_us']} us, {who}" +
+                    (f" message {(w >> 8) & 0xFFFF} argc {w >> 24}" if w & 255 else "") +
+                    f" fn {p['run_fn']:#x} pc {p['run_pc']:#x}   send gap {p['send_gap_ms']} ms (this poll)"))
     hints = []
     if p["active"]:
         if p["pull_ms"] > 100 or p["pull_max_ms"] > 200 or (delta("full") or 0) > 0:

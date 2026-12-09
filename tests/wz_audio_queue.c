@@ -390,7 +390,7 @@ static struct swi_result swi_link(const char *name, unsigned heavy_us, unsigned 
         if (cpu && !encode_left && swi_pending) {
             unsigned before = frames_written;
             swi_pending = 0;
-            headphone_audio_swi();
+            headphone_audio_swi(0);
             encode_left = (frames_written - before) * ENCODE_US;
         }
         if (cpu && encode_left) {

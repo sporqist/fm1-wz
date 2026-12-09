@@ -44,6 +44,7 @@ isr_hp_swi:                         /* as hal/fm1_isr.S FM1_ISR, the latch clear
 	r0 = 32436644                   /* ILAT_CLR */
 	r1 = 128
 	[r0 + 0] = r1
+	r0 = reti                       /* the interrupted main-loop PC: the body samples it (ble.c ble_media_ran) */
 	call headphone_audio_swi
 	{r3-r0} = [sp++]
 	{psr, rets, reti} = [sp++]

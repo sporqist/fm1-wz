@@ -76,6 +76,8 @@ static volatile struct {
     unsigned shed_bytes, shed_frames, pulling, kicks, kicks_seen;
     uint32_t at;                                  /* core_ms() of the encoder's last run */
     uint32_t runs, ticks, main, deferred;         /* hp_swi_diag */
+    uint32_t send_gap;                            /* the longest time between two pulls since the last query */
+    uint32_t pc, samples;                         /* where the interrupt came in: the latest, how many */
 } swi __attribute__((section(".pool")));
 extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
@@ -195,6 +197,15 @@ void hp_swi_diag(uint32_t w[HP_SWI_N])
     w[1] = swi.ticks / 24u;
     w[2] = swi.main;
     w[3] = swi.deferred;
+    w[4] = swi.send_gap;
+    swi.send_gap = 0;
+}
+
+uint32_t headphone_audio_sample(uint32_t *pc)
+{
+    uint32_t n = swi.samples;
+    if (pc) *pc = swi.pc;
+    return n;
 }
 #endif
 
@@ -511,8 +522,10 @@ static unsigned encode_run(unsigned limit)
 extern volatile uint32_t core_audio_isr_ticks; /* audio.c: the audio ISR's ticks since power-on */
 /* The software interrupt: everything the ring holds, in one run. It cannot yield to the main loop, so a limit would
  * only end the run early. The time kept leaves out the audio ISR's renders inside it. */
-void headphone_audio_swi(void)
+void headphone_audio_swi(uint32_t pc)
 {
+    swi.pc = pc;
+    ++swi.samples;
     if (!active)
         return;
     if (swi.pulling) {
@@ -622,6 +635,7 @@ static int take_packet(uint8_t *packet, uint16_t capacity, int *frame_size)
 #if WZ_WIFI_SESSION
     trace.consumed += n;
     uint32_t now = core_ms();
+    if (packets && now - trace.pulled > swi.send_gap) swi.send_gap = now - trace.pulled;
     trace.peak_pull = hp_pull_gap(now);
     trace.pulled = now;
     trace.pulled_signal = trace.lost_signal;
