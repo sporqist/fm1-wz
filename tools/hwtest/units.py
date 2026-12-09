@@ -36,6 +36,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import edproto  # noqa: E402
 import fm1_remote  # noqa: E402
+import handsoff  # noqa: E402
 import linkdiag  # noqa: E402
 
 MATCH = linkdiag.MATCH                       # "hortator", "wz fm-1", "fm-1"
@@ -136,6 +137,7 @@ class Unit(fm1_remote.Remote):
         self.ident = {}
         self.silent_ok = False
         self.last_now = None
+        self.own = handsoff.Ownership()          # replaced by the rig's, shared by both units
         self._seq = 0
         super().__init__(midi, f"{role}:{pp.in_name}", pp.in_index, pp.out_index, rec)
 
@@ -255,11 +257,23 @@ class Unit(fm1_remote.Remote):
         self.assert_silent()
         return self.down(key)
 
-    def stop_if_playing(self):
-        """stopping never needs the silence check; the screen says whether the sequencer runs"""
+    def tap(self, key, hold=None, **kw):
+        """Remote.tap, with the ownership rule for PLAY: PLAY on a stopped unit starts playback this run owns; PLAY on a
+        running unit stops it, which is allowed only for playback this run started (handsoff.NotOwned otherwise)."""
+        if str(key).upper() == "PLAY":
+            if self.screen().seq:
+                if not self.own.may_stop(self.role):
+                    raise handsoff.NotOwned(f"{self.name}: playing, and this run did not start it; PLAY (stop) not sent")
+            else:
+                self.own.started_play(self.role)
+        return super().tap(key, hold=hold, **kw)
+
+    def stop_if_playing(self, force=False):
+        """stop playback this run started; the screen after. Playback it did not start is left running (the caller sees
+        s.seq): the owner's. force=True is the `stop` command, where the user asked for exactly that."""
         s = self.screen()
-        if s.seq:
-            self.tap("PLAY", expect_change=False)
+        if s.seq and (force or self.own.may_stop(self.role)):
+            fm1_remote.Remote.tap(self, "PLAY", expect_change=False)
             end = time.time() + 5
             while time.time() < end:
                 s = self.screen()
@@ -397,8 +411,11 @@ def compat(units, expect_firmware=None, expect_pcount=None):
 class Rig:
     """the opened units by role. Use as a context manager: the ports are closed on the way out, whatever happened."""
 
-    def __init__(self, midi, units, roles, rec, log, args=None):
+    def __init__(self, midi, units, roles, rec, log, args=None, own=None):
         self.midi, self.units, self.roles, self.rec, self.log, self.args = midi, units, roles, rec, log, args
+        self.own = own or handsoff.Ownership()
+        for u in units.values():
+            u.own = self.own
 
     @property
     def A(self):
@@ -430,8 +447,10 @@ class Rig:
         self.close()
 
 
-def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True):
-    """discover, pair ports with outputs by measurement, identify, assign roles. Raises SystemExit with a reason."""
+def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True, gate=True, own=None):
+    """discover, pair ports with outputs by measurement, HANDS-OFF GATE, identify, assign roles. Raises SystemExit with a
+    reason. The gate (handsoff.check_units) is read-only and runs before identity, because identity may open a HOST page on a
+    unit whose radio is down. gate=False only for finding the units again after a restart in a run that already passed it."""
     midi = midi or linkdiag.backend("auto")
     pairs = discover(midi, log)
     if not pairs:
@@ -439,6 +458,8 @@ def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True):
                          "(close the editor, the installer and linkdiag.py: MIDI ports are exclusive on Windows)")
     units = [Unit(midi, pp, rec) for pp in pairs]
     try:
+        if gate:
+            handsoff.check_units(units, units_free=bool(getattr(args, "units_free", False)), log=log, rec=rec)
         for u in units:
             read_identity(u, log, bring_up_radio)
         roles = load_roles(getattr(args, "roles", None), getattr(args, "a_mac", None), getattr(args, "b_mac", None))
@@ -449,8 +470,8 @@ def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True):
                 midi.close(u.handle)
             except Exception:
                 pass
-        raise SystemExit(f"units: {e}")
-    rig = Rig(midi, mapping, roles, rec, log, args)
+        raise SystemExit(str(e) if isinstance(e, handsoff.Busy) else f"units: {e}")
+    rig = Rig(midi, mapping, roles, rec, log, args, own)
     for r, u in mapping.items():
         log(f"{r}: {u.pp.in_name!r} -> out {u.pp.out_name!r}  radio {u.ident['mac']}  firmware {u.ident['firmware']}")
     return rig
@@ -475,7 +496,7 @@ def reopen_rig(rig, timeout=150, wait_s=3.0):
     while time.time() < end:
         time.sleep(wait_s)
         try:
-            return open_rig(rig.args, rig.rec, rig.log)
+            return open_rig(rig.args, rig.rec, rig.log, gate=False, own=rig.own)
         except SystemExit as e:
             last = e
     raise SystemExit(f"units did not come back within {timeout} s: {last}")

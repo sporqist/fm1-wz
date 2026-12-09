@@ -35,7 +35,8 @@ class SlotC:
 
     def prepare(self, load=True):
         u = self.u
-        u.stop_if_playing()
+        if u.stop_if_playing().seq:                 # stops only playback this run started
+            raise ScratchError(f"{u.name}: playing, and not started by this run; not touching it")
         st = u.state()
         if st["noflash"]:
             raise ScratchError(f"{u.name}: no flash this boot (NOFLASH): backup and restore are refused")
@@ -113,7 +114,8 @@ class SlotC:
 
 def seed(unit, src_slot, log=print):
     """hwtest.py seed-c: copy slot src_slot's project (flash copy) into slot C when C is empty. Never overwrites."""
-    unit.stop_if_playing()
+    if unit.stop_if_playing().seq:
+        raise ScratchError(f"{unit.name}: playing, and not started by this run; not touching it")
     lst = unit.backup_list()
     cobjs = edproto.objs_of_slot(edproto.SLOT_C)
     if lst[cobjs[0]].present:

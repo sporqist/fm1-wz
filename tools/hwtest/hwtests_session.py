@@ -165,9 +165,12 @@ def t_fullctl(ctx):
     ctx.step("0. before the session: the guest's selected track and baselines (editor commands are refused in a session)")
     pre = {u.role: (u.screen().linked, u.screen().lead) for u in (host, guest)}
     if any(v[0] for v in pre.values()):
-        # a session already up (whoever made it): SELECT below is refused in it (rc 6 LEAVE SESSION), so leave it
-        ctx.info(session_found=pre)
-        ctx.sessions = True
+        # a session this run did not create (the gate refuses it unless --units-free): SELECT below is refused in a
+        # session (rc 6 LEAVE SESSION). Leaving it is the owner's call, so it needs --units-free; never otherwise.
+        if not getattr(ctx.args, "units_free", False):
+            raise Abort(f"HANDS-OFF: a session this run did not create is up {pre}; not leaving it. Nothing was changed. "
+                        f"Run again with --units-free if the owner confirms the units are free")
+        ctx.info(session_found=pre, left_under="--units-free")
         import fm1_remote
         for u in (host, guest):
             fm1_remote.leave_session(u)

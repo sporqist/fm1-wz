@@ -105,10 +105,10 @@ def ensure_silent(u, fix=False, log=lambda m: None):
     Sets u.silent_ok (and the uptime baseline) only on success."""
     u.silent_ok = False
     rec = {"unit": u.role, "name": u.name}
-    s = u.stop_if_playing()                                   # stopping is always allowed, and the quietest state
+    s = u.stop_if_playing()                                   # stops only playback this run started (units.Unit)
     rec["stopped_first"] = not s.seq
     if s.seq:
-        raise Unsilent(f"{u.name}: still playing after STOP; nothing will be sent")
+        raise Unsilent(f"{u.name}: playing, and not stopped by this run (it is not ours to stop); nothing will be sent")
     s = u.nav(["AUDIO OUTPUT"])
     s = u.settle(timeout=3)
     rv = route_verdict(s)

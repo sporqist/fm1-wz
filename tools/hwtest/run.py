@@ -12,11 +12,14 @@
   python tools/hwtest/run.py soak [--minutes 15]      a session left running, both units sampled every 5 s
   python tools/hwtest/run.py phones [--seconds 300]   the headphone stream at volume 0 (needs a saved headset)
   python tools/hwtest/run.py overnight [--rounds 1]   all of them in turn, each in its own process
-  python tools/hwtest/run.py stop                     stop every unit that answers, keys up (no roles needed)
+  python tools/hwtest/run.py stop                     stop every unit that answers, keys up (no roles needed; stops ANYTHING playing)
   python tools/hwtest/run.py seed-c --from A          copy a project into an EMPTY slot C (never overwrites)
 
 Every command takes --dry-run: print the plan and exit; no MIDI port is listed or opened. Logs are JSON lines in --log-dir
 (default hwtest-logs/<time>/). Exit codes: 0 pass, 1 a check failed, 2 skipped or could not start, 130 interrupted.
+Hands off: before anything is sent that changes a unit, a read-only gate (handsoff.py) refuses the whole run when a unit is playing,
+in a session this run did not create, streaming to a headset or shows panel activity. --units-free (owner confirmed) lets the
+test leave a stale session; a playing unit is refused regardless. The test only ever stops playback and leaves sessions it started.
 Silence: every test starts with the guard (silence.py): AUDIO OUTPUT must read DIGITAL ONLY, a connected headset goes to
 volume 0, or the test aborts having played nothing. --fix-route sets the route (the one setting this tool ever changes)."""
 import argparse
@@ -47,6 +50,7 @@ SPECS = [
     Spec("preflight", "ports, identity, firmware, silence guard, slot C", "the rig is what the other tests assume",
          lambda a: 1.0, "1", False, False,
          ["pair every FM-1 input with the output that answers it (editor INFO with a fresh sequence number)",
+          "HANDS-OFF GATE, read only: refuse the run if a unit is playing, in a session, streaming to a headset or in use",
           "identify each unit: INFO firmware, diagnostics record, radio address (HOST page for a moment if the radio is down)",
           "assign roles A and B from the roles file by radio address",
           "compare the two units' INFO fields and diagnostics layout (same firmware, RP_VERSION 4 builds)",
@@ -114,6 +118,9 @@ def add_common(p):
     g.add_argument("--roles", help="roles file (default tools/hwtest/roles.json, else roles.example.json)")
     g.add_argument("--a-mac", help="radio address of unit A (overrides the roles file)")
     g.add_argument("--b-mac", help="radio address of unit B")
+    g.add_argument("--units-free", action="store_true", dest="units_free",
+                   help="the owner confirmed the units are free: the test may leave a stale session and ignores panel activity. "
+                        "A unit that is playing or streaming to a headset is refused regardless")
     g.add_argument("--fix-route", action="store_true", help="set AUDIO OUTPUT > ROUTE to DIGITAL ONLY if it is not")
     g.add_argument("--sound-ok", action="store_true", help="the owner wants to hear: leave the route and the headset volume as set (daytime only)")
     g.add_argument("--expect-firmware", help="e.g. 1.4.0; a unit reporting another version fails the compatibility check")
@@ -177,7 +184,7 @@ def dry_run(args):
             for n in OVERNIGHT + (["phones"] if args.with_phones else []):
                 plan(BY_NAME[n], args)
                 total += BY_NAME[n].minutes(args)
-        out(f"\nabout {total:.0f} min in all; the units are stopped between tests (`stop`), the silence guard runs at the "
+        out(f"\nabout {total:.0f} min in all; each test's cleanup stops only what it started, the hands-off gate and the silence guard runs at the "
             f"start of every test")
     elif args.cmd == "discover":
         out("discover: every input/output whose name looks like an FM-1 is paired by sending an editor INFO; each unit is "
@@ -187,6 +194,8 @@ def dry_run(args):
         out("stop: PLAY is pressed on any unit that runs, keys are released; no roles, no guard (stopping is silent)")
     elif args.cmd == "seed-c":
         out(f"seed-c: copy slot {args.src}'s project into slot C on each unit whose C is empty; never overwrites")
+    out("hands-off gate before anything is sent that changes a unit: read-only; refused when a unit is playing, in a session, "
+        "streaming to a headset or shows panel activity (--units-free: owner confirmed, overrides session and panel only)")
     out("silence guard before any PLAY, note or chord: AUDIO OUTPUT ROUTE = DIGITAL ONLY with ANALOGUE OFF, headset volume 0")
     return 0
 
@@ -298,7 +307,7 @@ def cmd_stop(args):
     try:
         for u in rig.all():
             try:
-                s = u.stop_if_playing()
+                s = u.stop_if_playing(force=True)               # the user asked: this stops whatever plays
                 u.allup()
                 u.home()
                 log.write("stopped", unit=u.name, seq=s.seq)
@@ -345,7 +354,7 @@ def common_argv(args):
                       ("--audio-devices", args.audio_devices), ("--audio-api", args.audio_api)):
         if val is not None:
             out += [flag, str(val)]
-    for flag, on in (("--sound-ok", args.sound_ok), ("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
+    for flag, on in (("--units-free", args.units_free), ("--sound-ok", args.sound_ok), ("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
         if on:
             out.append(flag)
     out += ["--runs", str(args.runs), "--minutes", str(args.minutes), "--interval", str(args.interval),
@@ -385,7 +394,9 @@ def cmd_overnight(args):
             t0 = time.time()
             code = run_child([n] + com, spec.minutes(args) * 60 * 2 + 300)
             rows.append({"round": r + 1, "test": n, "exit": code, "seconds": round(time.time() - t0)})
-            run_child(["stop"] + com, 120)                      # whatever happened: stopped, keys up
+            if code == 124:                                     # killed on the timeout: its cleanup may not have run, and
+                run_child(["stop"] + com, 120)                  # only then is what plays certainly this run's. Otherwise the
+                                                                # test's own cleanup stopped what it started; the owner's is left
             time.sleep(5)
             (d / "overnight-summary.json").write_text(json.dumps(rows, indent=1))
     print("\n== overnight summary ==")

@@ -12,13 +12,16 @@ Log records (one JSON object a line, always with `t` epoch seconds and `test`):
 
 Exit codes: 0 pass, 1 a check failed, 2 skipped or could not start (a precondition: needs a unit, silence guard, slot C),
 130 interrupted. A test is safe to abort at any time (Ctrl+C, SIGTERM, a closed terminal): the cleanup runs in a
-`finally`: both units stopped and every key released, a session this test started left, slot C restored from its backup.
-It never saves, and never writes a slot but C."""
+`finally`: playback this test started stopped and every key released, a session this test started left, slot C restored
+from its backup. Playback and sessions it did not start are left as found (handsoff.py). It never saves, and never writes
+a slot but C."""
 import json
 import signal
 import threading
 import time
 from pathlib import Path
+
+import handsoff
 
 EXIT = {"pass": 0, "fail": 1, "skipped": 2, "aborted": 2, "interrupted": 130}
 
@@ -84,9 +87,24 @@ class Ctx:
     def __init__(self, test, args, rig, log):
         self.test, self.args, self.rig, self.log = test, args, rig, log
         self.checks, self.failed = 0, []
-        self.sessions = False             # set by a test that links the units: cleanup leaves the session
+        self.own = getattr(rig, "own", None) or handsoff.Ownership()    # what this run started (shared with the units)
         self.slotcs = []
         self.t0 = time.time()
+
+    sessions = property(lambda s: bool(s.own.sessions))      # this run created a session: cleanup leaves it
+
+    def claim_session(self, *units):
+        """called by link() before it pairs: this run is about to create a session on these units. Refuses (Abort) when one
+        of them is already in a session this run did not create, unless --units-free: then the pairing leaves it."""
+        free = bool(getattr(self.args, "units_free", False))
+        for u in units:
+            if u.role in self.own.sessions:
+                continue
+            s = u.screen()
+            if (s.linked or s.num("fml")) and not free:
+                raise Abort(f"HANDS-OFF: {u.name} is in a session this run did not create (linked={s.linked}); the "
+                            f"pairing would leave it. Nothing was changed. --units-free if the owner confirms it is free")
+        self.own.claim_session(*[u.role for u in units])
 
     A = property(lambda s: s.rig.A)
     B = property(lambda s: s.rig.B)
@@ -140,7 +158,8 @@ def summarize(ctx, outcome):
 
 
 def cleanup(ctx):
-    """leave the units stopped, keys up, out of a session this test made, slot C as found. Never raises."""
+    """leave the units out of a session this test made, stop playback this test started, keys up, slot C as found. Never
+    raises. Playback or a session the test did not start is left alone and logged (left_running_not_ours)."""
     rec = {"units": {}}
     for u in ctx.units:
         r = rec["units"].setdefault(u.role, {})
@@ -148,21 +167,23 @@ def cleanup(ctx):
             s = u.stop_if_playing()
             u.allup()
             r["stopped"] = not s.seq
+            if s.seq:
+                r["left_running_not_ours"] = not ctx.own.may_stop(u.role)
         except Exception as e:
             r["stop_error"] = f"{type(e).__name__}: {e}"
-    if ctx.sessions:
+    for u in ctx.units:
+        if not ctx.own.may_leave(u.role):
+            continue
         import fm1_remote
-        for u in ctx.units:
-            try:
-                fm1_remote.leave_session(u)
-                u.home()
-                r = rec["units"].setdefault(u.role, {})
-                r["left_session"] = True
-            except Exception as e:
-                rec["units"].setdefault(u.role, {})["leave_error"] = f"{type(e).__name__}: {e}"
+        try:
+            fm1_remote.leave_session(u)
+            u.home()
+            rec["units"].setdefault(u.role, {})["left_session"] = True
+        except Exception as e:
+            rec["units"].setdefault(u.role, {})["leave_error"] = f"{type(e).__name__}: {e}"
     for sc in ctx.slotcs:
         rec.setdefault("slot_c", {})[sc.u.role] = sc.finish()
-    for u in ctx.units:                                # the final word: stopped, whatever happened above
+    for u in ctx.units:                                # the final word, read only
         try:
             s = u.screen()
             rec["units"].setdefault(u.role, {})["final_seq"] = s.seq
@@ -170,7 +191,8 @@ def cleanup(ctx):
         except Exception as e:
             rec["units"].setdefault(u.role, {})["final_error"] = f"{type(e).__name__}: {e}"
     ctx.log.write("cleanup", **rec)
-    ok = all(v.get("final_seq", 0) == 0 and "final_error" not in v for v in rec["units"].values())
-    if not ok:
-        ctx.log.say(f"CLEANUP: a unit may still be playing: {rec['units']}")
+    bad = {r: v for r, v in rec["units"].items()
+           if (v.get("final_seq", 0) and not v.get("left_running_not_ours")) or "final_error" in v}
+    if bad:
+        ctx.log.say(f"CLEANUP: a unit may still be playing: {bad}")
     return rec

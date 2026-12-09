@@ -32,7 +32,7 @@ def start(ctx, u, timeout=4.0):
 
 
 def stop(u, timeout=5.0):
-    """seconds until stopped (PLAY pressed if it runs), None if it still runs"""
+    """seconds until stopped (PLAY pressed if it runs and this run started it: Unit.tap refuses otherwise), None if it still runs"""
     if not u.screen().seq:
         return 0.0
     u.tap("PLAY", expect_change=False)
@@ -42,7 +42,7 @@ def stop(u, timeout=5.0):
 
 def link(ctx, host, guest, tag=""):
     """pair host and guest as pairtest does; a check with the measured times"""
-    ctx.sessions = True
+    ctx.claim_session(host, guest)               # refuses a session this run did not create; marks the one it creates
     out = fm1_remote.pair_once(host, guest, ctx.log.recorder())
     ok = out["outcome"] == "linked" and out.get("digits_match", True)
     ctx.check(f"pair {host.role}->{guest.role} {tag}".strip(), ok, limit="linked within 90 s, digits equal",

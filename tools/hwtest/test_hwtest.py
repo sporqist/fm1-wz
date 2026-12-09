@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 import audio  # noqa: E402
 import edproto  # noqa: E402
 import fm1_remote  # noqa: E402
+import handsoff  # noqa: E402
 import harness  # noqa: E402
 import run as hwtest  # noqa: E402
 import linkdiag  # noqa: E402
@@ -53,13 +54,22 @@ def ed_error(cmd, seq, rc, detail, msg=""):
     return bytes([0xF0, 0x7D, 0x48, 0x54, cmd, seq, rc, detail]) + msg.encode() + b"\0\xF7"
 
 
-def diag_reply(kind, now=None):
-    """a recorded diagnostics answer; now patched (u32 at offset 28 of the body) and the frame re-checked"""
+def diag_reply(kind, now=None, phones_active=None):
+    """a recorded diagnostics answer; now patched (u32 at offset 28 of the body), the headphone section's `active` flag
+    patched when phones_active is given (the recordings were taken while a headset streamed), the frame re-checked"""
     sysex = bytes.fromhex(FIX[kind])
-    if now is None:
+    if now is None and phones_active is None:
         return sysex
     body = bytearray(linkdiag.answer(sysex))
-    struct.pack_into("<I", body, 28, now)
+    if now is not None:
+        struct.pack_into("<I", body, 28, now)
+    if phones_active is not None:
+        at = 316 + linkdiag.RING * (8 + linkdiag.SNAP)
+        while at + 2 <= len(body):
+            tag, size = chr(body[at]), body[at + 1]
+            if tag == "H":
+                struct.pack_into("<I", body, at + 2 + 4 * linkdiag.PHONES.index("active"), phones_active)
+            at += 2 + size
     return linkdiag.frame(linkdiag.CMD, bytes(body))
 
 
@@ -95,6 +105,7 @@ class FakeDev:
         self.answer_info = True
         self.state = state_block()
         self.ed_override = {}                   # cmd -> reply builder(seq)
+        self.phones_active = 0                  # the diagnostics' headphone section: nobody is streaming
 
     def on(self, data):
         self.received.append(bytes(data))
@@ -109,7 +120,7 @@ class FakeDev:
         body = linkdiag.answer(data)
         if body is not None:
             self.now += 50
-            sysex = diag_reply(self.diag, self.now)
+            sysex = diag_reply(self.diag, self.now, self.phones_active)
             return [sysex]
         body = fm1_remote.reply_body(data, fm1_remote.CMD)
         if body is not None:
@@ -117,7 +128,7 @@ class FakeDev:
                 self.seq ^= 1
             text = self.screen or screen_text([("ROUTE", "DIGITAL ONLY"), ("SPEAKER EQ", "FLAT"), ("USB LEVEL", "MASTER"),
                                                ("LIMITER", "CLASSIC"), ("MONITOR ALIGNMENT", "")], "AUDIO OUTPUT",
-                                              "USB + BT / ANALOGUE OFF", seq=self.seq)
+                                              "USB + BT / ANALOGUE OFF", seq=self.seq, menu=0)
             return [remote_frame(text)]
         return []
 
@@ -312,7 +323,7 @@ class StubUnit:
         self.page, self.calls, self.silent_ok, self.last_now = "", [], False, None
         self.seq = 0
 
-    def stop_if_playing(self):
+    def stop_if_playing(self, force=False):
         self.calls.append("stop")
         return fm1_remote.Screen(screen_text(None, seq=self.seq))
 
@@ -522,8 +533,9 @@ class FakeEditorUnit:
         self.ident, self.cue_refused = {"mac": A_MAC}, False
         self.stopped = 0
 
-    def stop_if_playing(self):
+    def stop_if_playing(self, force=False):
         self.stopped += 1
+        return fm1_remote.Screen(screen_text(None, seq=0))
 
     def state(self):
         return dict(playing=0, slot=self.loaded, dirty=self.dirty, noflash=False, restoring=False)
@@ -931,11 +943,14 @@ class HarnessPieces(unittest.TestCase):
             self.assertEqual(ctx.failed, ["step"])
             with self.assertRaises(KeyboardInterrupt):
                 ctx.guarded("step2", lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+            ctx.log.close()
 
-    def test_cleanup_stops_a_running_unit_and_reports(self):
+    def cleanup_rig(self, started):
+        """a running unit A; cleanup with or without the run having started its playback"""
         class Rig:
             def __init__(s, units):
                 s.u = units
+                s.own = handsoff.Ownership()
 
             def all(s):
                 return s.u
@@ -944,23 +959,38 @@ class HarnessPieces(unittest.TestCase):
             role = "A"
             name = "A"
 
-            def __init__(s):
-                s.seq, s.up = 1, 0
+            def __init__(s, own):
+                s.seq, s.up, s.own = 1, 0, own
 
-            def stop_if_playing(s):
-                s.seq = 0
-                return fm1_remote.Screen(screen_text(None, seq=0))
+            def stop_if_playing(s, force=False):
+                if s.own.may_stop(s.role) or force:
+                    s.seq = 0
+                return fm1_remote.Screen(screen_text(None, seq=s.seq))
 
             def allup(s):
                 s.up += 1
 
             def screen(s):
                 return fm1_remote.Screen(screen_text(None, seq=s.seq))
-        with tempfile.TemporaryDirectory() as d:
-            u = U1()
-            ctx = harness.Ctx("demo", None, Rig([u]), harness.Log(Path(d) / "t.jsonl", "demo", echo=False))
-            rec = harness.cleanup(ctx)
-            self.assertEqual((u.seq, u.up, rec["units"]["A"]["final_seq"]), (0, 1, 0))
+        d = tempfile.mkdtemp()
+        rig = Rig([])
+        u = U1(rig.own)
+        rig.u = [u]
+        if started:
+            rig.own.started_play("A")
+        ctx = harness.Ctx("demo", None, rig, harness.Log(Path(d) / "t.jsonl", "demo", echo=False))
+        rec = harness.cleanup(ctx)
+        ctx.log.close()
+        return u, rec
+
+    def test_cleanup_stops_playback_it_started_and_reports(self):
+        u, rec = self.cleanup_rig(True)
+        self.assertEqual((u.seq, u.up, rec["units"]["A"]["final_seq"]), (0, 1, 0))
+
+    def test_cleanup_never_stops_playback_it_did_not_start(self):
+        u, rec = self.cleanup_rig(False)
+        self.assertEqual(u.seq, 1)                                  # still playing: the owner's
+        self.assertTrue(rec["units"]["A"]["left_running_not_ours"])
 
     def test_sample_reads_recorded_diagnostics(self):
         import hwtests
@@ -1021,7 +1051,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_wrong_route_aborts_before_any_play(self):
         x = FakeDev("X", 0, 2)
-        x.screen = AUDIO_OUT_BAD
+        x.screen = AUDIO_OUT_BAD.replace("menu=1", "menu=0")
         code, recs, midi = self.run_transport([x])
         self.assertEqual(code, 2)
         self.assertEqual(recs[-1]["outcome"], "aborted")
@@ -1053,6 +1083,302 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(code, 2)                                       # different firmware: nothing played
         self.assertIn("one firmware", recs[-1]["detail"])
         self.assertEqual((x.seq, y.seq), (0, 0))
+
+
+# ---- the hands-off gate and ownership (handsoff.py): mocked unit states, nothing opened
+def gate_screen(seq=0, linked=0, fml=0, guide=0, stream=0, media=0, menu=0, page=7, inp="--------------", notes=0, turning="-------",
+                hp="SCAN", toast=""):
+    return (f"RP1 t=1000 cmds=3 ack=ok\nmenu={menu} home=0 page={page} play={seq} seq={seq} lead=-1 busy=0 route=0(ROOT)\n"
+            f"fresh=1 input={inp} notes={notes} turning={turning}\ntoast={toast}\nbtmsg=\n"
+            f"guide={guide} fail=0 sas_state=0 sas=- name= mode=-1\nlinked={linked} fml={fml} hp={hp} media={media} stream={stream}\nK=NONE\n")
+
+
+class GateUnit:
+    """a unit as the gate sees it: a list of screens (the last repeats), INFO state, a diagnostics record. Records every
+    call: the gate may only read."""
+    def __init__(self, name="A", screens=None, playing=0, phones_active=0, fail=None, **kw):
+        self.name, self.pp = name, None
+        self.screens = screens or [gate_screen(**kw)]
+        self.playing, self.phones_active, self.fail = playing, phones_active, fail
+        self.calls = []
+        self.n = 0
+
+    def screen(self):
+        self.calls.append("screen")
+        if self.fail:
+            raise TimeoutError(self.fail)
+        t = self.screens[min(self.n, len(self.screens) - 1)]
+        self.n += 1
+        return fm1_remote.Screen(t)
+
+    def info(self):
+        self.calls.append("info")
+        return {"state": {"playing": self.playing}}
+
+    def diag(self):
+        self.calls.append("diag")
+        return {"now": 5000, "role": 0, "connected": 0, "pairing": 0, "phones": {"active": self.phones_active}}
+
+
+def gate(units, **kw):
+    return handsoff.check_units(units, polls=3, gap=0, sleep=lambda s: None, **kw)
+
+
+class HandsOffGate(unittest.TestCase):
+    def codes(self, **kw):
+        u = GateUnit(**kw)
+        try:
+            gate([u])
+        except handsoff.Busy as b:
+            return [c for f in b.findings for c, _ in f["reasons"]], u
+        return [], u
+
+    def test_free_units_pass_and_only_read(self):
+        a, b = GateUnit("A"), GateUnit("B")
+        rec = gate([a, b])
+        self.assertTrue(rec["ok"])
+        self.assertEqual(set(a.calls + b.calls), {"screen", "info", "diag"})        # reads only: no tap, turn, send
+
+    def test_a_playing_unit_refuses_the_run(self):
+        self.assertEqual(self.codes(seq=1)[0], ["playing"])
+        self.assertEqual(self.codes(playing=1)[0], ["playing"])                      # INFO alone is enough
+
+    def test_one_busy_unit_refuses_both(self):
+        a, b = GateUnit("A"), GateUnit("B", seq=1)
+        with self.assertRaises(handsoff.Busy) as c:
+            gate([a, b])
+        self.assertEqual([f["unit"] for f in c.exception.findings], ["B"])
+        self.assertIn("no key, knob, session, install or playback", str(c.exception))
+        self.assertIn("B", str(c.exception))
+
+    def test_a_session_this_run_did_not_create_refuses(self):
+        self.assertEqual(self.codes(linked=1, fml=1)[0], ["session"])               # the owner's B-hosted session
+        self.assertEqual(self.codes(guide=1)[0], ["session"])                        # a pairing in progress
+
+    def test_a_headset_streaming_refuses(self):
+        self.assertEqual(self.codes(stream=1)[0], ["headset"])
+        self.assertEqual(self.codes(media=1)[0], ["headset"])
+        self.assertEqual(self.codes(phones_active=1)[0], ["headset"])
+
+    def test_panel_activity_refuses(self):
+        self.assertEqual(self.codes(menu=3)[0], ["panel"])                           # the headphone menu is open
+        self.assertEqual(self.codes(inp="B-------------")[0], ["panel"])
+        self.assertEqual(self.codes(turning="--T----")[0], ["panel"])
+        moved = [gate_screen(page=7), gate_screen(page=7), gate_screen(page=9)]      # the page changed while watched
+        self.assertEqual(self.codes(screens=moved)[0], ["panel"])
+
+    def test_a_toast_or_a_quiet_page_is_not_activity(self):
+        self.assertEqual(self.codes(toast="FM-LINK: LEFT")[0], [])
+
+    def test_an_unreadable_unit_is_refused(self):
+        codes, u = self.codes(fail="no answer")
+        self.assertEqual(codes, ["unreadable"])
+
+    def test_units_free_allows_a_stale_session_and_panel_but_never_playing_or_a_headset(self):
+        u = GateUnit(linked=1, fml=1, menu=1)
+        rec = gate([u], units_free=True)
+        self.assertEqual(rec["overridden"][0]["codes"], ["session", "panel"])
+        for kw in ({"seq": 1}, {"playing": 1}, {"stream": 1}, {"phones_active": 1}):
+            with self.assertRaises(handsoff.Busy, msg=str(kw)):
+                gate([GateUnit(linked=1, **kw)], units_free=True)
+        with self.assertRaises(handsoff.Busy):
+            gate([GateUnit(fail="x")], units_free=True)
+
+    def test_the_gate_is_logged_with_the_facts(self):
+        class Rec:
+            def __init__(s):
+                s.r = []
+
+            def write(s, **kw):
+                s.r.append(kw)
+        rec = Rec()
+        with self.assertRaises(handsoff.Busy):
+            gate([GateUnit("B", seq=1, linked=1)], rec=rec)
+        w = rec.r[0]
+        self.assertEqual((w["kind"], w["ok"]), ("gate", False))
+        self.assertEqual(w["units"]["B"]["reasons"], ["playing", "session"])
+        self.assertEqual(w["units"]["B"]["facts"]["linked"], 1)
+
+
+class HandsOffRun(unittest.TestCase):
+    """the whole command on a fake rig: a busy unit gets nothing but reads"""
+
+    def run_cmd(self, argv, devs):
+        from unittest import mock
+        midi = FakeMidi(["WZ FM-1 0", "WZ FM-1 1"], ["Microsoft GS Wavetable Synth 0", "WZ FM-1 1", "WZ FM-1 2"], devs)
+        d = tempfile.mkdtemp()
+        with mock.patch.object(linkdiag, "backend", lambda name: midi), mock.patch.object(handsoff, "GAP_S", 0.0), \
+                mock.patch.object(fm1_remote, "leave_session", lambda u: self.fail("a session was left")):
+            with redirect_stdout(io.StringIO()):
+                code = hwtest.main(argv + ["--log-dir", d, "--a-mac", A_MAC, "--b-mac", B_MAC])
+        recs = [json.loads(l) for f in Path(d).glob("*.jsonl") for l in f.read_text().splitlines()]
+        return code, recs, midi
+
+    def writes(self, midi):
+        """remote-panel ops other than SCREEN (op 0), plus editor commands other than INFO"""
+        out = []
+        for _, m in midi.log:
+            b = fm1_remote.reply_body(m, fm1_remote.CMD)
+            if b is not None and b[0] != 0:
+                out.append(("op", b[0]))
+            elif m[1:4] == bytes([0x7D, 0x48, 0x54]) and m[4] != edproto.INFO:
+                out.append(("ed", m[4]))
+        return out
+
+    def test_owner_playing_on_b_aborts_everything_and_sends_no_write(self):
+        x, y = FakeDev("X", 0, 2, mac=A_MAC, diag="A_linked"), FakeDev("Y", 1, 1, mac=B_MAC, diag="B_linked")
+        y.seq = 1
+        y.state = state_block(playing=1)
+        for cmd in ("transport", "fullctl", "preflight", "sync"):
+            code, recs, midi = self.run_cmd([cmd], [x, y])
+            self.assertEqual(code, 2, cmd)
+            self.assertEqual(self.writes(midi), [], cmd)
+            self.assertEqual(y.seq, 1)                                               # still playing
+            res = [r for r in recs if r["kind"] == "result"][-1]
+            self.assertEqual(res["outcome"], "aborted")
+            self.assertIn("HANDS-OFF GATE", res["detail"])
+            gate_rec = [r for r in recs if r["kind"] == "gate"][-1]
+            self.assertFalse(gate_rec["ok"])
+            self.assertNotIn("silence", [r["kind"] for r in recs])                   # the guard (which navigates) never ran
+
+    def test_owner_session_on_both_aborts_and_units_free_does_not_override_playing(self):
+        x, y = FakeDev("X", 0, 2, mac=A_MAC, diag="A_linked"), FakeDev("Y", 1, 1, mac=B_MAC, diag="B_linked")
+        x.screen = screen_text(None, linked=1, fml=1, menu=0)
+        y.screen = screen_text(None, linked=1, fml=1, menu=0, seq=1)
+        code, recs, midi = self.run_cmd(["fullctl", "--units-free"], [x, y])
+        self.assertEqual((code, self.writes(midi)), (2, []))                         # B plays: refused despite --units-free
+        gate_rec = [r for r in recs if r["kind"] == "gate"][-1]
+        self.assertIn(["playing", "session"], [v["reasons"] for v in gate_rec["units"].values()])
+        self.assertIn(["session"], [v["reasons"] for v in gate_rec["units"].values()])
+
+    def test_the_stop_command_is_explicit_and_stops_what_plays(self):
+        from unittest import mock
+        x = FakeDev("X", 0, 2)
+        x.seq = 1
+        midi = FakeMidi(["WZ FM-1 0"], ["Microsoft GS Wavetable Synth 0", "WZ FM-1 1", "WZ FM-1 2"], [x])
+        with mock.patch.object(linkdiag, "backend", lambda name: midi), mock.patch.object(U.Unit, "home", lambda s: s.screen()):
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(hwtest.main(["stop", "--log-dir", tempfile.mkdtemp()]), 0)
+        self.assertEqual(x.seq, 0)
+
+
+class Ownership(unittest.TestCase):
+    def unit(self, seq=0):
+        midi, x, y = two_unit_midi()
+        x.seq = seq
+        u = U.Unit(midi, DISC(midi)[0], role="A")
+        u.own = handsoff.Ownership()
+        midi.log.clear()
+        return u, midi, x
+
+    def taps(self, midi):
+        return [1 for _, m in midi.log if (fm1_remote.reply_body(m, fm1_remote.CMD) or b"\xff")[0] == 3]
+
+    def test_pressing_play_on_a_stopped_unit_makes_it_ours_and_stoppable(self):
+        u, midi, x = self.unit(0)
+        u.tap("PLAY", expect_change=False)
+        self.assertEqual((x.seq, u.own.may_stop("A")), (1, True))
+        u.tap("PLAY", expect_change=False)
+        self.assertEqual(x.seq, 0)
+
+    def test_play_on_a_unit_that_plays_and_is_not_ours_sends_nothing(self):
+        u, midi, x = self.unit(1)
+        with self.assertRaises(handsoff.NotOwned):
+            u.tap("PLAY", expect_change=False)
+        self.assertEqual((x.seq, self.taps(midi)), (1, []))
+
+    def test_stop_if_playing_leaves_the_owners_playback_unless_forced(self):
+        u, midi, x = self.unit(1)
+        self.assertEqual(u.stop_if_playing().seq, 1)
+        self.assertEqual(self.taps(midi), [])
+        self.assertEqual(u.stop_if_playing(force=True).seq, 0)
+
+    def test_a_follower_of_our_host_is_ours_a_foreign_one_is_not(self):
+        o = handsoff.Ownership()
+        o.claim_session("A", "B")
+        self.assertFalse(o.may_stop("B"))                                            # nobody here started anything
+        o.started_play("A")
+        self.assertTrue(o.may_stop("A") and o.may_stop("B"))
+        lone = handsoff.Ownership()
+        lone.started_play("A")
+        self.assertFalse(lone.may_stop("B"))                                         # B is in no session of ours
+
+    def test_the_silence_guard_does_not_stop_the_owners_playback(self):
+        u = StubUnit()
+        u.seq = 1
+        u.stop_if_playing = lambda force=False: fm1_remote.Screen(screen_text(None, seq=1))
+        with self.assertRaises(silence.Unsilent) as c:
+            silence.ensure_silent(u)
+        self.assertIn("not ours", str(c.exception))
+
+    def test_cleanup_leaves_only_a_session_the_run_created(self):
+        from unittest import mock
+        left = []
+
+        class Rig:
+            def __init__(s):
+                s.own = handsoff.Ownership()
+                s.u = [GateUnit("A"), GateUnit("B")]
+                for k, u in zip("AB", s.u):
+                    u.role, u.stop_if_playing, u.allup, u.home = k, (lambda force=False, u=u: u.screen()), (lambda: None), (lambda: None)
+
+            def all(s):
+                return s.u
+        for claimed, want in ((False, []), (True, ["A", "B"])):
+            rig, left[:] = Rig(), []
+            if claimed:
+                rig.own.claim_session("A", "B")
+            ctx = harness.Ctx("demo", None, rig, harness.Log(Path(tempfile.mkdtemp()) / "t.jsonl", "demo", echo=False))
+            with mock.patch.object(fm1_remote, "leave_session", lambda u: left.append(u.role)):
+                harness.cleanup(ctx)
+            ctx.log.close()
+            self.assertEqual(left, want)
+
+    def stub_ctx(self, free):
+        import types
+        import hwtests_session as S
+
+        class SUnit(GateUnit):
+            def __init__(s, role):
+                super().__init__(role, linked=1)
+                s.role, s.left = role, False
+
+            def home(s):
+                raise RuntimeError("past step 0")
+        host, guest = SUnit("A"), SUnit("B")
+        ctx = types.SimpleNamespace(A=host, B=guest, args=types.SimpleNamespace(units_free=free), step=lambda *a, **k: None,
+                                    info=lambda **k: None)
+        return S, ctx
+
+    def test_fullctl_step0_does_not_leave_a_foreign_session(self):
+        from unittest import mock
+        S, ctx = self.stub_ctx(False)
+        with mock.patch.object(fm1_remote, "leave_session", lambda u: self.fail("left a foreign session")):
+            with self.assertRaises(harness.Abort) as c:
+                S.t_fullctl(ctx)
+        self.assertIn("HANDS-OFF", str(c.exception))
+
+    def test_fullctl_step0_leaves_a_stale_session_only_with_units_free(self):
+        from unittest import mock
+        S, ctx = self.stub_ctx(True)
+        left = []
+        with mock.patch.object(fm1_remote, "leave_session", lambda u: left.append(u.role)):
+            with self.assertRaises(RuntimeError):
+                S.t_fullctl(ctx)
+        self.assertEqual(left, ["A", "B"])
+
+    def test_link_refuses_a_session_that_is_not_ours(self):
+        import types
+        u = types.SimpleNamespace(role="A", name="A", screen=lambda: fm1_remote.Screen(gate_screen(linked=1)))
+        ctx = harness.Ctx("demo", types.SimpleNamespace(units_free=False), None,
+                          harness.Log(Path(tempfile.mkdtemp()) / "t.jsonl", "demo", echo=False))
+        with self.assertRaises(harness.Abort):
+            ctx.claim_session(u)
+        self.assertFalse(ctx.sessions)
+        ctx.args.units_free = True
+        ctx.claim_session(u)
+        self.assertTrue(ctx.sessions)
+        ctx.log.close()
 
 
 class CommandLine(unittest.TestCase):

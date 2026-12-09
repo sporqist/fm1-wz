@@ -47,6 +47,31 @@ a slot), so a name or an index says nothing. `units.py` (used by every script):
 (RP_VERSION itself is not on a wire; equal INFO and a session that reaches `fml=1` is the evidence). A mismatch aborts every
 test that needs a session and is reported by `preflight` and `discover`.
 
+## Hands off
+
+The owner may be playing on the units. **The suite never acts on a unit somebody is using.** Before anything is written, tapped,
+joined, installed or played, every command that opens the units (all tests, `discover`, `seed-c`) runs a read-only gate
+(`handsoff.py`): per unit a few reads of the remote panel's screen about a second apart, the editor INFO and the diagnostics
+record. The whole run is refused, having changed nothing, when a unit
+
+- **is playing** (screen `seq` / `play`, INFO `state.playing`),
+- **is in a session or a pairing** this run did not create (`linked`, `fml`, `guide`),
+- **has a headset streaming or opening audio** (`stream`, `media`, diagnostics `phones.active`),
+- **shows panel activity**: a menu is open, a key is held or a knob turns, or the page, transport or link changed while it
+  was watched, or
+- **cannot be read** (a unit that cannot be shown free is not touched).
+
+There is no last-input time in the diagnostics or the remote panel: `input=`, `notes=` and `turning=` report only what remote
+commands injected, not the scan's real keys. A person who touched the panel a minute ago and left a main screen is not seen;
+the gate is a floor, not proof. `--units-free` is how the owner confirms the units are free: it lets the run leave a stale
+session (and ignore a menu left open). It never overrides a unit that is playing or streaming to a headset.
+
+The run also tracks what it started (`Ownership`): it only stops playback it started itself (PLAY pressed on a stopped unit, or
+a guest following a host it started) and only leaves a session it created (`link()`). fullctl step 0 no longer leaves a session
+it finds, unless `--units-free`. The cleanup and the silence guard leave anything else exactly as found and log
+`left_running_not_ours`. `run.py stop` is the explicit command that stops whatever plays; `overnight` runs it only after a test
+was killed on its timeout.
+
 ## Silence
 
 Before any PLAY, note key, chord or anything that can render sound, every test runs the guard (`silence.py`) on every unit and
@@ -58,7 +83,8 @@ aborts, having played nothing, unless:
   while a headset is connected). The guard turns K1 down and reads it back; a headset showing N/A or UNKNOWN (the master sets
   the local mix) cannot be silenced from here and aborts. With no headset there is nothing to lower: DIGITAL ONLY leaves USB
   audio, which goes to the computer.
-- The unit is stopped first (stopping is always allowed).
+- Playback this run started is stopped first (stopping what the owner started is not this tool's to do; the hands-off gate
+  has refused a playing unit before this point).
 
 The guard runs again after any restart: `Unit.audible_tap()` / `audible_down()`, the only way the tests send PLAY or a note,
 refuse unless the guard passed for that unit and its uptime has not gone backwards since. The soak and `phones` re-run it
@@ -69,14 +95,14 @@ refuse unless the guard passed for that unit and its uptime has not gone backwar
 - A pass/fail per check, with the measured values and the limit, as JSON lines in `--log-dir` (default
   `hwtest-logs/<time>/<test>-<time>.jsonl`): `start`, `step`, `check` (`pass`, `measured`, `limit`), `info`, `cleanup`,
   `result`. The soak adds a `sample` line per unit per interval.
-- Safe to abort at any time: Ctrl+C, SIGTERM or a closed console run the cleanup: units stopped and keys released, a session
-  the test started left, slot C restored. `run.py stop` does the stopping on its own, without roles, if anything is left.
+- Safe to abort at any time: Ctrl+C, SIGTERM or a closed console run the cleanup: playback the test started stopped and keys released, a session
+  the test started left, slot C restored (playback and sessions it did not start are left as found). `run.py stop` does the stopping on its own, without roles, if anything is left.
 - **Slot C only.** Tests that edit the project (`fullctl`, `arp`, `sync`) refuse to start if slots A, B or D have unsaved
   changes (cueing C would park them) or C has (`--discard-c-edits` accepts losing those). They then BACKUP_GET C's record,
   lock bank and variations (CRC-32 checked) into `slotC-<role>-<time>/`, cue C, and at the end RESTORE them if C's flash
   copy differs or C shows unsaved edits, then compare the CRC-32 again. No test ever sends SAVE; the only flash write is that
   RESTORE of C's own backup (and `seed-c`, which you ask for, into an empty C).
-- Exit code 0 pass, 1 a check failed, 2 skipped or could not start (a unit missing, the silence guard, slot C), 130 interrupted.
+- Exit code 0 pass, 1 a check failed, 2 skipped or could not start (a unit missing, the hands-off gate, the silence guard, slot C), 130 interrupted.
 
 ## The tests
 
@@ -123,7 +149,8 @@ shows its personal project would); that K1 on the HEADPHONES page lowers the vol
 
 ## Offline tests
 
-`python tools/hwtest/test_hwtest.py` (59 tests, about 20 s, no device): port pairing with the swapped numbering of Windows,
+`python tools/hwtest/test_hwtest.py` (96 tests, about 50 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
+panel, unreadable, `--units-free`, nothing but reads sent, no write on a busy rig, ownership of playback and sessions); port pairing with the swapped numbering of Windows,
 a unit that does not answer, stale sequence numbers, the GS synth receiving nothing; roles by address whatever the port order,
 a third unit, a unit from before the arp merge, a different diagnostics layout; the silence verdict and guard on recorded-style
 screens (wrong route, status not confirming, headset loud, N/A, will not go down); that nothing audible is sent to an
