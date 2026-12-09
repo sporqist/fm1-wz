@@ -44,10 +44,16 @@ def parse():
     p = ID.parse_identity
     i = p(F.identity_reply("FM-1_901", A_FLASH, A_SER))
     ok(i and i.text == "FM-1_901" and i.model == "FM-1" and i.version == 901 and i.flash_id == A_FLASH and i.serial == A_SER
-       and not i.loader, "Hortator ident reply: product, flash id and serial after the first NUL")
+       and not i.loader, "Hortator ident reply: product, serial at body 16..21, flash id at 24..26")
+    # unit B's real reply (WZ Trapez, read from the unit 2026-12-09): 28-byte tail 464d2d315f373031 00..00 b36014 f0
+    real = bytes.fromhex("464d2d315f37303100" + "00" * 15 + "b36014")
+    msg = bytes([0, 0x59, 0x11, 27, 0, 0]) + real + bytes([~sum(real) & 0xFF])
+    i = p(b"\xF0" + ID.pack7(msg) + b"\xF7")
+    ok(i and i.text == "FM-1_701" and i.flash_id == B_FLASH and i.serial is None and i.version == 701,
+       "unit B's real bytes (text, zeros, b3 60 14 at body 24..26): product FM-1_701, flash id B36014")
     i = p(F.identity_reply("FM-1_701", flash=bytes([0xB3, 0x60, 0x14])))
     ok(i and i.text == "FM-1_701" and i.flash_id == B_FLASH and i.serial is None,
-       "Trapez reply (b3 60 14 after the NUL, nothing else): product FM-1_701, flash id B36014")
+       "Trapez-style reply (flash id only): product FM-1_701, flash id B36014")
     i = p(F.identity_reply("FM-1_900"))
     ok(i and i.text == "FM-1_900" and i.flash_id is None and not i.id.known and i.id.flash_id is None,
        "old Hortator reply (NULs only): product, no id")

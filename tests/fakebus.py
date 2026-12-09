@@ -10,14 +10,15 @@ import fm1_ident as ID  # noqa: E402
 
 
 def identity_reply(text, flash=None, serial=None, tail=b""):
-    """the 34-byte handshake reply F0 .. F7: text, NUL, flash id (3 bytes), serial (6 bytes), tail, zero padding"""
-    body = text.encode() + b"\0"
+    """the 34-byte handshake reply F0 .. F7: the text, zeros, the serial at body 16..21, the flash id at 24..26
+    (flash: 6 hex digits or 3 bytes; tail: raw bytes at body 9.. to mimic anything else a firmware puts there)"""
+    body = bytearray(text.encode() + b"\0").ljust(27, b"\0")
+    if serial is not None:
+        body[16:22] = bytes.fromhex(serial)
     if flash is not None:
-        body += bytes.fromhex(flash) if isinstance(flash, str) else bytes(flash)
-        if serial is not None:
-            body += bytes.fromhex(serial)
-    body += tail
-    body = body.ljust(27, b"\0")
+        body[24:27] = bytes.fromhex(flash) if isinstance(flash, str) else bytes(flash)
+    body[9:9 + len(tail)] = tail
+    body = bytes(body)
     assert len(body) == 27
     msg = bytes([0, 0x59, 0x11, 27, 0, 0]) + body
     msg += bytes([~sum(body) & 0xFF])

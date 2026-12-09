@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The unit id in the update handshake's reply (firmware/src/ed_ident.c) on the host, with the frozen ota.c beside it:
  * the host's handshake query F0 00 32 45 00 00 00 40 7F F7 is answered with the 34-byte identity message, the product
- * string, its NUL and the flash JEDEC id (A 85 60 14, B B3 60 14, a dead chip 00 00 00) and the unit serial; anything else is not taken.
+ * string, zeros, the serial at body 16..21 and the flash JEDEC id at 24..26 (A 85 60 14, B B3 60 14, a dead chip 00 00 00) and the unit serial; anything else is not taken.
  * ota.c's own reply (inside an update session) stays the old format and still carries the same product.
  *   cc -Ifirmware/src -o ed_ident_test tests/ed_ident_test.c && ./ed_ident_test */
 #include <stdint.h>
@@ -68,20 +68,20 @@ int main(void)
     sent_n = freed = 0;
     check("handshake answered and its frame freed", ed_ident(HS, sizeof HS) == 1 && freed == 1 && body_of(b));
     check("product first, NUL after it", !memcmp(b, "FM-1_900", 8) && b[8] == 0);
-    check("flash id A after the NUL", b[9] == 0x85 && b[10] == 0x60 && b[11] == 0x14);
+    check("flash id A after the NUL", b[24] == 0x85 && b[25] == 0x60 && b[26] == 0x14);
     check("serial f20ecc2421d4 (the USB serial string, read back) after the flash id",
-          !memcmp(b + 12, (uint8_t[6]){0xF2, 0x0E, 0xCC, 0x24, 0x21, 0xD4}, 6));
-    check("the rest is zero", !memcmp(b + 18, (uint8_t[9]){0}, 9));
+          !memcmp(b + 16, (uint8_t[6]){0xF2, 0x0E, 0xCC, 0x24, 0x21, 0xD4}, 6));
+    check("the rest (9..15, 22, 23) is zero", !memcmp(b + 9, (uint8_t[7]){0}, 7) && !b[22] && !b[23]);
     host_jedec = 0xB36014u;
     sent_n = 0;
-    check("flash id B", ed_ident(HS, sizeof HS) && body_of(b) && b[9] == 0xB3 && b[10] == 0x60 && b[11] == 0x14);
+    check("flash id B", ed_ident(HS, sizeof HS) && body_of(b) && b[24] == 0xB3 && b[25] == 0x60 && b[26] == 0x14);
     host_jedec = 0;
     sent_n = 0;
     check("a dead chip reads 000000, the product is still right",
-          ed_ident(HS, sizeof HS) && body_of(b) && !memcmp(b, "FM-1_900", 9) && !b[9] && !b[10] && !b[11]);
+          ed_ident(HS, sizeof HS) && body_of(b) && !memcmp(b, "FM-1_900", 9) && !b[24] && !b[25] && !b[26]);
     usb_ser_on = 0;
     sent_n = 0;
-    check("no serial: six zero bytes", ed_ident(HS, sizeof HS) && body_of(b) && !memcmp(b + 12, (uint8_t[6]){0}, 6));
+    check("no serial: six zero bytes", ed_ident(HS, sizeof HS) && body_of(b) && !memcmp(b + 16, (uint8_t[6]){0}, 6));
     sent_n = 0;
     check("another command is not taken", !ed_ident(DIAG, sizeof DIAG) && sent_n == 0);
     memcpy(bad, HS, sizeof bad);

@@ -29,6 +29,7 @@ import pack_model_edits
 import vendor_trim
 
 
+FW_VERSION = os.environ.get("WZ_FW_VERSION", "1.4.0-pre")           # INFO / ABOUT firmware string (was VERSION.txt's 1.3.0)
 EDITION = "WZ1.0-RC1"                                  # the one edition: the Wi-Fi session with Classic headphones
 OUT = build.OUT / ("headphone-session-" + EDITION.lower())
 PINS = {
@@ -175,7 +176,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
     flags = ["-Oz", "-flto", "-ffunction-sections", "-fdata-sections", "-fno-builtin",
              "-DFELUCCA_COMPACT_DIAGNOSTICS=1", "-DFELUCCA_BLE=1", "-DFELUCCA_HEADPHONE_AUDIO=1",
              "-DBLE_CONSOLE=0", f'-DFELUCCA_ID="{build.PRODUCT}"',
-             f'-DFELUCCA_VERSION="{build.drum_version.firmware_string(build.drum_version.read())}-{EDITION}"',
+             f'-DFELUCCA_VERSION="{FW_VERSION}-{EDITION}"',
              "-Ifirmware/src", "-Ifirmware/hal", "-I" + OUT.as_posix(), "-Ibuild/gen"]
     # the open compiler's options (docs/experiments/llvm.md): long calls everywhere (RAM __wrap_memcpy is out of
     # reach otherwise); the core shares one text section with no inlining, which is what fits the slot

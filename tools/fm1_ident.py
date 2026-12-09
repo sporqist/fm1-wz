@@ -14,11 +14,11 @@ THE METHOD
    an FM-1 are tried (MATCH); the GS synth and other gear never get a byte. A pair is opened exclusively (Windows MIDI
    ports are exclusive: a port another program holds is reported as busy and skipped) and closed again at once.
 2. IDENTITY, from the same reply. The 34-byte reply (F0 pack7(00 59 11 len24 body27 chk) F7) is the product string
-   ("FM-1_901"), a NUL, then bytes the product string does not use. The product is read up to the FIRST NUL (WZ Trapez
-   appends its flash id after it; stripping trailing NULs, as older tools did, rejects that reply). What follows:
-     flash_id  3 bytes, the flash JEDEC id (unit A 0x856014, unit B 0xB36014): Hortator from the `ident` build on
-               (firmware/src/ed_ident.c, release and WZ_LINK_DIAG builds alike) and WZ Trapez
-     serial    6 bytes, the stock Bluetooth address the unit's USB serial number string carries (Hortator `ident`)
+   ("FM-1_901"), a NUL and zeros. The product is read up to the FIRST NUL (stripping trailing NULs, as older tools did,
+   rejects replies with data behind the text). The shared felucca layout (felucca-bsp chip/ota.c):
+     body 24..26  flash_id, the flash JEDEC id (unit A 0x856014, unit B 0xB36014): Hortator from the `ident` build on
+                  (firmware/src/ed_ident.c, release and WZ_LINK_DIAG builds alike) and WZ Trapez
+     body 16..21  serial, the stock Bluetooth address the unit's USB serial number string carries (Hortator `ident`)
    An all-zero / all-FF field is "none". An older firmware's reply has neither; it is then an unknown unit, never a
    guessed one. The loader ("ota-FM-1_015", the update mode) never carries ids. A radio MAC (diagnostics builds,
    hwtest) can be added by the caller (mac_of=); it is another field of the same id.
@@ -163,10 +163,10 @@ def parse_identity(pkt):
     if not m or not text.isprintable():
         return None
     flash = serial = None
-    if len(rest) >= 3 and rest[0] not in (0, 0xFF):             # a JEDEC id starts with a manufacturer code
-        flash = _norm_hex(rest[:3].hex(), 6)
-    if flash and len(rest) >= 9:
-        serial = _norm_hex(rest[3:9].hex(), 12)
+    if body[24] not in (0, 0xFF):                               # a JEDEC id starts with a manufacturer code
+        flash = _norm_hex(body[24:27].hex(), 6)
+    if len(txt) < 16:                                           # the serial's offset is behind the product's NUL
+        serial = _norm_hex(body[16:22].hex(), 12)
     return Identity(text, m[1], int(m[2]), flash, serial)
 
 
