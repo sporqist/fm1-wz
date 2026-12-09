@@ -36,7 +36,7 @@ static void desk_input(uint32_t pressed)
 #if WZ_HANDOVER
         ws_presence_note(i, id);
 #endif
-        if (ws_guest_active()) {
+        if (ws_guest_active() && !ws_full_control()) {
             if (replica.ready && ws_live()) ws_native_knob(k ? 3 : 1, delta);
             continue;
         }

@@ -36,6 +36,41 @@ latency and the time until an edited step next plays. The physical
 input and listening gates remain open. Isolated turns, general menu
 operations and preset loading need separate measurements.
 
+## Guest edits (full control)
+
+Since 9 December 2026 the guest uses the normal pages ([player guide](../../WANDERZIRKUS.md#edit-from-either-unit)). [`bt_edit.c`](../../firmware/src/bt_edit.c) turns each guest write into an EDIT (tag `0xb8`, 20 bytes: action and flags, track, id, value, live key, serial, assignment revision, order sequence, compare base). The host checks it like its own panel input (ownership in Split, the revision, sample assets, the live queue) and applies it under the interrupt guard through the same `session_control` path, so the guest hears it through the ordinary scheduled live event. The host answers with an ACK (`0xb9`, 12 bytes: serial, status, action, its value, live key); a repeated serial gets the first answer again.
+
+- Knobs, globals, solo, fill, locks and steps are keyed: a newer turn of the same control replaces the unsent one, and the last edit the host receives wins (both players on one knob end equal). Steps and song rows carry a compare base; the later of two changes to the same step or row is refused (CHANGED ON HOST) and the guest takes the host's value back.
+- Song operations, lock clears and PERFORM keys are ordered: one in flight, in order.
+- The guest shows a knob's pending value at once. A step changes on its screen at once; during playback its sequencer keeps playing the old step until the host's scheduled echo, so both units change it in the same block.
+- A handover or layout change takes the affected unanswered edits back (a step returns to what the guest last saw, and the replica checks the track again). A relink, new run or project load (another live key) forgets them; the replica fetches the new state anyway. 16 unanswered edits at most (TOO MANY EDITS beyond). An edit unanswered for 1.8 s is dropped (NO REPLY).
+- The guest probes once a replica is ready (serial 0, every 250 ms until answered). A host without EDIT never answers; the guest then keeps the shared editor and the native grants above.
+
+### Simulated measurements
+
+`python3 -B tests/wz_fullctl_test.py`: two host-compiled units, actual EDIT and ACK frames, SHARED unless noted. From the guest's turn or tap to the host's project, then to the guest's sound engine:
+
+| Case | Host | Guest engine |
+| --- | ---: | ---: |
+| FX, stopped | 0.7 ms | 1.5 ms |
+| FX, playing | 29.0 ms | 29.7 ms |
+| FX, stopped, 8 ms each way | 9.4 ms | 18.9 ms |
+| FX, SPLIT own track, stopped | 0.7 ms | 1.5 ms |
+| Step, stopped or playing (host's project) | 0.7 ms | |
+
+The same test turns one knob on both units three times, loses an EDIT and an ACK, refuses a partner track and a stale revision in SPLIT, takes a track by handover, relinks and loads a project with edits unanswered, and compares project digests (tracks, globals, locks) after each case. `tests/wz_live.py` above now runs in SPLIT with full control, plus once against a simulated older host (the guest's EDIT dropped) that repeats the native grant checks:
+
+| Guest, SPLIT, simulated | Acceptance median / p95 / worst | Misses ≥ 20 ms | Both engines median / p95 / worst | Skew |
+| --- | ---: | ---: | ---: | ---: |
+| Step, full control | 10.88 / 11.61 / 34.82 | 1/32 | 39.89 / 40.62 / 63.83 | 0.73 |
+| Level, full control | 8.70 / 32.64 / 33.37 | 2/32 (3/32 with loss) | 37.72 / 61.65 / 62.38 | 0.73 |
+| Step, older host (native grid) | 10.88 / 11.61 / 11.61 | 0/32 | 39.89 / 40.62 / 40.62 | 0.73 |
+| Level, older host (native grant) | 8.70 / 26.11 / 26.84 | 10/32 | 37.72 / 55.13 / 55.85 | 0.73 |
+
+With full control the guest's level turns need no grid reads (0 instead of 10 per 32 turns) and miss the 20 ms mark less often; their tail is longer, most likely (not measured separately) because a turn made while the previous one is unanswered waits for that answer before it leaves. Host-side rows are unchanged.
+
+These are software peers: radio timing, real scan rates and listening are the [desk checklist](remote-panel.md#guest-full-control-on-the-desk).
+
 ## Scheduling and consistency
 
 Wi-Fi peers negotiating the bulk format use a 28 ms lead and 7 ms repeat

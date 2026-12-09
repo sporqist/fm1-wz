@@ -2,7 +2,8 @@
 /* STATE byte 16 retains SONG in bit 0. Bits 1 and 2 advertise the
  * host's choice on every beacon, including after loss and reconnect.
  * Zero is the original shared session. The store reserves zero
- * for new installs and pre-WZ19 settings, which default to a 4+4 split. */
+ * for pre-WZ19 settings, which keep the 4+4 split; new settings start
+ * SHARED (bt_set.c, the Wi-Fi edition). */
 static uint8_t ws_layout; /* 0 shared, 1 host low, 2 host high */
 
 static unsigned ws_host_layout(void)
@@ -63,6 +64,7 @@ static void ws_split_invalidate(unsigned affected)
 {
 #if WZ_WIFI_SESSION
     wz_sound_invalidate(affected);
+    ws_edit_drop(affected);                             /* (bt_edit.c: the guest's unanswered edits there) */
 #endif
     ws_peek = 0;
     for (unsigned i = 0; i < 2; i++) {

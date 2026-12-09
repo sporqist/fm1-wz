@@ -89,6 +89,8 @@ static void name_open(uint32_t kind, uint32_t slot)
 }
 static void name_rename(void)                      /* PROJECT, the NAME knob */
 {
+    if (ws_guest_refuse("RENAME ON HOST UNIT"))
+        return;
     uint32_t k = (uint32_t)song.g[G_SLOT] - 1u;
     if (!project_used(k))
         ui_message("EMPTY SLOT");

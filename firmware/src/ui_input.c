@@ -800,6 +800,11 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
     }
     if (!v || pg->scope != SC_GLOBAL)
         return;
+    if ((id == G_LOAD || id == G_SAVE || id == G_COPY || id == G_PASTE || id == G_CLRALL || id == G_INITALL ||
+         id == G_INITSND) && ws_guest_refuse(id == G_LOAD || id == G_SAVE ? "PROJECTS: SAVE BUTTON" : "HOST UNIT ONLY")) {
+        *vp = 0;                                      /* (a session guest: whole-project jobs are the host's) */
+        return;
+    }
     if ((id == G_CLRSEQ || id == G_CLRALL || id == G_INITALL) && song_lock()) {
         *vp = 0;
         return;
@@ -1083,7 +1088,7 @@ static int cue_owns_keys(void)                         /* SAVE held (GLO not): t
 static void cue_keys(uint32_t hits)                    /* white key n: STEP_KEY[n - 1]; black key v: CUE_BK[v - 1] */
 {
     uint32_t n;
-    if (ui_locked())
+    if (ui_locked() || ws_guest_refuse("CUE: SAVE BUTTON"))
         return;
     for (n = 0; n < 4u; n++)
         if ((hits >> STEP_KEY[n]) & 1u)
@@ -1117,6 +1122,11 @@ static void cue_input(uint32_t now, uint32_t notes)
         }
     } else if (*t0) {
         if (!(*t0 & (CUE_OPEN | CUE_DEAD)) && !cue_dead())
+#if WZ_WIFI_SESSION
+            if (ws_guest_active())
+                (void)ws_native_open(B_SAVE);           /* (a session guest: the session's PROJECT page) */
+            else
+#endif
             open_family(FAM_SAVE);                      /* a tap: the projects page (then TOOLS, COPY) */
         *t0 = 0;
         if (ui.cue_map) {
@@ -1450,7 +1460,8 @@ static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uin
 static int wz_sound_input(uint32_t pressed, uint32_t notes, uint32_t home, uint32_t now);
 static int wz_resume_prompt(uint32_t pressed);
 #endif
-static void ui_input(void)
+/* (inlined into ui_input: gate 3 lets only ui_input call bt_autostart, tools/check_ble_boot.py CALLERS) */
+__attribute__((always_inline)) static inline void ui_input_pass(void)
 {
     uint32_t pressed, notes, now, id, b, k, fam;
     enc_hold();                                         /* enc_drop throws away no later click */
@@ -1513,13 +1524,15 @@ static void ui_input(void)
         enc_drop();
         return;
     }
-    if (ws_guest_active()) {
+    if (ws_guest_active() && !ws_full_control()) {   /* (not synced yet: the remote panel) */
         song.seq_mode = seq_mode_now();
         cue_poll();
         settings_poll();
         ws_native_input(pressed, notes, home, now);
         return;
     }
+    if (ws_guest_active())
+        song.seq_mode = seq_mode_now();
 #endif
     acc_oct_poll();                                     /* OCT+ let go on the steps: the next bank (item 1) */
     env_poll(now, pressed);                             /* ENV: STEPS / TRACKS */
@@ -1799,7 +1812,7 @@ static void ui_input(void)
     }
     if (cue_bk_page())                                  /* the black keys: variations 1..8 (2026-10-27) */
         for (k = 0; k < 8u; k++)
-            if (((notes >> CUE_BK[k]) & 1u) && !ui_locked())
+            if (((notes >> CUE_BK[k]) & 1u) && !ui_locked() && !ws_guest_refuse("CUE: SAVE BUTTON"))
                 (void)cue_var(k);
     if ((s = panel_enc(EN_PRESET)) != 0 && (fx_knobs || ui.layer)) {
         /* PERFORM up: no preset loaded under it (item 7; the turn dropped) */
@@ -1891,6 +1904,22 @@ static void ui_input(void)
         mo.lfull = 0;
         ui_message("LOCKS FULL");
     }
+}
+
+/* A session guest's pass: its step and song writes leave for the host afterwards (bt_edit.c we_pass_end) */
+static void ui_input(void)
+{
+#if WZ_WIFI_SESSION
+    we_pass_t pass;
+    pass.k1 = 0;
+    if (ws_guest_active())
+        we_pass_begin(&pass);
+    ui_input_pass();
+    if (pass.k1)
+        we_pass_end(&pass);
+#else
+    ui_input_pass();
+#endif
 }
 
 /* ---------------------------------------------------- panel setup --- */

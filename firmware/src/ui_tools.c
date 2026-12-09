@@ -373,14 +373,14 @@ static void tools_input(uint32_t now, uint32_t notes)
             *t0 |= TL_PLAIN;
         if (!(*t0 & (TL_OPEN | TL_DEAD | TL_PLAIN)) &&
             (notes || hits || now - (*t0 & ~15u) >= TL_HOLD_MS * 1000u * FM1_TICKS_PER_US)) {
-            *t0 |= TL_OPEN;                         /* the TOOLS screen */
-            ui.tools = 1;
+            *t0 |= TL_OPEN;                         /* the TOOLS screen (a session guest: the host's) */
+            ui.tools = !ws_guest_refuse("TOOLS ON HOST UNIT");
             ui.force = 1;
             tl.sel = 0;
             tl.arm = 0;
             grid_drop_holds();                      /* a grid key held edits nothing under it */
         }
-        if (hits && (*t0 & TL_OPEN))
+        if (hits && (*t0 & TL_OPEN) && ui.tools)
             tl_keys(hits);
     } else if (*t0) {
         if (hits && !(*t0 & (TL_DEAD | TL_PLAIN))) {

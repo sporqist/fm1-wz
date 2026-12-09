@@ -185,14 +185,18 @@ static int session_enqueue(unsigned action, unsigned track, unsigned vel, int nt
 {
     /* The guest's normal keyboard is a remote editor; other local live input
      * must not add unshared voices to the replicated output. */
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_EDIT) return we_enqueue(action, vel, owner);   /* (bt_edit.c: PERFORM keys to the host) */
+#else
     if (ws.mode == WS_EDIT) return 1;
+#endif
 #if WZ_WIFI_SESSION
     if (live.stopping) {
         ++ws.rejected;
         return -1;
     }
 #endif
-    if (ws.mode == WS_SHARE && action == LIVE_PERF && owner) {
+    if (ws.mode == WS_SHARE && action == LIVE_PERF && owner && !ws.guarded) {   /* (guarded: the guest's, checked) */
         unsigned effect = perf_key(vel);
         if (effect >= PF_T1 && effect < PF_N && !ws_owned(effect - PF_T1, 0)) return 1;
     }
@@ -283,7 +287,7 @@ static void live_block(uint32_t time, unsigned n)
 static void live_receive(const uint8_t *p, unsigned n)
 {
     if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live_key() ||
-        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_SOUND || p[12] >= NTRK || p[13] > 127)
+        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_UNLOCK || p[12] >= NTRK || p[13] > 127)
         return;
     uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
     int delta = (int16_t)(serial - live.newest);

@@ -38,6 +38,8 @@ class Trial(wz_bulk.Link):
 
     def packet(self, dev):
         p = super().packet(dev)
+        if self.old_host and p[:1] == b"\xb8":
+            return b""                  # a host without guest full control never answers EDIT (bt_edit.c)
         if p[:1] == b"j":
             if p[13] == 1:
                 self.query += 1
@@ -134,11 +136,13 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         wz_bulk.build(root, "tests/wz_live_device.c")
-        for model, loss, reverse in (("legacy", False, False), ("wifi", False, False),
-                                     ("wifi", True, False), ("wifi", True, True)):
-            print(model, loss, reverse)
-            pair = Trial(root, f"{model}-{loss}-{reverse}", host=model, guest=model,
+        for model, loss, reverse, old in (("legacy", False, False, False), ("wifi", False, False, False),
+                                          ("wifi", True, False, False), ("wifi", True, True, False),
+                                          ("wifi", False, False, True)):
+            print(model, loss, reverse, "older host" if old else "")
+            pair = Trial(root, f"{model}-{loss}-{reverse}-{old}", host=model, guest=model,
                          reverse=reverse, loss=loss)
+            pair.old_host = old
             with patch.object(wz_pair, "take", pair.packet):
                 pair.start()
                 for knob in (False, True):
@@ -148,8 +152,9 @@ def main():
                             assert accepted < 20 and applied < 45
                         else:
                             assert applied >= 48
+                if old:
+                    pair.conflict()     # (the guest's TRACKS turns and grid: the older host's native path)
                 if model == "wifi" and not loss:
-                    pair.conflict()
                     pair.mixer()
                 assert pair.tracks()
                 for sink in pair.sinks:

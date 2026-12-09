@@ -152,7 +152,7 @@ static __attribute__((noinline)) void motion_step(track_t *t, uint32_t s, uint32
     i = lk_seek(m, k, s);
     if (i >= m->count || (uint32_t)(m->key[i] >> 7) != at)
         goto done;                                  /* (most steps: no event) */
-    on = seq_steps(t)[s].on;
+    on = seq_played(t, &seq_steps(t)[s])->on;
     for (; i < m->count && (uint32_t)(m->key[i] >> 7) == at; i++) {   /* the step's events: motion before lock */
         uint32_t id = m->key[i] & 127u;
         int lock = lk_is_lock(m, i);
@@ -277,6 +277,8 @@ static void lock_set(uint32_t k, uint32_t s, uint32_t id, int32_t v)   /* track 
 }
 static int lock_get(uint32_t k, uint32_t s, uint32_t id, int16_t *v)   /* 1: step s of track k locks id (*v) */
 {
+    if (we_lock(k, s, id, v))                      /* (a session guest: the lock sent, not echoed yet) */
+        return 1;
     int i = lk_find(&mo.b, lk_key(k, s, id), 1);
     if (i < 0)
         return 0;
@@ -287,6 +289,8 @@ static int lock_get(uint32_t k, uint32_t s, uint32_t id, int16_t *v)   /* 1: ste
 static uint32_t lock_clear_step(uint32_t k, uint32_t s, const uint32_t *ids)
 {
     uint32_t n;
+    if (we_unlock(k, s, ids))                      /* (a session guest: the host clears, the echo here) */
+        return 0;
     fm1_irq_off();
     n = lk_clear_step(&mo.b, k, s, ids);
     fm1_irq_on();
@@ -294,6 +298,8 @@ static uint32_t lock_clear_step(uint32_t k, uint32_t s, const uint32_t *ids)
 }
 static void lock_clear_track(uint32_t k)          /* track k's locks gone (a held one let go) */
 {
+    if (we_unlock(k, 255u, 0))
+        return;
     fm1_irq_off();
     lock_release(k);
     lk_clear_track(&mo.b, k, LK_LOCK);

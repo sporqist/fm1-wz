@@ -474,7 +474,7 @@ static int wz_sound_input(uint32_t pressed, uint32_t notes, uint32_t home, uint3
 {
     int edit = (pressed >> panel.btn[B_EDIT]) & 1u;
     if (!so.open) {
-        if (!ws_guest_active() || ui.menu || ui.confirm || ws_peek) { so.hold = 0; return 0; }
+        if (!ws_guest_active() || ws_full_control() || ui.menu || ui.confirm || ws_peek) { so.hold = 0; return 0; }
         if (edit) so.hold = now | 1u;
         if (!so.hold) return 0;
         if (!(fm1_in.buttons & (1u << panel.btn[B_EDIT]))) {
