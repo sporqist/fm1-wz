@@ -56,6 +56,27 @@ python tools/fm1_remote.py phonestest "Hortator 0" --seconds 180 --log phones.js
 
 `phonestest` starts playback with PLAY unless it runs, opens MENU > HEADPHONES, presses CONNECT for the saved headset (a unit without one reports `needs pairing` and exits 2), presses DONE at "can you hear it", and logs the headphone section every second for `--seconds`. The summary: drops, full, early, DMA late, packets and DAC halves a second, pull gaps, encoder gap, render time and load, queue depths, signal.
 
+## Guest full control on the desk
+
+A diagnostics build on both units. A hosts, B joins; every step is a script command and a `screen` of both units. The simulated equivalents are in [`tests/wz_fullctl_test.py`](../../tests/wz_fullctl_test.py) and [`live.md`](live.md#guest-edits-full-control).
+
+1. Pair: on A `nav SESSION HOST`, on B `nav SESSION JOIN` and pick A's name, compare the digits and `tap OK` on both (as `pairtest` does), until B's screen shows TRACKS. Expect: B shows the normal pages, not the shared editor, within a second of READY (the probe answer, 250 ms repeat).
+2. Layout: on A `nav SESSION`, turn SELECT to LAYOUT. Expect SHARED on new settings, SPLIT 1-4 on a unit whose settings predate LAYOUT (turn K1 to SHARED once).
+3. FX, stopped: B `tap FX`, `turn K1 5`. Expect the value on B at once and on A's FX page of the same track; `screen` both.
+4. FX, playing: A `tap PLAY`; repeat 3 with `turn K1 -5` and listen: both outputs change together.
+5. Mute and solo: on B, the MUTE screen as on one unit; mute a track, then solo another. Expect both units to mute the same tracks.
+6. Steps, stopped then playing: B `tap SEQ`, `tap F3` (step 1; the white keys F3 .. G5 are the 16 steps). Expect the step on both grids; while playing, both units play the new step on the same pass.
+7. Same step on both: both `tap A3` within a second. Expect B to show CHANGED ON HOST once and both grids to agree.
+8. Same knob on both: both `turn K1 4` and `turn K1 -2` at once. Expect equal values on both screens.
+9. A parameter lock and its clear on B (hold a step, turn K1; clear as on one unit). Expect the lock mark on both grids.
+10. SONG on B: add a row and set its slot. Expect A's SONG page to show the same rows.
+11. PERFORM on B: hold FX, press a black key (an effect). Expect the effect on both outputs.
+12. Refusals on B: TOOLS, rename, CLEAR ALL. Expect TOOLS ON HOST UNIT, RENAME ON HOST UNIT, HOST UNIT ONLY.
+13. SPLIT 1-4 on A (step 2). Expect B to select only tracks 5-8, and an FX turn on track 5 to reach A.
+14. Handover with B's edits in flight: B `turn K1 20` on track 5 while A requests track 5 (OVERVIEW). Expect no lost or doubled value; B's grid and A's agree.
+15. Link loss: carry B out of range (or shield it) for 3 s while turning K1. Expect, after recovery, both units to agree and no value left pending on B.
+16. Project load on A while B turns a knob: Expect B's pending value dropped and B showing A's loaded project.
+
 ## Limits
 
 - The emulator runs the firmware but has no radio and no saved project: [`tests/remote_emu.py`](../../tests/remote_emu.py) checks the input and the text on the MENU, SESSION and HEADPHONES pages, and that HOST and JOIN are refused with their message. The pairing page's own text is checked against the simulated radios in [`tests/wifi/guided.py`](../../tests/wifi/guided.py); the host side of the script in [`tests/wifi/remote_test.py`](../../tests/wifi/remote_test.py).

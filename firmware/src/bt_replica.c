@@ -986,6 +986,13 @@ static void rp_join_rx(const uint8_t *p, unsigned n, unsigned part, uint32_t coo
             fm1_irq_on();
             return;
         }
+        /* A step or song row this guest wrote is still unanswered: keep it, survey the part again. */
+        if (we_holds_part(part)) {
+            replica.changed |= 1u << part;
+            fm1_irq_on();
+            rp_next();
+            return;
+        }
 #endif
         if (part < NTRK) rp_set_track(part, &rp_buf.track);
         else if (part == RP_GLOBAL) rp_set_global(&rp_buf.global);
@@ -1124,6 +1131,9 @@ static void replica_rx(const uint8_t *p, unsigned n)
 
 static int session_control(unsigned action, unsigned track, unsigned id, int value, unsigned record)
 {
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_EDIT && !ws.guarded) return we_control(action, track, id, value, record);   /* (bt_edit.c) */
+#endif
     /* A guarded menu write already checked the requesting panel's role. */
     if (!ws.guarded && action != LIVE_GLOBAL && action != LIVE_FILL && !ws_owned(track, 0)) return 1;
     if (ws.mode != WS_SHARE) return 0;
@@ -1154,6 +1164,9 @@ static int session_control(unsigned action, unsigned track, unsigned id, int val
 
 static int session_value(unsigned action, unsigned track, unsigned id, int value)
 {
+#if WZ_WIFI_SESSION
+    if (ws.mode == WS_EDIT) return we_value(action, track, id, 0, value);   /* (the guest's edit until its echo) */
+#endif
     if (!live.active) return value;
     if (!ws.guarded) fm1_irq_off();
     int result = (int32_t)session_pending(action, track, id, (uint32_t)value);
@@ -1205,12 +1218,13 @@ static int session_cue_apply(void)
 static void session_event(unsigned action, unsigned track, unsigned id, uint32_t value, int record)
 {
 #if WZ_WIFI_SESSION
+    if (we_heard(action, track, id, value)) return;   /* (bt_edit.c: this guest's newer step is on its way) */
     if (ws.mode == WS_EDIT) {
         if (action == LIVE_STEP || action == LIVE_KNOB || action == LIVE_SOUND)
             replica.changed |= 1u << track;
         if (action == LIVE_GLOBAL || action == LIVE_FILL || action == LIVE_SOLO)
             replica.changed |= 1u << RP_GLOBAL;
-        if (action == LIVE_MOTION || action == LIVE_LOCK || record)
+        if (action == LIVE_MOTION || action == LIVE_LOCK || action == LIVE_UNLOCK || record)
             replica.changed |= 1u << RP_LOCKS;
     }
     if (action == LIVE_SOUND) {
@@ -1223,8 +1237,22 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
     if (ws.mode == WS_EDIT && replica.valid == RP_BULK_FORMAT &&
         ((replica.part == track && (action == LIVE_STEP || action == LIVE_KNOB)) ||
          (replica.part == RP_GLOBAL && (action == LIVE_GLOBAL || action == LIVE_FILL || action == LIVE_SOLO)) ||
-         (replica.part == RP_LOCKS && (action == LIVE_MOTION || action == LIVE_LOCK || record)))) {
+         (replica.part == RP_LOCKS && (action == LIVE_MOTION || action == LIVE_LOCK || action == LIVE_UNLOCK ||
+                                       record)))) {
         replica.edited_while_receiving = 1;
+    }
+    if (action == LIVE_UNLOCK) {                      /* (bt_edit.c: a guest's lock clear) */
+        uint32_t ids[MO_W] = {0};
+        if (id < P_COUNT) ids[id >> 5] = 1u << (id & 31u);
+        if (value < NSTEP) {
+            lk_clear_step(&mo.b, track, value, id < P_COUNT ? ids : 0);
+        } else if (id < P_COUNT) {
+            for (unsigned s = 0; s < NSTEP; ++s) lk_clear_step(&mo.b, track, s, ids);
+        } else {
+            lock_release(track);
+            lk_clear_track(&mo.b, track, LK_LOCK);
+        }
+        return;
     }
 #endif
     if (ws.mode == WS_EDIT && replica.fetching && (replica.part < RP_SAMPLE || replica.part == RP_PARTS))

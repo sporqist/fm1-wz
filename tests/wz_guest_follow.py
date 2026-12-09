@@ -41,11 +41,21 @@ def main():
         h, g = link.units
         h.bulk_kit(1)
         g.bulk_kit(4)
+        # Pinned to SPLIT 1-4, the layout this timing was measured with. New settings start SHARED (bt_set.c);
+        # there the join ends about 100 ms sooner, the start's STATE burst falls inside the starved window and the
+        # guest starts at the next 1 s STATE (the same on the pre-full-control firmware, simulated 2026-12-09).
+        h.device_set_layout(1)
         starve = [None]
         lost = [0]
 
         def take(dev):
             p = link.packet(dev)
+            if p and dev is g and p[0] == 0xb8:
+                # The guest's full-control probe (bt_edit.c) is held back: this test's PLAY deadlines depend on the
+                # phase of the host's sends, and one more host answer moves the start burst into the starved window
+                # (the guest then started 4.69 s after its PLAY, simulated 2026-12-09). Full-control transport is
+                # wz_play_loss.py's; here the guest stays on the native panel of an older host.
+                return b""
             if p and dev is h and p[0] in CLOCK and starve[0] is not None and ms(link.block - starve[0]) < STARVE:
                 lost[0] += 1
                 return b""

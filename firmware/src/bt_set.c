@@ -174,6 +174,9 @@ static void bt_st_load(void)
     }
 #endif
     memset(&bt_st.r, 0, sizeof bt_st.r);
+#if WZ_WIFI_SESSION
+    bt_st.r.set = 1u << 4;                           /* new settings: the SHARED session (bits 4..5: layout + 1) */
+#endif
     if (btset.bt_lo | btset.bt_hi) {                 /* the remembered device: the first saved one (a controller) */
         bt_st_dev_t *d = &bt_st.r.dev[0];
         for (i = 0; i < 3u; i++) {

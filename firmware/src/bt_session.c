@@ -41,6 +41,18 @@ enum { WS_SAVING = WS_TIMEOUT + 1, WS_DEPENDENCY };
 enum { WS_SAVE_HOST, WS_LOAD_SLOT, WS_CUE_SLOT, WS_SAVE_GUEST, WS_RECOVER_HOST };
 enum { WS_FILE_GET = 0xb5, WS_FILE_DATA };
 #endif
+#if WZ_WIFI_SESSION
+/* bt_edit.c: full control on the guest */
+static int we_control(unsigned action, unsigned track, unsigned id, int value, unsigned record);
+static int32_t we_value(unsigned action, unsigned track, unsigned id, unsigned x, int32_t current);
+static int we_heard(unsigned action, unsigned track, unsigned id, uint32_t value);
+static int we_holds_part(unsigned part);
+static int we_enqueue(unsigned action, unsigned vel, uint32_t owner);
+static void ws_edit_drop(unsigned affected);
+static void we_reset(void);
+static void we_guest_frame(void);
+static void we_rx(const uint8_t *p, unsigned n);
+#endif
 typedef struct {
     uint8_t track, section, field, target;
 } ws_cursor_t;
@@ -171,6 +183,9 @@ static void ws_mode(uint8_t mode)
     int guest_boundary = mode == WS_EDIT || ws.mode == WS_EDIT;
     midi_changing = mode != ws.mode || guest_boundary;
     replica_mode(mode);
+#endif
+#if WZ_WIFI_SESSION
+    we_reset();                                         /* (bt_edit.c: unanswered edits belong to the old role) */
 #endif
     ws.mode = mode;
 #if FELUCCA_HEADPHONE_AUDIO
@@ -399,6 +414,7 @@ static void ws_frame(void)
     ws_editor_frame();
 #if WZ_WIFI_SESSION
     wz_sound_frame();
+    if (ws.mode == WS_EDIT) we_guest_frame();          /* (bt_edit.c: the panel's edits, before the survey) */
 #endif
 #if FELUCCA_HEADPHONE_AUDIO
     if (ws.mode && ws_live() && !ws_file_frame() && ws.mode == WS_EDIT) rp_join_frame();

@@ -63,9 +63,11 @@ Open **MENU → BLUETOOTH → LAYOUT** on the **host**. Turn **K1** to change th
 
 | Host layout | Host controls | Guest controls |
 | --- | --- | --- |
-| SHARED | 1–8 | 1–8 |
-| SPLIT 1-4 (default) | 1–4 | 5–8 |
+| SHARED (default) | 1–8 | 1–8 |
+| SPLIT 1-4 | 1–4 | 5–8 |
 | SPLIT 5-8 | 5–8 | 1–4 |
+
+New settings start in SHARED. An FM-1 whose Bluetooth settings were saved before the LAYOUT row existed keeps SPLIT 1-4 until LAYOUT → SHARED is chosen once on the host.
 
 In Split, **TRACKS** shows four taller rows with the original track numbers and colours. On either unit, hold **OCT+** on **LAYOUT** to peek at the other group. Release to return to your own rows. Wait for the new group to appear before making edits after a swap. Pending panel edits can be cancelled when ownership changes.
 
@@ -77,8 +79,31 @@ The Bluetooth symbol on the normal top bar pulses about once per second when a s
 
 1. On the host, open **MENU → BLUETOOTH → SESSION** with **OCT+** to share the working project. The joined FM-1 opens the normal **HOME → TRACKS** view. Both units render all eight tracks locally when the transfer finishes.
 2. On either FM-1, tap **HOME** in the shared editor to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. Turn **SELECT** for BPM or press **PLAY** to start or stop both units. Turn **PRESETS** to load sounds on the selected row. Each turn uses the host’s bank in a shared project. The guest displays the sound name after the host accepts the change. For individual samples within a sampler sound, use **EDIT → SOUND** and adjust the set and sample slot.
-3. Hold **HOME** for the usual device menu. To open the shared editor while connected, choose **BLUETOOTH → SESSION** and press **OCT+**. For example, press **EDIT**, select one of your tracks with **ALGO**, select a parameter with **SELECT** and adjust it with **K1**. The other player can keep working on another track.
-4. To save from either panel, stop playback. In the shared editor press **SAVE**, turn **SELECT** to **SAVE HOST** or **SAVE GUEST**, and choose **A–D** with **K2**. Check the destination and press **OCT+** twice. Wait for **SAVED** before leaving. **OCT−** cancels the confirmation.
+3. Hold **HOME** for the usual device menu. Once the guest shows the host's tracks, both panels work the same way: every page, as on a single FM-1 (see **Edit from either unit**). Before that, the guest shows the shared editor; choose **BLUETOOTH → SESSION** and press **OCT+** to open it while connected.
+4. To save from either panel, stop playback. On the guest, tap **SAVE** for the shared project page; on the host, open the shared editor and press **SAVE**. Turn **SELECT** to **SAVE HOST** or **SAVE GUEST**, and choose **A–D** with **K2**. Check the destination and press **OCT+** twice. Wait for **SAVED** before leaving. **OCT−** cancels the confirmation.
+
+### Edit from either unit
+
+The guest uses the normal pages on its copy of the shared project: FX, SOUND, LFO, the mixer, the MUTE screen (mute and solo), FILL, PERFORM, the STEP grid and step details, parameter locks, MOTION and the SONG rows. REC arms the selected track, so knob turns record motion, and step record works while stopped. Each change goes to the host, which checks it and plays it on both units at the same moment, as it does with its own edits. The guest's page shows the new value at once. A step or song row changes on the guest's screen immediately; the host confirms it. During playback both units start playing a changed step at the same moment. A host with older firmware does not take these changes: the guest then keeps the shared editor.
+
+If both players turn the same knob at once, both units end with the value the host received last. If both change the same step or song row, the later change is refused with **CHANGED ON HOST**, and the guest's grid shows the host's step. In SPLIT, each player edits their own tracks; the shared settings (tempo, global effects, the song) stay open to both.
+
+Some functions remain on the host panel, and the guest shows why:
+
+| Guest message | Meaning |
+| --- | --- |
+| **KEYS PLAY ON HOST** | The guest's keyboard notes stay silent in a session. PERFORM keys and step keys work. |
+| **TOOLS ON HOST UNIT** | Copy, paste and the other step tools change many steps at once. |
+| **HOST UNIT ONLY** | CLEAR ALL, INIT ALL, INIT SOUND, COPY and PASTE of projects. |
+| **PROJECTS: SAVE BUTTON** / **CUE: SAVE BUTTON** | Load, save and cue the shared project from the guest's SAVE page. |
+| **RENAME ON HOST UNIT** | The host stores the project names. |
+| **PARTNER TRACK** | SPLIT: the track belongs to the other player. |
+| **SESSION BUSY** / **STOP FOR SAMPLE** | The host is stopping, or the sound needs a sample transfer first. |
+| **CHANGED ON HOST** | The host changed the same step, song row or track assignment first. |
+| **NO REPLY** / **SYNCING** | The link is too slow or the guest is still catching up. The guest takes the host's value again. |
+| **TOO MANY EDITS** | More than 16 unconfirmed changes at once, such as a long pattern cleared in one go. Nothing was changed. |
+
+Menu settings, MIDI routing, the clock source, METRO, THRU, QUANT and the headphones stay local to each unit.
 
 ### Recover a session
 

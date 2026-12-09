@@ -10,7 +10,7 @@ int live_turns(void) { return ws_knobs.count; }
 int live_fresh_grid(void) { return ws.valid && fm1_ms - ws.heard < 4u; }
 int live_gate(unsigned track, unsigned step)
 {
-    return session_steps_on ? session_steps[track][step].on : trk[track].step[step].on;
+    return session_steps_on ? session_steps[track][step].on : seq_played(&trk[track], &trk[track].step[step])->on;   /* (what plays) */
 }
 int live_rejected(void) { return ws.rejected; }
 #if WZ_WIFI_SESSION

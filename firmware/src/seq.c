@@ -191,6 +191,12 @@ static int step_plays(track_t *t, const step_t *s, uint32_t len)
 }
 
 static const step_t *seq_steps(const track_t *t);   /* song.c: a song's row, else the track's own */
+#if WZ_WIFI_SESSION
+static const step_t *we_played(const track_t *t, const step_t *s);   /* bt_edit.c: a guest's held step */
+#define seq_played we_played
+#else
+#define seq_played(t, s) (s)
+#endif
 
 /* ACID's GATE knob: 10..100 % of len (samples) */
 static uint32_t acid_gate_len(const track_t *t, uint32_t len)
@@ -235,7 +241,7 @@ static void rep_hit(uint32_t k)
 static __attribute__((noinline)) void rep_take(track_t *t, uint32_t k)
 {
     uint32_t len = t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u;
-    const step_t *s = &seq_steps(t)[t->seq_idx % len];
+    const step_t *s = seq_played(t, &seq_steps(t)[t->seq_idx % len]);
     int on = !t->p[P_SRC] && s->on && !s->tie;
     rp.nt[k] = (int8_t)(on ? clamp(s->nt, NT_MIN, NT_MAX) : t->nt);
     rp.vel[k] = (uint8_t)(on && s->acc ? 127u : 96u);
@@ -303,7 +309,7 @@ static __attribute__((noinline)) void acid_gates_close(void)
 static const step_t *seq_next(const track_t *t)
 {
     uint32_t len = t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u;
-    return &seq_steps(t)[(t->seq_idx + 1u) % len];
+    return seq_played(t, &seq_steps(t)[(t->seq_idx + 1u) % len]);
 }
 
 /* the gate of the ACID note just started (hit rat_k of the step's rat_n): GATE of a hit's length, held into the next
@@ -371,7 +377,7 @@ static __attribute__((noinline)) void acid_step(track_t *t, const step_t *s, con
  * now (rat_due plays the others). A track following Grids plays nothing from its steps; a drum's TIE step nothing. */
 static void step_fire(track_t *t, uint32_t len_s)
 {
-    const step_t *s = &seq_steps(t)[t->seq_idx];
+    const step_t *s = seq_played(t, &seq_steps(t)[t->seq_idx]);
     uint32_t len = t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u;
     t->rat_off = 0;                                 /* (a nudged hit's roll: its callers set where it began) */
     if ((rp.on >> trk_index(t)) & 1u) {             /* REPEAT STEP holds the track: its steps paused */
@@ -482,6 +488,26 @@ static int session_value(unsigned action, unsigned track, unsigned id, int value
 #else
 #define session_control(action, track, id, value, record) 0
 #define session_value(action, track, id, value) (value)
+#endif
+#if WZ_WIFI_SESSION
+/* bt_edit.c: a guest's edits go to the host. LIVE_UNLOCK: id the knob (LIVE_ALL_IDS every one), value the step
+ * (255 every step) */
+enum { LIVE_UNLOCK = LIVE_SOUND + 1, LIVE_ALL_IDS = 127 };
+static int we_lock(uint32_t k, uint32_t s, uint32_t id, int16_t *v);
+static int we_unlock(uint32_t k, uint32_t s, const uint32_t *ids);
+static int16_t ws_shown(const int16_t *vp);
+static int ws_full_control(void);
+static int ws_guest_refuse(const char *why);
+static int we_panel_keys(void);
+static uint8_t ws_solo_shown(void);
+#else
+#define we_lock(k, s, id, v) 0
+#define we_unlock(k, s, ids) 0
+#define ws_shown(vp) (*(vp))
+#define ws_guest_refuse(why) 0
+#define ws_solo_shown() (song.solo)
+#define ws_full_control() 0
+#define LIVE_UNLOCK LIVE_SOUND
 #endif
 
 /* A live input records at the player's press. Both synths subsequently apply
@@ -654,7 +680,14 @@ static void keyboard_block(void)
     /* A guest's editor owns its presses through release, even if it exits
      * with a key held. Previously sounding notes still get their release. */
     static uint32_t session_keys;
+#if WZ_WIFI_SESSION
+    /* A guest with full control keeps PERFORM and the MUTE screen (bt_edit.c sends them); its notes stay quiet. */
+    if (song.seq_mode == 4u &&
+        !(we_panel_keys() && ((fm1_in.buttons & (perf_mask | mute_mask)) || (perf_mask & PERF_PAGE))))
+        session_keys |= ch & cur;
+#else
     if (song.seq_mode == 4u) session_keys |= ch & cur;
+#endif
     ch &= ~session_keys;
     session_keys &= cur;
 #endif
@@ -938,7 +971,7 @@ static __attribute__((noinline)) int seq_cut_ahead(uint32_t rem)
  * then the hit (PROB decided then), its roll over the rest of the step */
 static __attribute__((noinline)) void mic_due(track_t *t, uint32_t cur)
 {
-    int32_t m = step_micro(&seq_steps(t)[t->seq_idx]);
+    int32_t m = step_micro(seq_played(t, &seq_steps(t)[t->seq_idx]));
     uint32_t at = m > 0 ? cur * (uint32_t)m / 100u : 0u;
     if (t->seq_pos < at)
         return;
@@ -955,7 +988,7 @@ static __attribute__((noinline)) void mic_early(track_t *t, uint32_t cur)
 {
     uint32_t div = (uint32_t)t->p[P_SDIV], len = t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u;
     uint32_t cnt = t->seq_cnt + 1u, nx = cnt % len, idx = t->seq_idx, at, nl;
-    int32_t m = step_micro(&seq_steps(t)[nx]);
+    int32_t m = step_micro(seq_played(t, &seq_steps(t)[nx]));
     if (m >= 0)
         return;
     at = cur * (uint32_t)(100 + m) / 100u;
@@ -1024,7 +1057,7 @@ static void seq_tick(track_t *t, uint32_t n)
             continue;
         }
         t->mic = 0;
-        late = seq_steps(t)[t->seq_idx].micro > 0 && !(t->rskip && t->rskip_idx == t->seq_idx);
+        late = seq_played(t, &seq_steps(t)[t->seq_idx])->micro > 0 && !(t->rskip && t->rskip_idx == t->seq_idx);
         motion_step(t, t->seq_idx, late ? MS_REL | MS_MOT : MS_ALL);   /* motion.c: its knobs at this step (before
                                                      * the hit; a late hit's locks at the hit) */
         if (t->rskip && t->rskip_idx == t->seq_idx) {

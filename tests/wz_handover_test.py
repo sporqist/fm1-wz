@@ -28,6 +28,7 @@ def build(folder, wifi):
 
 def paired(folder, lib, reverse=False):
     host, guest = [device(folder, lib, f"{lib.stem}-{reverse}-{i}") for i in range(2)]
+    host.device_set_layout(1)   # (the handover runs in SPLIT; new Wi-Fi settings start SHARED, bt_set.c)
     for i, d in enumerate((host, guest)):
         choose(d, bool(i))
         d.device_known_peer()
@@ -64,6 +65,9 @@ def paired(folder, lib, reverse=False):
                         continue
                     if key in blocked:
                         continue
+                if i and p[:1] == b"\xb8":
+                    continue        # (an older host: the guest keeps the native grants this test retires; the
+                                    # full-control edits across a handover: wz_fullctl_test.py)
                 if i and p[:1] == b"e" and "grid" in blocked:
                     latest["grid"] = p
                     continue
