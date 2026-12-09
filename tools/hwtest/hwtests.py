@@ -141,13 +141,14 @@ def t_preflight(ctx):
         c = U.compat(ctx.units, ctx.args.expect_firmware, ctx.args.expect_pcount)
         ctx.check("both units on one firmware", c["ok"], problems=c["problems"], info=c["info"],
                   repo_pcount=c["repo_pcount"], note=c["note"])
-    ctx.step("slot C (read only here)")
-    for u in ctx.units:
+    letter = (getattr(ctx.args, "scratch_slot", None) or ("C" if getattr(ctx.args, "discard_c_edits", False) else None))
+    ctx.step(f"scratch slot {letter} (read only here)" if letter else "scratch slot: none given, not checked")
+    for u in ([] if not letter else ctx.units):
         lst = u.backup_list()
-        ent = [lst[o] for o in edproto.objs_of_slot(edproto.SLOT_C)]
+        ent = [lst[o] for o in edproto.objs_of_slot("ABCD".index(letter))]
         st = u.state()
-        ctx.check(f"{u.role}: slot C present and not unsaved", ent[0].present and not (ent[0].flags & 1),
-                  limit="C holds a project, no unsaved changes", present=ent[0].present, size=ent[0].size,
+        ctx.check(f"{u.role}: slot {letter} present and not unsaved", ent[0].present and not (ent[0].flags & 1),
+                  limit=f"{letter} holds a project, no unsaved changes", hashes=[e.crc for e in ent], present=ent[0].present, size=ent[0].size,
                   flags=edproto.backup_flags(ent[0].flags), dirty=st["dirty"], loaded=st["slot"], noflash=st["noflash"])
     ctx.step("silence guard (done before this test body; recorded)")
     ctx.check("silence guard", all(u.silent_ok for u in ctx.units), units=[u.role for u in ctx.units])

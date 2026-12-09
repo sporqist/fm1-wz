@@ -182,7 +182,9 @@ def cleanup(ctx):
         except Exception as e:
             rec["units"].setdefault(u.role, {})["leave_error"] = f"{type(e).__name__}: {e}"
     for sc in ctx.slotcs:
-        rec.setdefault("slot_c", {})[sc.u.role] = sc.finish()
+        r = rec.setdefault("scratch_slot", {})[sc.u.role] = sc.finish()
+        ctx.check(f"{sc.u.role}: only scratch slot {sc.name} was written (the other three slots' hashes are as before)",
+                  r.get("others_unchanged") is True, limit="the other slots unchanged", detail=r)
     for u in ctx.units:                                # the final word, read only
         try:
             s = u.screen()

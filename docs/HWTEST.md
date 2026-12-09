@@ -15,7 +15,10 @@ first test of the gestures.
 - Optional, for `sync` and the sound part of `arp`: `pip install sounddevice`, and both units' USB audio inputs visible to
   the computer. Without it those checks are skipped (logged as skipped, not failed).
 - A saved headset on the unit for `phones` only.
-- Slot C on each unit holds a project you do not mind (it is the scratch slot). If it is empty, `run.py seed-c --from A`
+- The scratch slot (`--scratch-slot A|B|C|D`, REQUIRED by every test that writes a project slot and by `seed-c`; there is no default, and
+  the run is refused before any port is opened without it) holds a project you do not mind. Every test backs it up first (sha256 and CRCs
+  logged) and restores it afterwards. The other three slots are never written: their record/lock/variation CRC-32s are read before the
+  first write and again at the end, and a difference fails the run. If the scratch slot is empty, `run.py seed-c --scratch-slot X --from Y`
   copies A's project into it (only into an empty C).
 
 ```
@@ -104,7 +107,7 @@ refuse unless the guard passed for that unit and its uptime has not gone backwar
 - Safe to abort at any time: Ctrl+C, SIGTERM or a closed console run the cleanup: playback the test started stopped and keys released, a session
   the test started left, slot C restored (playback and sessions it did not start are left as found). `run.py stop` does the stopping on its own, without roles, if anything is left.
 - **Slot C only.** Tests that edit the project (`fullctl`, `arp`, `sync`) refuse to start if slots A, B or D have unsaved
-  changes (cueing C would park them) or C has (`--discard-c-edits` accepts losing those). They then BACKUP_GET C's record,
+  changes (cueing C would park them) or C has (`--discard-scratch-edits` (`--discard-c-edits` is the old alias and means slot C) accepts losing those). They then BACKUP_GET C's record,
   lock bank and variations (CRC-32 checked) into `slotC-<role>-<time>/`, cue C, and at the end RESTORE them if C's flash
   copy differs or C shows unsaved edits, then compare the CRC-32 again. No test ever sends SAVE; the only flash write is that
   RESTORE of C's own backup (and `seed-c`, which you ask for, into an empty C).
@@ -155,7 +158,7 @@ shows its personal project would); that K1 on the HEADPHONES page lowers the vol
 
 ## Offline tests
 
-`python tools/hwtest/test_hwtest.py` (109 tests, about 65 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
+`python tools/hwtest/test_hwtest.py` (115 tests, about 65 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
 panel, unreadable, `--units-free`, nothing but reads sent, no write on a busy rig, ownership of playback and sessions); port pairing with the swapped numbering of Windows,
 a unit that does not answer, stale sequence numbers, the GS synth receiving nothing; roles by flash id or radio address whatever the port order,
 an old firmware without an id (unknown, never the leftover role), a conflicting id, a third unit, a unit from before the arp merge, a different diagnostics layout; the silence verdict and guard on recorded-style

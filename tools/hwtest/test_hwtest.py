@@ -99,8 +99,12 @@ def remote_frame(text):
 # ---- fake MIDI
 def hs_reply(product="FM-1_900", flash=None, serial=None):
     """the update handshake's reply: product, NUL, flash id, serial (fm1_ident.parse_identity reads it)"""
-    body = product.encode() + b"\0" + (bytes.fromhex(flash) + (bytes.fromhex(serial) if serial else b"") if flash else b"")
-    body = body.ljust(27, b"\0")
+    body = bytearray(product.encode() + b"\0").ljust(27, b"\0")
+    if serial:
+        body[16:22] = bytes.fromhex(serial)
+    if flash:
+        body[24:27] = bytes.fromhex(flash)
+    body = bytes(body)
     msg = bytes([0, 0x59, 0x11, 27, 0, 0]) + body + bytes([~sum(body) & 0xFF])
     return b"\xF0" + fm1_ident.pack7(msg) + b"\xF7"
 
@@ -607,14 +611,28 @@ class Codec(unittest.TestCase):
 
 
 class FakeEditorUnit:
-    """slot C as the editor protocol shows it"""
+    """the four project slots as the editor protocol shows them (record, lock bank, variations each; slot index k: objects
+    1+k, 5+k, 9+k)"""
     role, name = "A", "A:fake"
 
-    def __init__(self, c_present=True, c_dirty=False, other_dirty=0, loaded=0):
-        self.parts = [b"FDRG" + bytes(40), b"LKB1" + bytes(10), b"VAR1" + bytes(5)]
-        self.c_present, self.dirty, self.loaded, self.restored = c_present, other_dirty | (4 if c_dirty else 0), loaded, []
+    def __init__(self, present=(1, 1, 1, 1), dirty=0, loaded=0, c_present=None, c_dirty=False, other_dirty=0):
+        if c_present is not None:                           # the old slot-C-only form
+            present = (1, 1, int(c_present), 1)
+        self.slots = {k: [b"FDRG%d" % k + bytes(40), b"LKB1%d" % k + bytes(10), b"VAR1%d" % k + bytes(5)] for k in range(4)}
+        self.present = list(present)
+        self.dirty = dirty | other_dirty | (4 if c_dirty else 0)
+        self.loaded, self.restored = loaded, []
         self.ident, self.cue_refused = {"mac": A_MAC}, False
         self.stopped = 0
+        self.also_change = None                             # slot index a restore also (wrongly) changes
+
+    @property
+    def parts(self):                                        # the old tests' view: slot C
+        return self.slots[2]
+
+    @parts.setter
+    def parts(self, v):
+        self.slots[2] = list(v)
 
     def stop_if_playing(self, force=False):
         self.stopped += 1
@@ -628,80 +646,176 @@ class FakeEditorUnit:
         out = {}
         for o in range(13):
             k = (o - 1) % 4 if 1 <= o <= 12 else None
-            pres = self.c_present and o in (3, 7, 11)
-            data = self.parts[(o - 1) // 4] if pres else b""
-            out[o] = edproto.BackupEntry(o, int(pres), len(data), zlib.crc32(data) if pres else 0, 5, 1 if self.dirty & 4 else 0)
+            pres = k is not None and self.present[k]
+            data = self.slots[k][(o - 1) // 4] if pres else b""
+            out[o] = edproto.BackupEntry(o, int(pres), len(data), zlib.crc32(data) if pres else 0, 5,
+                                         1 if k is not None and self.dirty >> k & 1 else 0)
         return out
 
     def backup_read(self, e):
-        return self.parts[(e.obj - 1) // 4]
+        return self.slots[(e.obj - 1) % 4][(e.obj - 1) // 4]
 
     def ed(self, cmd, args=b"", **kw):
         if self.cue_refused:
-            raise U.EdError(cmd, 2, 4, "SLOT C EMPTY")
+            raise U.EdError(cmd, 2, 4, "SLOT EMPTY")
         self.loaded = args[1]
         return type("R", (), {"body": bytes([0, 2]) + state_block(slot=self.loaded)})
 
     def restore_project(self, slot, parts):
         self.restored.append((slot, list(parts)))
-        self.parts = list(parts)
-        self.dirty &= ~4
+        self.slots[slot] = list(parts)
+        self.present[slot] = 1
+        self.dirty &= ~(1 << slot)
+        if self.also_change is not None:
+            self.slots[self.also_change][0] = b"CHANGED" + bytes(5)
 
 
 class SlotCGuard(unittest.TestCase):
     def test_backup_load_and_unchanged_finish(self):
         u = FakeEditorUnit()
         with tempfile.TemporaryDirectory() as d:
-            sc = slotc.SlotC(u, d, lambda m: None)
+            sc = slotc.SlotC(u, d, lambda m: None, slot=2)
             r = sc.prepare()
-            self.assertEqual((u.loaded, r["empty"], r["sizes"]), (2, False, [44, 14, 9]))
+            self.assertEqual((u.loaded, r["empty"], r["sizes"]), (2, False, [45, 15, 10]))
             self.assertEqual((Path(r["backup"]) / "record.bin").read_bytes(), u.parts[0])
-            self.assertEqual(sc.finish()["action"], "unchanged")
+            self.assertEqual(len(r["sha256"]), 64)                  # the backup's hash is logged
+            self.assertEqual(sorted(r["others_before"]), ["A", "B", "D"])
+            f = sc.finish()
+            self.assertEqual(f["action"], "unchanged")
+            self.assertTrue(f["others_unchanged"])
             self.assertEqual(u.restored, [])
 
     def test_edits_are_given_back(self):
         u = FakeEditorUnit()
         with tempfile.TemporaryDirectory() as d:
-            sc = slotc.SlotC(u, d, lambda m: None)
+            sc = slotc.SlotC(u, d, lambda m: None, slot=2)
             sc.prepare()
             saved = list(u.parts)
             u.dirty |= 4                                            # a test edited the loaded slot
             r = sc.finish()
             self.assertEqual(r["action"], "restored")
-            self.assertEqual(u.restored, [(2, saved)])              # slot C only, the saved bytes
-            self.assertTrue(r["verified"])
+            self.assertEqual(u.restored, [(2, saved)])              # the scratch slot only, the saved bytes
+            self.assertTrue(r["verified"] and r["others_unchanged"])
+
+    def test_any_slot_can_be_the_scratch_slot_and_only_it_is_written(self):
+        for k in range(4):
+            u = FakeEditorUnit()
+            others = {j: list(u.slots[j]) for j in range(4) if j != k}
+            with tempfile.TemporaryDirectory() as d:
+                sc = slotc.ScratchSlot(u, d, lambda m: None, slot=k)
+                sc.prepare()
+                self.assertEqual(u.loaded, k)
+                u.slots[k][0] = b"EDITED" + bytes(3)               # the test edits the loaded scratch slot
+                u.dirty |= 1 << k
+                r = sc.finish()
+            self.assertEqual([x[0] for x in u.restored], [k])
+            self.assertTrue(r["others_unchanged"] and r["verified"])
+            self.assertEqual({j: u.slots[j] for j in range(4) if j != k}, others)
+
+    def test_a_write_to_another_slot_is_detected(self):
+        u = FakeEditorUnit()
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.ScratchSlot(u, d, lambda m: None, slot=0)
+            sc.prepare()
+            u.dirty |= 1
+            u.slots[0][0] = b"EDITED"
+            u.also_change = 2                                       # something wrote slot C as well
+            r = sc.finish()
+        self.assertFalse(r["others_unchanged"])
+        self.assertIn("C", r["others_changed"])
+
+    def test_the_other_slots_are_read_before_the_first_write(self):
+        u = FakeEditorUnit()
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.ScratchSlot(u, d, lambda m: None, slot=0)
+            sc.prepare()
+            self.assertEqual(set(sc.others_before), {"B", "C", "D"})
+            self.assertEqual(u.restored, [])
 
     def test_other_slots_with_unsaved_changes_abort(self):
         for dirty in (1, 2, 8):
             u = FakeEditorUnit(other_dirty=dirty)
             with tempfile.TemporaryDirectory() as d:
                 with self.assertRaises(slotc.ScratchError):
-                    slotc.SlotC(u, d, lambda m: None).prepare()
+                    slotc.SlotC(u, d, lambda m: None, slot=2).prepare()
             self.assertEqual(u.loaded, 0)                           # nothing was cued
 
-    def test_unsaved_c_aborts_unless_discard(self):
+    def test_unsaved_scratch_aborts_unless_discard(self):
         u = FakeEditorUnit(c_dirty=True)
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(slotc.ScratchError):
-                slotc.SlotC(u, d, lambda m: None).prepare()
-            slotc.SlotC(u, d, lambda m: None, discard_edits=True).prepare()
+                slotc.SlotC(u, d, lambda m: None, slot=2).prepare()
+            slotc.SlotC(u, d, lambda m: None, discard_edits=True, slot=2).prepare()
 
-    def test_empty_c_cannot_be_cued_and_is_not_restored(self):
+    def test_empty_scratch_cannot_be_cued_and_is_not_restored(self):
         u = FakeEditorUnit(c_present=False)
         u.cue_refused = True
         with tempfile.TemporaryDirectory() as d:
-            sc = slotc.SlotC(u, d, lambda m: None)
+            sc = slotc.SlotC(u, d, lambda m: None, slot=2)
             with self.assertRaises(slotc.ScratchError) as e:
                 sc.prepare()
             self.assertIn("seed-c", str(e.exception))
             self.assertEqual(sc.finish()["action"], "none: C was empty")
             self.assertEqual(u.restored, [])
 
-    def test_seed_never_overwrites(self):
+    def test_seed_never_overwrites_and_needs_a_slot(self):
         u = FakeEditorUnit()
         with self.assertRaises(slotc.ScratchError):
-            slotc.seed(u, 0, lambda m: None)
+            slotc.seed(u, 0, lambda m: None, 2)
+        with self.assertRaises(slotc.ScratchError):
+            slotc.seed(u, 0, lambda m: None)                        # no scratch slot: refused
         self.assertEqual(u.restored, [])
+        u = FakeEditorUnit(present=(1, 1, 0, 1))
+        slotc.seed(u, 0, lambda m: None, 2)
+        self.assertEqual([x[0] for x in u.restored], [2])
+
+    # ---- no silent default
+    def args(self, **kw):
+        import argparse
+        d = dict(scratch_slot=None, discard_c_edits=False, discard_scratch_edits=False)
+        d.update(kw)
+        return argparse.Namespace(**d)
+
+    def test_a_test_that_writes_a_slot_is_refused_without_a_scratch_slot(self):
+        with self.assertRaises(slotc.ScratchError) as e:
+            slotc.require_scratch(self.args(), True)
+        self.assertIn("--scratch-slot", str(e.exception))
+        self.assertIsNone(slotc.require_scratch(self.args(), False))      # read-only tests need none
+        self.assertEqual(slotc.require_scratch(self.args(scratch_slot="A"), True), 0)
+        self.assertEqual(slotc.require_scratch(self.args(scratch_slot="d"), True), 3)
+        with self.assertRaises(ValueError):
+            slotc.require_scratch(self.args(scratch_slot="E"), True)
+
+    def test_the_old_flag_means_slot_c(self):
+        self.assertEqual(slotc.require_scratch(self.args(discard_c_edits=True), True), 2)
+        with self.assertRaises(slotc.ScratchError):
+            slotc.require_scratch(self.args(discard_c_edits=True, scratch_slot="A"), True)
+
+    def run_cli(self, argv):
+        import io
+        import contextlib
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            try:
+                rc = hwtest.main(argv)
+            except SystemExit as e:
+                rc = e.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_run_py_refuses_before_opening_any_port(self):
+        with tempfile.TemporaryDirectory() as d:
+            opened = []
+            real = U.open_rig
+            U.open_rig = lambda *a, **k: opened.append(1) or (_ for _ in ()).throw(SystemExit("no ports"))
+            try:
+                for cmd in ("arp", "sync", "seed-c --from A", "overnight --rounds 1"):
+                    rc, out, err = self.run_cli(cmd.split() + ["--log-dir", d])
+                    self.assertNotEqual(rc, 0, cmd)
+                self.assertEqual(opened, [], "no port may be opened when the scratch slot is missing")
+                rc, out, err = self.run_cli(["arp", "--log-dir", d, "--scratch-slot", "A"])   # with it, the rig is opened
+                self.assertEqual(len(opened), 1)
+            finally:
+                U.open_rig = real
 
     def test_only_slot_c_is_ever_the_restore_target(self):
         import inspect
@@ -1366,7 +1480,7 @@ class HandsOffRun(unittest.TestCase):
         with mock.patch.object(linkdiag, "backend", lambda name: midi), mock.patch.object(handsoff, "GAP_S", 0.0), \
                 mock.patch.object(fm1_remote, "leave_session", lambda u: self.fail("a session was left")):
             with redirect_stdout(io.StringIO()):
-                code = hwtest.main(argv + ["--log-dir", d, "--a-mac", A_MAC, "--b-mac", B_MAC])
+                code = hwtest.main(argv + ["--log-dir", d, "--a-mac", A_MAC, "--b-mac", B_MAC, "--scratch-slot", "C"])
         recs = [json.loads(l) for f in Path(d).glob("*.jsonl") for l in f.read_text().splitlines()]
         return code, recs, midi
 

@@ -13,7 +13,7 @@
   python tools/hwtest/run.py phones [--seconds 300]   the headphone stream at volume 0 (needs a saved headset)
   python tools/hwtest/run.py overnight [--rounds 1]   all of them in turn, each in its own process
   python tools/hwtest/run.py stop                     stop every unit that answers, keys up (no roles needed; stops ANYTHING playing)
-  python tools/hwtest/run.py seed-c --from A          copy a project into an EMPTY slot C (never overwrites)
+  python tools/hwtest/run.py seed-c --scratch-slot X --from A   copy a project into an EMPTY scratch slot (never overwrites)
 
 Every command takes --dry-run: print the plan and exit; no MIDI port is listed or opened. Logs are JSON lines in --log-dir
 (default hwtest-logs/<time>/). Exit codes: 0 pass, 1 a check failed, 2 skipped or could not start, 130 interrupted.
@@ -127,7 +127,13 @@ def add_common(p):
     g.add_argument("--sound-ok", action="store_true", help="the owner wants to hear: leave the route and the headset volume as set (daytime only)")
     g.add_argument("--expect-firmware", help="e.g. 1.4.0; a unit reporting another version fails the compatibility check")
     g.add_argument("--expect-pcount", type=int, help="the knob count INFO must report (differs before and after the arp merge)")
-    g.add_argument("--discard-c-edits", action="store_true", help="slot C with unsaved changes: drop them instead of aborting")
+    g.add_argument("--scratch-slot", choices=list("ABCD"), type=str.upper,
+                   help="the project slot the tests may overwrite (backed up first, restored after; the other three are never written "
+                        "and their hashes are checked). REQUIRED by every test that writes a slot and by seed-c; there is no default")
+    g.add_argument("--discard-scratch-edits", action="store_true", dest="discard_scratch_edits",
+                   help="the scratch slot with unsaved changes: drop them instead of aborting")
+    g.add_argument("--discard-c-edits", action="store_true", dest="discard_c_edits",
+                   help="alias of --discard-scratch-edits that also means --scratch-slot C")
     a = p.add_argument_group("per test")
     a.add_argument("--runs", type=int, default=3, help="pair: runs per role order")
     a.add_argument("--minutes", type=float, default=15.0, help="soak length")
@@ -169,7 +175,7 @@ def plan(spec, args, out=print):
     out(f"   proves: {spec.proves}")
     out(f"   about {spec.minutes(args):.0f} min; needs {'both units' if spec.needs == '2' else 'one unit (two run both)'}"
         f"{'; a saved headset' if spec.buds else ''}; "
-        f"{'edits slot C (backed up, restored)' if spec.edits else 'edits nothing'}")
+        f"{'edits the --scratch-slot (backed up, restored; the other slots checked)' if spec.edits else 'edits nothing'}")
     for i, s in enumerate(spec.steps, 1):
         out(f"   {i:>2}. {s}")
 
@@ -210,6 +216,11 @@ def run_test(spec, args):
     outcome, ctx, rig, detail = "aborted", None, None, ""
     try:
         try:
+            scratch = slotc.require_scratch(args, spec.edits)     # before any port is opened: no default slot
+        except (slotc.ScratchError, ValueError) as e:
+            detail = f"SCRATCH SLOT: {e}"
+            raise harness.Abort(detail)
+        try:
             rig = U.open_rig(args, log.recorder(), log=log.say)
         except SystemExit as e:
             detail = str(e)
@@ -237,12 +248,12 @@ def run_test(spec, args):
         log.write("silence", ok=True, records=recs)
         if spec.edits:
             for u in units:
-                sc = slotc.SlotC(u, d, log.say, args.discard_c_edits)
+                sc = slotc.ScratchSlot(u, d, log.say, args.discard_scratch_edits or args.discard_c_edits, scratch)
                 ctx.slotcs.append(sc)                      # before prepare(): the cleanup restores whatever was done
                 try:
-                    log.write("slot_c", unit=u.role, **sc.prepare())
+                    log.write("scratch_slot", unit=u.role, **sc.prepare())
                 except slotc.ScratchError as e:
-                    raise harness.Abort(f"SLOT C: {e}")
+                    raise harness.Abort(f"SCRATCH SLOT: {e}")
         spec.fn(ctx)
         outcome = "fail" if ctx.failed else "pass"
     except harness.Skip as e:
@@ -328,6 +339,11 @@ def cmd_stop(args):
 
 
 def cmd_seed(args):
+    try:
+        slotc.require_scratch(args, True)
+    except (slotc.ScratchError, ValueError) as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     log = harness.Log(log_dir(args) / "seed-c.jsonl", "seed-c")
     try:
         rig = U.open_rig(args, log.recorder(), log=log.say)
@@ -338,7 +354,7 @@ def cmd_seed(args):
     try:
         for u in rig.all():
             try:
-                slotc.seed(u, "ABCD".index(args.src), log.say)
+                slotc.seed(u, "ABCD".index(args.src), log.say, slotc.require_scratch(args, True))
             except slotc.ScratchError as e:
                 log.say(str(e))
                 code = 1
@@ -351,13 +367,13 @@ def cmd_seed(args):
 # ---- overnight
 def common_argv(args):
     out = ["--log-dir", str(log_dir(args))]
-    for flag, val in (("--roles", args.roles), ("--a-mac", args.a_mac), ("--b-mac", args.b_mac),
+    for flag, val in (("--roles", args.roles), ("--scratch-slot", args.scratch_slot), ("--a-mac", args.a_mac), ("--b-mac", args.b_mac),
                       ("--a-flash-id", args.a_flash_id), ("--b-flash-id", args.b_flash_id),
                       ("--expect-firmware", args.expect_firmware), ("--expect-pcount", args.expect_pcount),
                       ("--audio-devices", args.audio_devices), ("--audio-api", args.audio_api)):
         if val is not None:
             out += [flag, str(val)]
-    for flag, on in (("--units-free", args.units_free), ("--sound-ok", args.sound_ok), ("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
+    for flag, on in (("--units-free", args.units_free), ("--sound-ok", args.sound_ok), ("--fix-route", args.fix_route), ("--discard-scratch-edits", args.discard_scratch_edits), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
         if on:
             out.append(flag)
     out += ["--runs", str(args.runs), "--minutes", str(args.minutes), "--interval", str(args.interval),
@@ -389,6 +405,11 @@ def cmd_overnight(args):
     d = log_dir(args)
     com = common_argv(args)
     names = OVERNIGHT + (["phones"] if args.with_phones else [])
+    try:
+        slotc.require_scratch(args, any(BY_NAME[n].edits for n in names))
+    except (slotc.ScratchError, ValueError) as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     rows = []
     for r in range(args.rounds):
         for n in names:
