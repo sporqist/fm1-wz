@@ -27,7 +27,7 @@ You do not need to remember button names yet: every section of the screen is rea
 - **Perform:** hold [[FX]]: the black keys are live effects (repeat, reverse, tape stop...), the white keys repeat a track's step, the knobs become FILTER / CRUSH / THROW / DEPTH.
 - **Step tools:** hold [[SEQ]] for copy, paste, fill and duplicate on the steps.
 - **Finger-drum:** tap [[REC]] on any page except TRACKS to arm all tracks, then play the white keys while playing. [[REC]] never starts the transport; [[PLAY]] does.
-- **Play a melody:** tap [[SCL]] (shown as SEL on the simulator) for KEYS: the keys become a keyboard for the selected track, [[OCT-]] / [[OCT+]] its octave.
+- **Play a melody:** tap [[SEL]] for KEYS: the keys become a keyboard for the selected track, [[OCT-]] / [[OCT+]] its octave.
 - **Lock a step:** tap [[ENV]] (the padlock appears), hold a step and turn a knob: that step plays its own value for that knob.
 - **Sound menu:** hold [[HOME]] for the device menu (backlight, USB audio, speaker EQ, about).
 - **Panic:** hold [[SEQ]] while powering on for a *safe start* that loads nothing.

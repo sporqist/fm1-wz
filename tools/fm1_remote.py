@@ -6,7 +6,7 @@ knobs and read the screen as text over USB-MIDI, so the pairing and headphone te
 The command is the update protocol's framing (ota.c) with command 0x13, next to linkdiag.py's 0x12:
     F0 pack7(00 59 13 len24 op args chk) F7        chk = ~(sum of op and args) & 0xFF
     op 0 SCREEN | 1 DOWN id | 2 UP id | 3 TAP id ms16 (0: 120 ms) | 4 TURN knob s8 | 5 ALLUP
-    id 0..13 buttons by label (FX SCL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+), 14..40 note keys
+    id 0..13 buttons by label (FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+), 14..40 note keys
        (0 = F3 .. 26 = G5: id 14 + n); knob 0 SELECT, 1 ALGORITHM, 2 PRESETS, 3..6 K1..K4, n signed detents
 Every command is answered with the screen text (ASCII lines, firmware/src/remote_panel.c). Keys and knobs are
 injected where the scan delivers them (remote_input.c), so every page behaves as with real hands.
@@ -36,10 +36,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linkdiag  # noqa: E402
 
 CMD = 0x13
-BUTTONS = ("FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+")
+BUTTONS = ("FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+")
 KNOBS = ("SELECT", "ALGORITHM", "PRESETS", "K1", "K2", "K3", "K4")
-ALIASES = {"OCTDN": 12, "OCT_DOWN": 12, "BACK": 12, "NO": 12, "OCTUP": 13, "OCT_UP": 13, "OK": 13, "YES": 13,
-           "ALGO": 1, "PRESET": 2, "SEL": 0}
+ALIASES = {"SCL": 1, "OCTDN": 12, "OCT_DOWN": 12, "BACK": 12, "NO": 12, "OCTUP": 13, "OCT_UP": 13, "OK": 13, "YES": 13,
+           "ALGO": 1, "PRESET": 2}
 HOLD_MENU_MS = 900                       # HOME held 0.7 s opens the MENU (ui_input.c btn_hold)
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 

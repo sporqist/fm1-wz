@@ -703,7 +703,7 @@ The screens: `build/ui_shots/presets/`. The factory banks (151 presets; `tools/p
   accenting: the bank stays. The same on PATTERN, MOTION, SONG and TRACKS (unarmed). Play: accented steps louder.
 - Track keys (item 2): on HOME (the HOME screen), EDIT (SOUND and LAYER pages), FX (every page) and LFO the selected track's white key is lit (track 1: F3, track 2: G3 .. track 8: F4); ALGORITHM moves it, a
   white key selects its track and its key stays lit (on CHORUS, DLY and REVERB, the global bus pages on GLO, a white key only
-  plays its drum: the selection stays, as before). KEYS on (SCL): no track key, the keyboard as before. COMP: the
+  plays its drum: the selection stays, as before). KEYS on (SEL): no track key, the keyboard as before. COMP: the
   DUCK keys as before; GLOBAL, SAVE, GRIDS: dark.
 - OCT breath (item 5): OCT+ / OCT- fade in and out (~1.1 s, smooth, never a hard blink) where they would act: STEP
   with 2+ banks (OCT+ on bank 1, both in the middle, OCT- on the last), SOUND (OCT+: LAYER), the LFO pages (OCT+: RATE
@@ -756,7 +756,7 @@ The screens: `build/ui_shots/fixes/rec_all.png` (the `REC ALL` message on FX), `
 - Any other page (HOME screen, EDIT, FX, SEQ ...): a REC tap = `REC ALL`, REC lit, still stopped; press PLAY.
   Finger-drum the white keys F3..F4 on HOME, SOUND or FX (or TRACKS): each key's own track records (open STEP after:
   the hits are on each track). A muted track's key records too.
-- KEYS on (SCL) during REC ALL: the keys play and record the selected track only; a knob turn records motion on the
+- KEYS on (SEL) during REC ALL: the keys play and record the selected track only; a knob turn records motion on the
   selected track only.
 - A REC tap off TRACKS during REC ALL: it ends; `REC OFF` (nothing was armed before) or `T3 REC ARMED` (track 3 was
   armed before: armed again). On TRACKS during REC ALL: it ends, the selected track armed (`T3 REC ARMED`).
@@ -807,7 +807,7 @@ ACC`).
 - OCT+ held + a step key: its accent flips at once, as before (let go: no further change). Hold one step, tap
   another: the tapped one toggles, the held one not.
 - The same tap / hold on PATTERN, MOTION, SONG and TRACKS (unarmed); there the knobs stay the page's (PATTERN KNOB 3
-  SWING, not the accent). KEYS on (SCL): the keys play notes, no step changes; step record (KEYS on, stopped, REC) as
+  SWING, not the accent). KEYS on (SEL): the keys play notes, no step changes; step record (KEYS on, stopped, REC) as
   before.
 
 ### Parameter locks (check on the FM-1)
@@ -827,7 +827,7 @@ ACC`).
 - STEPS with LEN 64: hold ENV, press OCT+: the next bank (the key LEDs move on); OCT-: back; letting ENV go after that
   keeps STEPS. OCT+ alone on SOUND: LAYER when OCT+ is let go; OCT+ held + a step key: its accent, no LAYER. On LAYER
   OCT-: back to SOUND. On an LFO page OCT+: the RATE MODE cycles. On SEQ STEP OCT+ / OCT- are the bank as before.
-- KEYS (SCL) on, ENV: KEYS goes off, STEPS on; SCL again: STEPS off, KEYS on. Power off and on: STEPS off.
+- KEYS (SEL) on, ENV: KEYS goes off, STEPS on; SEL again: STEPS off, KEYS on. Power off and on: STEPS off.
 - Hold a step key in STEPS, tap ENV while holding it: TRACKS; letting the key go changes nothing.
 - STEPS on SOUND, play a 4-on-the-floor kick: hold step 5's key, turn DECAY up a lot: the top bar says
   `LOCK STEP 5`, the DECAY cell shows the new value inverted; let go: the cell shows the knob's own value again. Step
@@ -871,7 +871,7 @@ ACC`).
   pattern's end it plays variation 2, a copy of variation 1 (G#3 lit, F#3 dark). Edit some steps, LEN of a track.
   F#3: back to variation 1 at the boundary (the edits stay in variation 2: G#3 brings them back). G#3 twice: at the
   next step. The same on TRACKS (HOME tap), STEP, PATTERN, MOTION and SONG, and with STEPS on (ENV): the steps and
-  the selected track's key light as before. On SOUND, FX, LFO, COMP, GLOBAL, PROJECT or GRIDS, with KEYS on (SCL:
+  the selected track's key light as before. On SOUND, FX, LFO, COMP, GLOBAL, PROJECT or GRIDS, with KEYS on (SEL:
   the black keys play notes), on the MUTE screen (GLO held: top C# / D# NOW / NEXT BAR as before) and under PERFORM
   (FX held: the effects) the black keys cue nothing. Fill several variations with dense patterns until
   `VARIATIONS FULL` shows (the playing one plays on). SAVE + white key 2 then black key A#4 (8): `CUE>B8`, on any

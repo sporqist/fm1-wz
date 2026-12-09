@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKET = ctypes.c_ubyte * 200
 FLASH = ctypes.c_ubyte * 0x100000
 SELECT, ALGO, PRESETS, K1, K2, K3 = range(6)
-FX, SCL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC, BACK, OK = range(14)
+FX, SEL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC, BACK, OK = range(14)
 GRID, SOUND, MIX, EFFECT, MOD, PATTERN, STEP, LOCK, PRESET, VAR, PROJECT, MASTER, SONG, MOTION, GRIDS, TRANSPORT = range(16)
 
 

@@ -21,7 +21,7 @@ The update protocol's framing, next to 0x12: `F0 pack7(00 59 13 len24 op args ch
 | 4 TURN | knob, s8 | that many detents, + clockwise, 1 to 100; `busy` while the last turn runs |
 | 5 ALLUP | | releases every key and tap |
 
-**Key ids** are the firmware's own: 0..13 the buttons by label, as [`panel.c`](../../firmware/src/panel.c) names them (FX SCL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+; a recalibrated panel still answers by label), 14..40 the note keys (14 = F3 .. 40 = G5, the HAL's ids). **Knob ids** are EN_*: 0 SELECT, 1 ALGORITHM, 2 PRESETS, 3..6 K1..K4. MENU is HOME held 0.7 s, so the script taps HOME for 900 ms. OK is OCT+, BACK is OCT-. An id out of range is answered `ack=badid`.
+**Key ids** are the firmware's own: 0..13 the buttons by label, as [`panel.c`](../../firmware/src/panel.c) names them (FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+; a recalibrated panel still answers by label), 14..40 the note keys (14 = F3 .. 40 = G5, the HAL's ids). **Knob ids** are EN_*: 0 SELECT, 1 ALGORITHM, 2 PRESETS, 3..6 K1..K4. MENU is HOME held 0.7 s, so the script taps HOME for 900 ms. OK is OCT+, BACK is OCT-. An id out of range is answered `ack=badid`.
 
 ## Input
 

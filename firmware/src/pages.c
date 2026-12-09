@@ -73,7 +73,7 @@ static const page_t PAGES[] = {
 
 /* the button (and LED) of each family; the LAYER pages are EDIT's (OCT+ from SOUND), the COMP pages (HOME 2/3, 3/3)
  * and TRACKS (HOME's TRACKS mode) HOME's; GRIDS and the arpeggiator ARP's (KEYS picks which: ui_input.c); ENV and
- * SCL are free */
+ * SEL are free */
 static const uint8_t FAM_BTN[FAM_COUNT] = {B_HOME, B_EDIT, B_EDIT, B_FX, B_SEQ, B_GLO, B_SAVE, B_ARP, B_LFO, B_HOME,
                                            B_ARP};
 

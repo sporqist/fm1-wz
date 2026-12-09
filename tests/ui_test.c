@@ -78,7 +78,7 @@ static void test_families(void)
     press(B_SCL);
     ui_frame();
     release_all();
-    check("ENV (STEPS, 2026-10-24) then SCL: KEYS on (STEPS off), the page stays", !ui.home && cur_page()->fam == FAM_LFO && ui.keys);
+    check("ENV (STEPS, 2026-10-24) then SEL: KEYS on (STEPS off), the page stays", !ui.home && cur_page()->fam == FAM_LFO && ui.keys);
     press(B_SCL);                                    /* KEYS off again */
     ui_frame();
     release_all();
@@ -4396,7 +4396,7 @@ static void test_screens(void)
             } else if (pg->fam == FAM_LAY) {         /* the layer: OCT+ from EDIT, then EDIT steps */
                 press(ui.home || (cur_page()->fam != FAM_SND && cur_page()->fam != FAM_LAY) ? B_EDIT
                       : cur_page()->fam == FAM_SND ? B_OCTUP : B_EDIT);
-            } else if (pg->fam == FAM_ARP && !ui.keys) {   /* the arpeggiator: ARP with KEYS on (SCL first) */
+            } else if (pg->fam == FAM_ARP && !ui.keys) {   /* the arpeggiator: ARP with KEYS on (SEL first) */
                 press(B_SCL);
             } else {
                 press(FAM_BTN[pg->fam]);
@@ -6563,7 +6563,7 @@ static void test_efmn_screens(void)
 }
 
 /* ---- ACID plan B: KEYS (spec §5) */
-/* an SCL tap turns KEYS on (its LED, the top bar KEYS F3) and off; the 27 keys play the selected track chromatically
+/* an SEL tap turns KEYS on (its LED, the top bar KEYS F3) and off; the 27 keys play the selected track chromatically
  * (a drum transposed: nt = NOTE - 60, F3 = 53); OCT- / OCT+ shift by an octave, -2..+2; KEYS selects no track */
 static void test_keys_map_oct(void)
 {
@@ -6571,7 +6571,7 @@ static void test_keys_map_oct(void)
     uint32_t k, a, ok = 1;
     ui_host_init();
     tap(B_SCL);
-    check("KEYS: an SCL tap turns it on: the SCL LED lit, the top bar KEYS F3, the keys KEYS' (seq_mode 3)",
+    check("KEYS: an SEL tap turns it on: the SEL LED lit, the top bar KEYS F3, the keys KEYS' (seq_mode 3)",
           ui.keys && led_on(panel.btn[B_SCL]) && head_mode(b) && str_eq(b, "KEYS F3") && song.seq_mode == 3u);
     for (k = 0; k < 27u; k++) {
         a = hit_age(&trk[0]);
@@ -10004,7 +10004,7 @@ static void test_env_keys_exclusive(void)
     env_tap();
     check("ENV with KEYS on: KEYS off, STEPS on", ui.keys == 0u && ui.env == 1u && song.seq_mode == 1u);
     tap(B_SCL);
-    check("SCL in STEPS: STEPS off, KEYS on", ui.keys == 1u && ui.env == 0u && song.seq_mode == 3u);
+    check("SEL in STEPS: STEPS off, KEYS on", ui.keys == 1u && ui.env == 0u && song.seq_mode == 3u);
 }
 static void test_env_not_saved(void)
 {

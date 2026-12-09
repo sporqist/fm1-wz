@@ -3,13 +3,13 @@
 
 ## KEYS: the keys as a keyboard
 
-Tap [[SCL]] (SEL on the simulator): the 27 keys play the selected track chromatically. [[OCT-]] / [[OCT+]] set the octave, -2 to +2. Drum tracks play their sound transposed (C4 plays as tuned); ACID plays a bass line.
+Tap [[SEL]]: the 27 keys play the selected track chromatically. [[OCT-]] / [[OCT+]] set the octave, -2 to +2. Drum tracks play their sound transposed (C4 plays as tuned); ACID plays a bass line.
 
 - With KEYS on, [[OCT-]] / [[OCT+]] are the octave. LAYER (from EDIT) and the LFO pages' RATE MODE need KEYS off.
 - On the STEP page the bank stays on [[KNOB 1]]; on TRACKS the OCT buttons remain the bank.
 - TRACKS, COMP, NAME, the menu, PERFORM (FX held), the MUTE screen (GLO held), the step TOOLS (SEQ held) and the cue map (SAVE held) keep their own key jobs.
 - KEYS notes send **no MIDI out**. An ACID note (or a tied chain) longer than 5.5 s is cut, a safety limit.
-- [[ENV]] turns KEYS off, and [[SCL]] turns STEPS off.
+- [[ENV]] turns KEYS off, and [[SEL]] turns STEPS off.
 
 ## Notes on steps
 

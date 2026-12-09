@@ -126,7 +126,7 @@ static struct {
     uint32_t seq_t0;             /* SEQ's press time | TL_DOWN OPEN DEAD PLAIN (ui_tools.c tools_input) */
     uint8_t tools;               /* the TOOLS screen shows (SEQ held, spec 2026-10-31 §3: the step copy tools) */
     uint8_t song_row;            /* SONG: the row selected (count = the + row) */
-    uint8_t keys;                /* KEYS (spec §5): an SCL tap; off at power-on, never stored */
+    uint8_t keys;                /* KEYS (spec §5): an SEL tap; off at power-on, never stored */
     uint8_t env;                 /* ENV (spec 2026-10-24 parameter locks): 1 STEPS (the white keys the selected track's
                                   * steps on every page), 0 TRACKS (as before); off at power-on, never stored */
     uint32_t env_t0;             /* ENV's press time | 1; bit 1: used (ENV + OCT+-, or pressed under a dialog): its
@@ -322,7 +322,7 @@ static void page_entered(void)
     ui.force = 1;
 }
 
-/* SCL: KEYS on / off (a key still held: its release still ends its note, seq.c keyboard_block) */
+/* SEL: KEYS on / off (a key still held: its release still ends its note, seq.c keyboard_block) */
 static void keys_toggle(void)
 {
     if (ws_guest_refuse("KEYS PLAY ON HOST"))     /* (a session guest: its notes stay quiet) */

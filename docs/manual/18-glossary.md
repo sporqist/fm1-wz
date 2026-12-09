@@ -23,7 +23,7 @@
 | **GO action** | a TOOLS / PROJECT knob that needs two detents within 1.5 s. |
 | **Grids** | Mutable Instruments' drum pattern generator (MAP or EUCL). |
 | **KEYF** | RESON KEYFOLLOW: the ring follows each hit's note. |
-| **KEYS** | the keys play the selected track chromatically ([[SCL]]). |
+| **KEYS** | the keys play the selected track chromatically ([[SEL]]). |
 | **LAYER** | a sample layered under any model. |
 | **LOCK** | a per-step value for a knob (parameter lock). |
 | **MAP / EUCL** | Grids modes. |
@@ -36,7 +36,7 @@
 | **RATCH** | a step's ratchet repeats (1 to 4). |
 | **RESON** | the resonator insert (STRNG, PIPE, CHORD, MODAL). |
 | **ROUT** | MIDI-in routing: NOTE, SEL, TRACK. |
-| **SCL** | the button for KEYS (SEL on the simulator). |
+| **SEL** | the button for KEYS. |
 | **SLICER** | the GATE / STUT pattern insert. |
 | **SLIDE / TIE** | legato glide and held note on ACID steps. |
 | **SMC-Mixer** | M-VAVE's Bluetooth mixer, used in DAW mode. |
@@ -70,7 +70,7 @@
 
 ## Panel abbreviations
 
-HOME, EDIT, SEQ, FX, ARP, LFO, ENV, SCL, GLO, SAVE, PLAY, REC, OCT-, OCT+, SELECT, ALGORITHM, PRESETS, MASTER and KNOB 1 to 4 are described under *The panel*. White keys are named by note: F3 to F4 are the eight track keys (tracks 1 to 8); F3 to G5 are the 16 step keys.
+HOME, EDIT, SEQ, FX, ARP, LFO, ENV, SEL, GLO, SAVE, PLAY, REC, OCT-, OCT+, SELECT, ALGORITHM, PRESETS, MASTER and KNOB 1 to 4 are described under *The panel*. White keys are named by note: F3 to F4 are the eight track keys (tracks 1 to 8); F3 to G5 are the 16 step keys.
 
 ## Note names on the keys
 

@@ -2069,7 +2069,7 @@ static void graph_arp(void)
             b[i] = 0;
             x = (int32_t)i + 1;
         }
-    md_ink(4, 44, mine ? b : !keys_mode() ? "SCL: KEYS ON" : "HOLD KEYS");
+    md_ink(4, 44, mine ? b : !keys_mode() ? "SEL: KEYS ON" : "HOLD KEYS");
     if (mine && x)
         md_ink(4, 58, b + x);
     md_ink(4, 76, !mine ? "" : arp_get(t, P_ALATCH) ? "LATCHED" : "HELD");

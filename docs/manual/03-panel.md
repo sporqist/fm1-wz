@@ -27,8 +27,8 @@ Pressing a section button opens its first page. Pressing it again (it wraps to t
 | **FX** | The track's FILTER, FX (the sends), INSERT (with SRR), SLICER and RESON: 8 pages. **Hold FX** for PERFORM. |
 | **ARP** | Grids, the map of drum patterns. With KEYS on: the selected track's arpeggiator (see Playing and recording). |
 | **LFO** | The track's two LFOs side by side, then DEST. |
-| **ENV** | STEPS / TRACKS mode and parameter locks (a padlock in the top bar while STEPS). ENV turns KEYS off and SCL turns STEPS off. |
-| **SCL** | KEYS: the keys play the selected track chromatically. Labelled SEL in the web simulator. |
+| **ENV** | STEPS / TRACKS mode and parameter locks (a padlock in the top bar while STEPS). ENV turns KEYS off and SEL turns STEPS off. |
+| **SEL** | KEYS: the keys play the selected track chromatically. |
 | **GLO** | A tap: GLOBAL, SYSTEM, GLOBAL, then DLY, DLY, REVERB and CHORUS (7 pages). **Hold GLO**: the MUTE screen (mutes, solo, MIDI LEARN on G4). |
 | **SAVE** | A tap (on the release): PROJECT, TOOLS and COPY (3 pages). **Hold SAVE**: the cue map. |
 | **PLAY** | Play and stop. On SONG, plays the song. |

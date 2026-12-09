@@ -3,7 +3,7 @@
  * protocol's framing, next to the diagnostics query 0x12 (editor.c ed_link_diag):
  *     F0 pack7(00 59 13 len24 op args chk) F7, chk the inverted low byte of the sum of op and args
  * Ops (args): 0 SCREEN, 1 DOWN id, 2 UP id, 3 TAP id ms16 (0: 120 ms), 4 TURN knob s8, 5 ALLUP.
- *   id    0..13 the buttons by label (panel.c B_*: FX SCL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+, so a
+ *   id    0..13 the buttons by label (panel.c B_*: FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+, so a
  *         recalibrated panel still answers by label), 14..40 the note keys (0 = F3 .. 26 = G5, the HAL's key ids)
  *   knob  0 SELECT, 1 ALGORITHM, 2 PRESETS, 3..6 K1..K4 (panel.c EN_*), n detents + clockwise, |n| <= 100
  * Every command is answered with the screen text, whatever the op. The input arrives in remote_input.c as the scan
