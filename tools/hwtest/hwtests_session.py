@@ -535,8 +535,11 @@ def t_sync(ctx):
             b = cap.onsets_abs(dev["B"], t_from, t_to)
             pairs = audio.pair_onsets(a, b, window_ms=100.0)
             st = audio.offset_stats(pairs)
-            ctx.check("sync: onsets found on both outputs", len(a) >= 8 and len(b) >= 8, limit=">= 8 onsets each",
-                      onsets_A=len(a), onsets_B=len(b))
+            # what the detector saw in the window, so a zero count says whether the capture was silent or just quiet
+            seen = {r: cap.window_stats(dev[r], t_from, t_to) for r in ("A", "B")}
+            ctx.check("sync: onsets found on both outputs", len(a) >= 8 and len(b) >= 8, limit=f">= 8 onsets each (the detector's "
+                      f"floor is a peak of {audio.MIN_PEAK} on the 16-bit scale and 4 x the noise floor)",
+                      onsets_A=len(a), onsets_B=len(b), envelope_A=seen["A"], envelope_B=seen["B"])
             ctx.check("sync: onsets match", len(pairs) >= 0.8 * max(1, len(a)), limit=">= 80 % of A's onsets have a partner "
                       "within 100 ms", matched=len(pairs), of=len(a))
             ctx.check("sync: offset", st.get("n", 0) >= 3 and abs(st.get("median_ms", 1e9)) <= ctx.args.max_offset_ms

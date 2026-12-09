@@ -32,11 +32,47 @@ def envelope(samples, sr, channels=2, hop_ms=1.0):
     return env
 
 
-def onsets(env, hop_ms=1.0, min_gap_ms=80.0, min_peak=300):
+# The floor under which a capture is "no signal". The FM-1's USB audio is quiet: the sync run of 2026-12-09 (hwtest-pairfix2)
+# measured unit A's loudest 50 ms at 64 RMS (-54 dBFS) while a pattern played, so peaks of about 100 to 250 on a 16-bit scale;
+# the old floor of 300 (-40.8 dBFS) discarded it and reported 0 onsets on both units. The silent capture floor of the same
+# run was 0.48 RMS (peak about 2): 24 is twelve times that and still ten times below the quietest pattern seen.
+MIN_PEAK = 24
+
+
+def envelope_stats(env):
+    """noise floor (20th percentile), peak, and the two onset thresholds of onsets(), for the log: why a capture found nothing"""
+    if not env:
+        return {"hops": 0}
+    srt = sorted(env)
+    noise, peak = srt[len(srt) // 5], srt[-1]
+    return {"hops": len(env), "noise": noise, "peak": peak, "hi": round(noise + 0.25 * (peak - noise), 1),
+            "lo": round(noise + 0.12 * (peak - noise), 1), "median": srt[len(srt) // 2]}
+
+
+def hold(env, n):
+    """trailing maximum over n hops: a low note's envelope dips to zero twice a period (a 70 Hz kick at a 1 ms hop), which
+    would re-arm the detector inside one note. A rise passes through unchanged, so onset times do not move."""
+    if n <= 1:
+        return list(env)
+    from collections import deque
+    q, out = deque(), []
+    for i, v in enumerate(env):
+        while q and env[q[-1]] <= v:
+            q.pop()
+        q.append(i)
+        if q[0] <= i - n:
+            q.popleft()
+        out.append(env[q[0]])
+    return out
+
+
+def onsets(env, hop_ms=1.0, min_gap_ms=80.0, min_peak=MIN_PEAK, hold_ms=25.0):
     """onset times in ms: the envelope crossing a threshold a quarter of the way from the noise floor to the peak, after
-    it fell below half of that threshold and stayed apart by min_gap_ms. [] when there is no signal worth the name."""
+    it fell below half of that threshold and stayed apart by min_gap_ms. [] when there is no signal worth the name
+    (peak under min_peak, or under four times the noise floor)."""
     if not env:
         return []
+    env = hold(env, int(hold_ms / hop_ms))
     srt = sorted(env)
     noise, peak = srt[len(srt) // 5], srt[-1]
     if peak < min_peak or peak < 4 * max(noise, 1):
@@ -210,15 +246,23 @@ class Capture:
     def segment(self, i, start=0, end=None):
         return self.buf[i][start:end]
 
-    def onsets_abs(self, i, t0_ms=0.0, t1_ms=None, **kw):
-        """device i's onsets between two times of the shared timeline, in that timeline (each device's first buffer is
-        placed at the perf_counter time its callback first ran: good to about one buffer)"""
+    def window_stats(self, i, t0_ms=0.0, t1_ms=None):
+        """envelope_stats() of the same window onsets_abs() uses: what the detector saw (noise, peak, thresholds)"""
+        env = self._env(i, t0_ms, t1_ms)[1]
+        return envelope_stats(env)
+
+    def _env(self, i, t0_ms, t1_ms):
         shift = (self.t_first[i] - min(self.t_first.values())) * 1000
         ch = self.ch[i]
         a = max(0, int((t0_ms - shift) / 1000 * self.sr)) * ch
         b = None if t1_ms is None else max(0, int((t1_ms - shift) / 1000 * self.sr)) * ch
-        base = shift + a / ch / self.sr * 1000
-        return [base + o for o in onsets(envelope(self.buf[i][a:b], self.sr, ch), **kw)]
+        return shift + a / ch / self.sr * 1000, envelope(self.buf[i][a:b], self.sr, ch)
+
+    def onsets_abs(self, i, t0_ms=0.0, t1_ms=None, **kw):
+        """device i's onsets between two times of the shared timeline, in that timeline (each device's first buffer is
+        placed at the perf_counter time its callback first ran: good to about one buffer)"""
+        base, env = self._env(i, t0_ms, t1_ms)
+        return [base + o for o in onsets(env, **kw)]
 
 
 def identify_devices(capture, drive_a, quiet_s=0.8, drive_s=1.2, min_level=20.0, min_ratio=5.0, min_gain=3.0):

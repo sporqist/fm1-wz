@@ -149,13 +149,14 @@ shows its personal project would); that K1 on the HEADPHONES page lowers the vol
 
 ## Offline tests
 
-`python tools/hwtest/test_hwtest.py` (96 tests, about 50 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
+`python tools/hwtest/test_hwtest.py` (102 tests, about 55 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
 panel, unreadable, `--units-free`, nothing but reads sent, no write on a busy rig, ownership of playback and sessions); port pairing with the swapped numbering of Windows,
 a unit that does not answer, stale sequence numbers, the GS synth receiving nothing; roles by address whatever the port order,
 a third unit, a unit from before the arp merge, a different diagnostics layout; the silence verdict and guard on recorded-style
 screens (wrong route, status not confirming, headset loud, N/A, will not go down); that nothing audible is sent to an
 unverified or restarted unit; the editor codec (pack7 round trip, INFO, state, DUMP, STEPS, LOCKS, backup list, restore
 frames); slot C backup, restore, refusals, no SAVE in the sources; onset detection, offsets, drift, jitter and device
-identification on synthetic audio; the log and the cleanup; the diagnostics sample from a recorded reply
+identification on synthetic audio, including a pattern at the quiet level the units really put on USB (about -54 dBFS; the
+detector's floor was once -41 dBFS and the sync test found 0 onsets) and two capture clocks started 30 ms apart; the log and the cleanup; the diagnostics sample from a recorded reply
 (`fixtures/diag_replies.json`); the dry run touching no MIDI; and `run.py transport` end to end on a fake unit, including a
 Ctrl+C while it plays.

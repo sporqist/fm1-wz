@@ -771,6 +771,79 @@ class AudioAnalysis(unittest.TestCase):
         self.assertIn("--audio-api WASAPI", str(e.exception))
 
 
+class SyncOnsetsAtTheRecordedLevel(unittest.TestCase):
+    """sync-122805.jsonl (hwtest-pairfix2, 2026-12-09): unit A sounded with its loudest 50 ms at 64 RMS (-54 dBFS) over a silent
+    floor of 0.48 RMS, and the 60 s capture found 0 onsets on both units: audio.onsets() had a hard floor of 300 on the peak
+    (-40.8 dBFS). These are synthetic captures at that level: quiet decaying 70 Hz kicks over dither."""
+    SR = 48000
+
+    def kicks(self, ms, times, amp=140, f=70, tau_ms=60, seed=1):
+        import math
+        import random
+        from array import array
+        r = random.Random(seed)
+        n = int(self.SR * ms / 1000)
+        x = [0.0] * n
+        for t in times:
+            s0 = int(self.SR * t / 1000)
+            for k in range(min(int(self.SR * 0.4), n - s0)):
+                x[s0 + k] += amp * math.exp(-k / (self.SR * tau_ms / 1000)) * math.sin(2 * math.pi * f * k / self.SR)
+        out = array("h")
+        for v in x:
+            q = int(round(v + r.gauss(0, 0.48)))
+            out.append(q)
+            out.append(q)
+        return out
+
+    def test_the_synthetic_pattern_is_at_the_recorded_level(self):
+        buf = self.kicks(3000, [200 + 500 * k for k in range(5)])
+        lv = audio.level(buf, 2, self.SR)
+        self.assertTrue(50 <= lv["peak_rms"] <= 90, lv)                 # the log's 64.4
+        self.assertLess(max(audio.envelope(buf, self.SR)), 300)         # below the old floor
+
+    def test_old_floor_found_nothing_the_new_one_finds_every_kick(self):
+        want = [200 + 500 * k for k in range(5)]
+        env = audio.envelope(self.kicks(3000, want), self.SR)
+        self.assertEqual(audio.onsets(env, min_peak=300), [])           # what the hardware run reported
+        got = audio.onsets(env)
+        self.assertEqual(len(got), len(want))
+        for g, w in zip(got, want):
+            self.assertLess(abs(g - w), 2.5)
+
+    def test_a_slow_low_note_is_one_onset_not_two(self):
+        env = audio.envelope(self.kicks(2000, [300], amp=200, f=55, tau_ms=90), self.SR)
+        self.assertEqual(len(audio.onsets(env)), 1)
+
+    def test_dither_alone_and_a_hum_are_not_onsets(self):
+        self.assertEqual(audio.onsets(audio.envelope(self.kicks(2000, []), self.SR)), [])
+        self.assertEqual(audio.envelope_stats(audio.envelope(self.kicks(2000, []), self.SR))["peak"] < audio.MIN_PEAK, True)
+
+    def test_two_capture_devices_on_the_shared_timeline(self):
+        """the time base: B's first callback runs 30 ms after A's, B renders 12 ms late; the 60 s window is cut on the
+        shared timeline, as t_sync does. Onsets pair with a median offset of 12 ms."""
+        from array import array
+        e = [400 * k for k in range(1, 38)]                              # A's kicks, shared timeline ms
+        cap = audio.Capture.__new__(audio.Capture)
+        cap.sr, cap.indices, cap.ch = self.SR, [7, 1], {7: 2, 1: 2}
+        cap.t_first = {7: 100.0, 1: 100.030}
+        cap.buf = {7: self.kicks(16000, e, seed=2), 1: self.kicks(16000, [t + 12 - 30 for t in e], seed=3)}
+        t_from, t_to = 2000.0, 15000.0
+        a, b = cap.onsets_abs(7, t_from, t_to), cap.onsets_abs(1, t_from, t_to)
+        self.assertGreaterEqual(min(len(a), len(b)), 8)                  # t_sync's "found on both outputs"
+        st = audio.offset_stats(audio.pair_onsets(a, b, window_ms=100.0))
+        self.assertAlmostEqual(st["median_ms"], 12, delta=2.5)
+        self.assertLess(st["jitter_p95_ms"], 3)
+        self.assertLess(abs(st["drift_ppm"]), 100)
+        self.assertGreater(cap.window_stats(7, t_from, t_to)["peak"], audio.MIN_PEAK)
+
+    def test_window_stats_say_why_a_silent_capture_found_nothing(self):
+        cap = audio.Capture.__new__(audio.Capture)
+        cap.sr, cap.indices, cap.ch, cap.t_first = self.SR, [7], {7: 2}, {7: 1.0}
+        cap.buf = {7: self.kicks(3000, [])}
+        self.assertEqual(cap.onsets_abs(7, 500, 2500), [])
+        self.assertLess(cap.window_stats(7, 500, 2500)["peak"], 10)
+
+
 class SessionEditorRules(unittest.TestCase):
     """bug 1 and 2: what a guest may be asked in a session, and the arp page"""
 
