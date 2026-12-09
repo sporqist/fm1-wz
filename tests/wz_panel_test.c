@@ -117,7 +117,7 @@ int main(void)
      * the session rows are SESSION's, and the headphone rows, volume, route and sync are under HEADPHONES and AUDIO OUTPUT. */
     assert(!strcmp(MI_NAME[MI_BT], "HEADPHONES"));
     for (unsigned i = 0; i < sizeof wz_actions / sizeof *wz_actions; ++i)
-        assert(strcmp(wz_actions[i], "WIRELESS"));
+        assert(strcmp(wz_actions[i], "WIRELESS") && strcmp(wz_actions[i], "SESSION EDITOR"));
     btp.on = 1;
     wz_close();
     wz_open(MI_BT);
@@ -156,6 +156,8 @@ int main(void)
     for (unsigned i = 0; i < n; ++i)
         has_recover |= rows[i] == WA_RECOVER, has_share |= rows[i] == WA_SHARE, has_mode |= rows[i] == WA_MODE;
     assert(has_recover && has_share && has_mode);
+    for (unsigned i = 0; i < n; ++i)                /* a linked pair has MODE: no TIME SYNC pairing row beside it */
+        assert(rows[i] != WA_TIME);
     wz_open(MI_SESSION);
     for (unsigned i = 0; i < n; ++i)
         if (rows[i] == WA_MODE) wz_sel = (uint8_t)i;

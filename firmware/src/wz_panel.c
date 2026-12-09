@@ -220,10 +220,10 @@ static void wz_back(void)
  * HOST and JOIN are ROLE, TIME SYNC and MODE are MODE (MODE also changes a linked pair without pairing again),
  * SHARING is the old SESSION row (the share state, stop sharing but stay linked, open it again), PEER VIEW is the
  * old LAYOUT row's OCT+, and LAYOUT and RECOVERY are the same rows. New entries go after the old ones. */
-enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_EDIT, WA_LAYOUT, WA_RECOVER, WA_AUTO,
+enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_LAYOUT, WA_RECOVER, WA_AUTO,
        WA_NAME, WA_LEAVE, WA_FORGET, WA_SHARE, WA_MODE, WA_PEEK };
 static const char *const wz_actions[] = {
-    "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "SESSION EDITOR", "LAYOUT",
+    "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "LAYOUT",
     "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER",
     "SHARING", "MODE", "PEER VIEW"
 };
@@ -237,7 +237,6 @@ static unsigned wz_actions_for(uint8_t *rows)
         rows[n++] = WA_VIEW;
 #endif
         if (!bt_time_only()) rows[n++] = WA_SHARE;
-        if (ws.mode && !bt_time_only()) rows[n++] = WA_EDIT;
         if (!ble_fml_ready() && pair_guided) rows[n++] = WA_RETRY;
         rows[n++] = WA_MODE;
     } else {
@@ -248,7 +247,7 @@ static unsigned wz_actions_for(uint8_t *rows)
         if (saved) rows[n++] = WA_RETRY;
         rows[n++] = WA_HOST;
         rows[n++] = WA_JOIN;
-        rows[n++] = WA_TIME;
+        if (!ws_live()) rows[n++] = WA_TIME;        /* (a live pair changes MODE instead) */
     }
     if ((!active || song.g[G_CLOCK] != CLK_LINK) && !bt_time_only()) rows[n++] = WA_LAYOUT;
     if (ws_layout) rows[n++] = WA_PEEK;
@@ -375,7 +374,6 @@ static void wz_session_action(unsigned a, int s, int ok)
 #if WZ_HANDOVER
     case WA_VIEW: wz_go(WZ_OVERVIEW, 0); overview_open(); break;
 #endif
-    case WA_EDIT: ws_panel_open(); break;
     case WA_PEEK:                                   /* hold OCT+ to look at the partner's tracks (ui_input ws_peek) */
         bt_page_close();
         ui.menu = 0;

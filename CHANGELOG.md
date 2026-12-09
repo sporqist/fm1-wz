@@ -7,7 +7,8 @@ released yet are listed under Unreleased.
 
 - **No WIRELESS page, fewer duplicate rows**: SESSION → WIRELESS is gone. Its BLUETOOTH and AUTOSTART rows are the last
   two rows of MENU → HEADPHONES (the page now always opens on its main list); the headphone, volume, route and sync
-  rows already exist under HEADPHONES and AUDIO OUTPUT. The settings and their stored bits are unchanged.
+  rows already exist under HEADPHONES and AUDIO OUTPUT. SESSION no longer lists SESSION EDITOR (SHARING, OCT+, opens it)
+  nor TIME SYNC beside MODE for a linked pair. The settings and their stored bits are unchanged.
 - **Smaller memory use**: the Bluetooth ADD-list array and the BLE-MIDI / SMC-Mixer receive path are compiled out of the
   headphone build, where nothing can reach them.
 - **Headphones say why they do not come back**: a failed CONNECT on the HEADPHONES page switched the automatic retry
