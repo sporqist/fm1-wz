@@ -18,6 +18,14 @@ unsigned headphone_radio_hci(void); /* Selected peer's event << 8 | status/reaso
 enum { HEADPHONE_RSSI_UNAVAILABLE = -127 };
 int headphone_radio_rssi(void); /* Selected Classic ACL's RSSI, or HEADPHONE_RSSI_UNAVAILABLE. */
 const char *headphone_radio_label(void);
+/* Diagnostics (ed_diag.c 'H'): last failure (HCI event << 8 | status, or 0xF001 page refused by the SDK,
+ * 0xF002 page timed out, 0xF003 audio did not start, 0xF004 profiles closed while opening, 0xF005 a queued
+ * request dropped after a cancel timed out, 0xF006 a link the SDK still lists answered no disconnect), consecutive | total << 16 failures, last disconnect
+ * (event << 8 | reason), key (bit 0 remembered, 1 key stored, 2 PAIR AGAIN, 8.. keys erased during an attempt),
+ * retry_ms, ms to the next automatic attempt (0xFFFFFFFF none), state | scan << 8 | queued << 16 | pairing << 24,
+ * ms in that state. */
+enum { HP_DIAG_N = 8 };
+void hp_diag(uint32_t w[HP_DIAG_N]);
 int core_headphone_last(uint8_t addr[6], int save);
 
 /* Stage 1 panel. Discovery order is append-only until the next scan. */
@@ -31,6 +39,10 @@ typedef struct {
     uint8_t input; /* 0 encoder closed, 1 quiet, 2 recent signal */
 } hp_status_t;
 hp_status_t hp_status(void);
+/* Why the remembered headset is not reconnecting: its key is gone (PAIR AGAIN), or it refused for lack
+ * of resources (0x0D: another source holds its links). */
+enum { HP_HINT_NONE, HP_HINT_PAIR, HP_HINT_BUSY };
+unsigned hp_hint(void);
 const hp_device_t *hp_device(unsigned index);
 int hp_request(unsigned action, unsigned index);
 int hp_forget(const uint8_t addr[6]);

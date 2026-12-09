@@ -16,9 +16,16 @@
  * render since the previous query; resets), cpu_q8 (render load, 256 = a whole half), halves, packets, active,
  * the ACL RSSI (-127: none), extra_start, then the appended hp_audio_stats() values (bitpool bitpool_min
  * low_frames shed shed_events drop_events queue_ms queue_max_ms), the BR/EDR power level (HP_BT_TX_LEVEL), then
- * the state label (16 bytes, NUL padded). Older readers take the words they know and the label at the end. */
-enum { ED_PHONES_N = 1 + HP_COUNT + 13 };
+ * the reconnect record (headphone_radio.h hp_diag: last failure, failure counts, last disconnect, key, retry_ms,
+ * next attempt, state, ms in state), the Bluetooth store (dirty | copy in charge << 8 | failed writes << 16: a key
+ * not yet in flash shows dirty 1), then the state label (16 bytes, NUL padded). Older readers take the words they
+ * know and the label at the end. */
+#ifndef ED_DIAG_STORE
+#define ED_DIAG_STORE() ((uint32_t)bt_st.dirty | (uint32_t)bt_st.cur << 8 | (uint32_t)bt_st.fails << 16)
+#endif
+enum { ED_PHONES_N = 1 + HP_COUNT + 13 + HP_DIAG_N + 1 };
 _Static_assert(4u * ED_PHONES_N + 16u <= 255u, "one-byte section length");
+_Static_assert(HP_DIAG_N == 8 && ED_PHONES_N <= 59, "tools/linkdiag.py PHONES: the reconnect record's 9 words");
 static uint32_t ed_diag_phones(uint8_t *o)
 {
     unsigned v[HP_COUNT];
@@ -45,6 +52,9 @@ static uint32_t ed_diag_phones(uint8_t *o)
     for (i = HP_WIRE_OLD; i < HP_COUNT; i++)
         w[n++] = v[i];
     w[n++] = HP_BT_TX_LEVEL;
+    hp_diag(w + n);
+    n += HP_DIAG_N;
+    w[n++] = ED_DIAG_STORE();
     o[0] = 'H';
     o[1] = (uint8_t)(4u * ED_PHONES_N + 16u);
     for (i = 0; i < 4u * ED_PHONES_N; i++)

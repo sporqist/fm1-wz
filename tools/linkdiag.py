@@ -106,7 +106,52 @@ PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "dr
           "active", "rssi", "extra_start",
           # appended (hpfix): the rate match and whole-packet discards, then the BR/EDR power level
           "bitpool", "bitpool_min", "low_frames", "shed", "shed_events", "drop_events", "queue_ms",
-          "queue_max_ms", "tx_level")
+          "queue_max_ms", "tx_level",
+          # appended (hp-reconnect, headphone_radio.h hp_diag): why the remembered headset does not come back
+          "hp_fail", "hp_fails", "hp_disc", "hp_key", "hp_retry_ms", "hp_next_ms", "hp_state", "hp_state_ms",
+          "hp_store")
+HP_STATES = ("STARTING", "IDLE", "INQUIRY", "CHOOSING", "CONNECTING", "OPENING", "STREAMING", "STOPPING", "FAILED",
+             "UNAVAILABLE", "PAIR_FOUND", "PAIR_DRAINING")
+HP_FAILS = {0xF001: "page refused by the SDK", 0xF002: "page timed out (no HCI answer in 20 s)",
+            0xF003: "audio did not start", 0xF004: "profiles closed while opening",
+            0xF005: "queued request dropped (cancel timed out)",
+            0xF006: "stale link: the SDK lists an ACL that answered no disconnect"}
+HCI_STATUS = {0x02: "unknown connection", 0x04: "page timeout", 0x05: "authentication failure",
+              0x06: "PIN or key missing", 0x08: "connection timeout", 0x0B: "ACL already exists",
+              0x0D: "limited resources (buds busy)", 0x13: "remote user terminated", 0x15: "remote power off",
+              0x16: "terminated by local host", 0x18: "pairing not allowed", 0x22: "LMP response timeout"}
+HCI_EVENT = {0x03: "connect", 0x05: "disconnect", 0x6D: "conn delete"}
+
+
+def hp_code(v):
+    """hp_fail / hp_disc: HCI event << 8 | status, or one of HP_FAILS"""
+    if not v:
+        return "-"
+    if v in HP_FAILS:
+        return f"{v:#x} {HP_FAILS[v]}"
+    ev, st = v >> 8, v & 255
+    return f"{HCI_EVENT.get(ev, hex(ev))} {st:#04x} {HCI_STATUS.get(st, '')}".rstrip()
+
+
+def hp_rows(p):
+    """the reconnect record (hp-reconnect builds)"""
+    if "hp_store" not in p:
+        return []
+    k, s, st = p["hp_key"], p["hp_state"], p["hp_store"]
+    nxt = "none" if p["hp_next_ms"] == 0xFFFFFFFF else f"in {p['hp_next_ms']} ms"
+    state = HP_STATES[s & 255] if (s & 255) < len(HP_STATES) else s & 255
+    return [
+        ("phones last failure", f"{hp_code(p['hp_fail'])}  ({p['hp_fails'] & 0xFFFF} since last stream, "
+                                f"{p['hp_fails'] >> 16} since boot)"),
+        ("phones last disconnect", hp_code(p["hp_disc"])),
+        ("phones key", ("remembered " if k & 1 else "nothing remembered ") +
+                       ("key stored" if k & 2 else "NO KEY") + (" -> PAIR AGAIN" if k & 4 else "") +
+                       (f"; erased during an attempt {k >> 8}x" if k >> 8 else "")),
+        ("phones retry", f"retry_ms {p['hp_retry_ms']} next {nxt}; {state} for {p['hp_state_ms']} ms "
+                         f"scan {(s >> 8) & 255} queued {(s >> 16) & 255} pairing {s >> 24}"),
+        ("BT store", f"dirty {st & 255} ({'pending' if st & 255 == 1 else 'write failed' if st & 255 == 2 else 'saved'})"
+                     f" copy {(st >> 8) & 255} failed writes {st >> 16}"),
+    ]
 XFIELDS = ("tx_stale_done", "tx_back_to_back", "tx_dma_us_min", "tx_dma_us_max", "pass_gap_ms", "rx_pending",
            # the transmit path (txfix builds; wz_wifi.c TXC_*)
            "txq_queued", "txq_busy", "txq_started", "txq_done", "txq_waited_room", "txq_abandoned", "txq_depth_max",
@@ -231,7 +276,7 @@ def phones_rows(d, prev):
         if dt and (delta("halves") or 0) / dt < 165:
             hints.append("audio halves missing (DAC IRQ)")
     out.append(("phones hint", "; ".join(hints) or ("-" if p["active"] else "not streaming")))
-    return out
+    return out + hp_rows(p)
 
 
 def addr_reg(dw0, dw1):

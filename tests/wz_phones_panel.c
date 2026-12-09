@@ -15,6 +15,8 @@ static hp_device_t found[3] = {
     {{3, 4, 5, 6, 7, 8}, "Third receiver"}
 };
 hp_status_t hp_status(void) { return radio; }
+static unsigned hint;
+unsigned hp_hint(void) { return hint; }
 const hp_device_t *hp_device(unsigned i) { return i < radio.count ? &found[i] : NULL; }
 int hp_request(unsigned op, unsigned i) { request = op; index_sent = i; return 1; }
 int hp_forget(const uint8_t addr[6])
@@ -129,5 +131,31 @@ int main(int argc, char **argv)
     assert(ph.page == PH_ERROR);
     press_oct(B_OCTDN);
     assert(ph.page == PH_HOME && speaker_mode() == SPEAKER_DIGITAL_ONLY);
+    /* CONNECT fails and the radio found the saved key gone: the error says so and offers PAIR AGAIN,
+     * which shows the pairing-mode page first. */
+    {
+        phone_db.has_last = 1;
+        memcpy(phone_db.last, found[1].addr, 6);
+        ph.operation = HP_CONNECT;
+        ph_page(PH_LINK);
+        radio.phase = HP_FAILED;
+        hint = HP_HINT_PAIR;
+        fm1_ms += 251;
+        phones_input(0);
+        assert(ph.page == PH_ERROR && !strcmp(ph.error, "PAIRING LOST: PAIR AGAIN") && ph.operation == HP_REPAIR);
+        phones_draw();
+        ph.sel = 0;
+        press_oct(B_OCTUP);
+        assert(ph.page == PH_PREP && ph.operation == HP_REPAIR);
+        hint = HP_HINT_BUSY;
+        ph.operation = HP_CONNECT;
+        ph_page(PH_LINK);
+        fm1_ms += 251;
+        phones_input(0);
+        assert(ph.page == PH_ERROR && !strcmp(ph.error, "BUDS BUSY: CLOSE ON PHONE") && ph.operation == HP_CONNECT);
+        hint = HP_HINT_NONE;
+        radio.phase = HP_IDLE;
+        press_oct(B_OCTDN);
+    }
     puts("Headset panel, local routing, cancellation and saved-name CRC passed.");
 }

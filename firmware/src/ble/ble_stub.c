@@ -48,11 +48,13 @@ void headphone_radio_enable(void) {}
 int headphone_radio_reconnect(void) { return 0; }
 int headphone_radio_pair_last(void) { return 0; }
 unsigned headphone_radio_hci(void) { return 0; }
+void hp_diag(uint32_t w[HP_DIAG_N]) { for (unsigned i = 0; i < HP_DIAG_N; i++) w[i] = i == 5 ? 0xFFFFFFFFu : 0; }
 int headphone_radio_rssi(void) { return HEADPHONE_RSSI_UNAVAILABLE; }
 void headphone_radio_select(int direction, int press) { (void)direction; (void)press; }
 const char *headphone_radio_label(void) { return "OFF"; }
 int headphone_radio_volume(int direction) { (void)direction; return -2; }
 hp_status_t hp_status(void) { return (hp_status_t){HP_OFFLINE}; }
+unsigned hp_hint(void) { return HP_HINT_NONE; }
 const hp_device_t *hp_device(unsigned i) { (void)i; return 0; }
 int hp_request(unsigned op, unsigned i) { (void)op; (void)i; return 0; }
 int hp_forget(const uint8_t addr[6]) { (void)addr; return 0; }

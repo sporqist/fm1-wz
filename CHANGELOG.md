@@ -5,6 +5,14 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Headphones say why they do not come back**: a failed CONNECT on the HEADPHONES page switched the automatic retry
+  off while the radio page still read RETRY LAST, so nothing happened until another press; the retry now keeps going
+  (the radio page reads AUTO RETRY while it does). When the headset refuses the saved pairing, or the radio deleted
+  it after a failed check (the Bluetooth library does this on any failed authentication), the page says PAIRING
+  LOST: PAIR AGAIN instead of retrying for ever, and a headset that refuses because it is busy with other devices
+  shows BUDS BUSY. A link the library still listed after the buds went away without a goodbye is no longer reused.
+  The diagnostics readout carries the last failure, the last disconnect, whether the key is stored, and the retry.
+
 - **Pairing no longer fails with TIMED OUT**: right after the two units exchanged their keys, the pairing could give up
   within a second (seen on two units, in both directions), and a host could drop out of the JOIN list. Times measured
   just after receiving no longer come out wrong.

@@ -86,7 +86,7 @@ static void phones_input(uint32_t pressed)
     if (live != ph.live) {
         ph.live = live;
         ph.sel = 0;
-        if (page == PH_LISTEN || page == PH_HELP || page == PH_HOME || page == PH_FORGET) {
+        if (page == PH_LISTEN || page == PH_HELP || page == PH_HOME || page == PH_FORGET || page == PH_ERROR) {
             ph_page(PH_HOME);
             return;
         }
@@ -103,8 +103,18 @@ static void phones_input(uint32_t pressed)
         }
         if ((age >= 250u && (s.phase == HP_FAILED || s.phase == HP_OFFLINE || s.phase == HP_IDLE)) ||
             (age >= 30000u && s.phase != HP_RESULTS)) {
-            headphone_radio_stop();
-            ph_fail(page == PH_FIND ? "SCAN FAILED" : ph.linked ? "AUDIO DID NOT OPEN" : "CONNECTION TIMED OUT");
+            unsigned hint = page == PH_LINK ? hp_hint() : HP_HINT_NONE;
+            /* A failed CONNECT keeps the radio's automatic retry (HOME: RETRYING); stopping here
+             * switched it off while the radio page still read RETRY LAST. A search, or an attempt
+             * still running at the time limit, is cancelled. */
+            if (page == PH_FIND || (s.phase != HP_FAILED && s.phase != HP_IDLE))
+                headphone_radio_stop();
+            if (page == PH_LINK && ph.operation == HP_CONNECT && hint != HP_HINT_PAIR)
+                headphone_radio_enable();
+            ph_fail(page == PH_FIND ? "SCAN FAILED" : hint == HP_HINT_PAIR ? "PAIRING LOST: PAIR AGAIN" :
+                    hint == HP_HINT_BUSY ? "BUDS BUSY: CLOSE ON PHONE" :
+                    ph.linked ? "AUDIO DID NOT OPEN" : "CONNECTION TIMED OUT");
+            if (hint == HP_HINT_PAIR && phone_db.has_last) ph.operation = HP_REPAIR;
             return;
         }
     }
@@ -152,6 +162,7 @@ static void phones_input(uint32_t pressed)
         break;
     case PH_ERROR:
         if (k) { ph.operation = HP_SCAN; ph_page(PH_PREP); }
+        else if (ph.operation == HP_REPAIR) ph_page(PH_PREP);   /* the headset in pairing mode first */
         else if (ph.operation) ph_begin(ph.operation);
         else ph_page(PH_HOME);
         break;
@@ -209,6 +220,7 @@ static void phones_draw(void)
             PH_ROW("PAIR NEW", 0);
             if (phone_db.has_last) PH_ROW("FORGET", 0);
             if (s.retry && phone_db.has_last && (s.phase == HP_IDLE || s.phase == HP_FAILED)) status = "RETRYING";
+            if (phone_db.has_last && hp_hint() == HP_HINT_PAIR) status = "PAIRING LOST: PAIR AGAIN";
         }
         break;
     case PH_PREP:
@@ -278,7 +290,7 @@ static void phones_draw(void)
     default:
         title = "HEADPHONES";
         status = ph.error;
-        PH_ROW(ph.operation ? "RETRY" : "BACK", 0);
+        PH_ROW(ph.operation == HP_REPAIR ? "PAIR AGAIN" : ph.operation ? "RETRY" : "BACK", 0);
         PH_ROW("PAIR NEW", 0);
         break;
     }
