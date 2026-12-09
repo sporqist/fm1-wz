@@ -1,6 +1,6 @@
 # Bluetooth headset workflow
 
-The Wi-Fi session build gives each player a local **HEADPHONES** page (MENU → HEADPHONES). Its radio switch, AUTOSTART, speaker route and audio sync live under SESSION → RADIO SETTINGS, a page that is titled HEADPHONES as well. BLUETOOTH ON there is the one radio switch for the headphones and for the session link; Bluetooth LE is not used. The legacy BLE build retains the compact page and radio behaviour. No headset action issues transport or project commands.
+The Wi-Fi session build gives each player a local **HEADPHONES** page (MENU → HEADPHONES). Its radio switch and AUTOSTART are its last two rows (BLUETOOTH, AUTOSTART); the speaker route and audio sync are under AUDIO OUTPUT. There is no WIRELESS page any more. BLUETOOTH ON is the one radio switch for the headphones and for the session link; Bluetooth LE is not used. The legacy BLE build retains the compact page and radio behaviour. No headset action issues transport or project commands.
 
 ## Panel checks
 

@@ -17,12 +17,11 @@
  * power-on, from ui_input (gate 3 CALLERS), after a clean boot only. AUTOSTART and MODE (but FM-LINK) are saved with
  * the settings when the menu closes (btset); ROLE, RECONNECT, FM-LINK and the saved devices at once (bt_set.c's
  * store). Main loop only.
- * The Wi-Fi edition (WZ_WIFI_SESSION) keeps only the radio and the headphones on this page, WIRELESS (it was RADIO SETTINGS) under
- * SESSION (wz_panel.c): BLUETOOTH, AUTOSTART, HEADPHONES, BT VOL, SPEAKER, AUDIO SYNC, DELAY MS. Its session role,
- * mode, sharing, layout, peer view and recovery are SESSION's own rows (wz_panel.c). Its BLE unit scans and advertises
- * for nothing (ble.c: the session link is Wi-Fi, pairing is wz_pairing.c), so it has no RECONNECT, no saved-device
- * lines and no ADD list. BLUETOOTH there is still the radio's one switch: the headphones and the session link both
- * need it on (ble_ui_want gates wz_wifi_service), and the row's help says so. */
+ * The Wi-Fi edition (WZ_WIFI_SESSION) has no page here: MENU > HEADPHONES (wz_phones.c) carries BLUETOOTH and AUTOSTART, the
+ * headphones row, volume and routes are there and under AUDIO OUTPUT, and the session rows are SESSION's (wz_panel.c).
+ * Its BLE unit scans and advertises for nothing (ble.c: the session link is Wi-Fi, pairing is wz_pairing.c), so it has no
+ * saved-device lines and no ADD list. BLUETOOTH there is still the radio's one switch: the headphones and the session
+ * link both need it on (ble_ui_want gates wz_wifi_service). */
 #if FELUCCA_HEADPHONE_AUDIO
 #include "ble/headphone_radio.h"
 #endif
@@ -86,7 +85,9 @@ static struct {
     uint8_t msg_t;                                  /* frames the page's message stays in the head */
     const char *msg;
     uint32_t add_t0;                                /* the ADD list's scan start (BT_ADD_MS: then it stays) */
+#if BT_DEVICES
     ble_ui_dev_t adev[BT_SHOW];                     /* the ADD list as drawn: a pick takes these */
+#endif
     uint32_t sig;
     uint8_t drawn_cursor, drawn_keys;
 } btp;
@@ -105,6 +106,7 @@ static void wz_input(uint32_t pressed);
 static void wz_draw(void);
 static void wz_personal_frame(void);
 static void wz_close(void);
+static void wz_open(unsigned which);
 static void wz_guest_enter(void);
 #endif
 static void bt_say(const char *s)
@@ -225,6 +227,7 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
 /* the ADD list: the BLE unit's scan list without the saved devices, BLE-MIDI devices first, each part by signal, the
  * first BT_SHOW; the cursor kept on the device it was on (the list re-sorts as signals change); after BT_ADD_MS it
  * stays as it is */
+#if BT_DEVICES
 static int bt_saved(const uint8_t a[6])
 {
     bt_dev_t d;
@@ -261,6 +264,7 @@ static void bt_add_list(void)
     if (btp.asel >= btp.an)
         btp.asel = btp.an ? (uint8_t)(btp.an - 1u) : 0u;
 }
+#endif
 static void bt_add_close(void) { btp.add = 0; }
 
 /* BLUETOOTH ON: links wanted, the role handed over, the stack started if it is not (the user's trigger: the only
@@ -303,6 +307,21 @@ __attribute__((noinline)) static void bt_page_on(void)
     ble_ui_want(1);
     if (ble_ui_state() == BLE_ST_OFF)
         ble_user_start();
+}
+
+/* BLUETOOTH OFF: the session left, the headphones stopped, the links no longer wanted (the page's row, and the Wi-Fi
+ * edition's HEADPHONES page) */
+static void bt_page_off(void)
+{
+    if (!btp.on)
+        return;
+    ws_mode(WS_OFF);
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_session_cancel_wait();
+    headphone_radio_stop();
+#endif
+    btp.on = 0;
+    ble_ui_want(0);
 }
 
 /* AUTOSTART ON: BLUETOOTH ON once, 5 s after power-on (fm1_ms: the UI has run by then), as if chosen on the page.
@@ -587,6 +606,8 @@ static void bt_page_input(uint32_t pressed)
         }
         return;
     }
+    wz_open(MI_SESSION);                            /* (no page of its own: the radio's switches are on HEADPHONES) */
+    return;
 #endif
     uint32_t ok = (pressed >> panel.btn[B_OCTUP]) & 1u, back = (pressed >> panel.btn[B_OCTDN]) & 1u;
     uint32_t rows = bt_page_rows(), st = ble_ui_state(), k, n = bt_devs_n();
@@ -601,6 +622,7 @@ static void bt_page_input(uint32_t pressed)
             bt_add_close();
         } else if (ok && !btp.an) {
             btp.add_t0 = fm1_ms;                    /* (nothing found: OCT+ scans again) */
+#if BT_DEVICES
         } else if (ok && btp.asel < btp.an) {
             const ble_ui_dev_t *a = &btp.adev[btp.asel];
             bt_dev_t d;
@@ -612,6 +634,7 @@ static void bt_page_input(uint32_t pressed)
             bt_devs_add(&d);                        /* (first of its kind: bt_devs_frame connects it) */
             bt_add_close();
             btp.sel = BT_SET_ROWS;                  /* on its line */
+#endif
         }
         return;
     }
@@ -733,14 +756,8 @@ static void bt_page_input(uint32_t pressed)
     case BTR_ON:                                   /* BLUETOOTH: KNOB 1 right ON, left OFF; OCT+ toggles */
         if (s > 0 || (ok && !btp.on)) {
             bt_page_on();
-        } else if ((s < 0 || ok) && btp.on) {
-            ws_mode(WS_OFF);
-#if FELUCCA_HEADPHONE_AUDIO
-            bt_session_cancel_wait();
-            headphone_radio_stop();
-#endif
-            btp.on = 0;
-            ble_ui_want(0);
+        } else if (s < 0 || ok) {
+            bt_page_off();
         }
         break;
     case BTR_AUTO:                                  /* AUTOSTART: KNOB 1 right ON, left OFF; OCT+ toggles. Saved
@@ -906,6 +923,8 @@ static void bt_page_draw(void)
 {
 #if WZ_WIFI_SESSION
     if (wz_route) { wz_draw(); return; }
+    wz_open(MI_SESSION);
+    return;
 #endif
     static const char *const KEYS[] = {"SEL", "", "OCT+", "OK", "OCT-", "BACK"};
     static const char *const DKEYS[] = {"K1", "FORGET", "OCT+", "USE", "OCT-", "BACK"};
@@ -932,8 +951,10 @@ static void bt_page_draw(void)
     bt_set_t set;
     bt_dev_t d;
     int scan_ok;
-    if (BT_DEVICES && btp.add)
+#if BT_DEVICES
+    if (btp.add)
         bt_add_list();
+#endif
     bt_set_get(&set);
     n = BT_DEVICES && !set.role ? bt_devs_n() : 0u;
     rows = bt_page_rows();
@@ -1007,12 +1028,14 @@ static void bt_page_draw(void)
 #endif
 #endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
+#if BT_DEVICES
     for (i = 0; btp.add && i < btp.an; i++) {
         const ble_ui_dev_t *a = &btp.adev[i];
         h = bt_hash(h, a->addr, sizeof a->addr);
         h = bt_hash(h, a->name, str_len(a->name) + 1);
         h = (h ^ a->midi ^ ((uint32_t)(uint8_t)a->rssi << 8)) * 16777619u;
     }
+#endif
     if (btp.add && !btp.an)
         h ^= (fm1_ms - btp.add_t0 >= BT_ADD_MS);
     {
@@ -1077,7 +1100,8 @@ static void bt_page_draw(void)
             cv_wz_initials(202, 8, multicolour ? accents->secondary : C_INK);
         cv_hdot(1, 238, 36, C_INK);
 #endif
-        if (BT_DEVICES && btp.add) {                /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
+#if BT_DEVICES
+        if (btp.add) {                              /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
             if (!btp.an)
                 cv_wz_background(130, 89);
             for (i = btp.atop; i < btp.an && i < btp.atop + BT_VIS; i++) {
@@ -1093,7 +1117,9 @@ static void bt_page_draw(void)
             if (!btp.an)
                 md_ink(14, BT_Y0 + 2 * BT_DY, fm1_ms - btp.add_t0 < BT_ADD_MS ? "LOOKING FOR DEVICES..." :
                         "OCT+: SCAN AGAIN");
-        } else {
+        } else
+#endif
+        {
             for (i = btp.top; i < rows && i < btp.top + BT_VIS; i++) {
                 int32_t y = BT_Y0 + (int32_t)(i - btp.top) * BT_DY;
                 int sel = i == btp.sel;

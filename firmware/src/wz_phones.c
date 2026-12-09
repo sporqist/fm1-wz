@@ -25,7 +25,7 @@ static void phones_open(void)
     ph.active = 1;
     ph.operation = HP_SCAN;
     ph.live = ph_live(hp_status());
-    ph_page(phone_db.has_last || ph.live ? PH_HOME : PH_PREP);
+    ph_page(PH_HOME);                               /* (BLUETOOTH and AUTOSTART are its last rows) */
 }
 
 static void phones_close(void)
@@ -74,7 +74,7 @@ static void phones_input(uint32_t pressed)
         if (page == PH_DETAILS) {
             ph_page(PH_FIND);
             ph.sel = ph.index;
-        } else if (page == PH_HOME || (page == PH_PREP && !phone_db.has_last)) {
+        } else if (page == PH_HOME) {
             phones_close();
             wz_back();
         } else {
@@ -118,7 +118,8 @@ static void phones_input(uint32_t pressed)
             return;
         }
     }
-    unsigned n = page == PH_HOME ? (live ? 5u : phone_db.has_last ? 3u : 1u) :
+    unsigned base = live ? 5u : phone_db.has_last ? 3u : 1u;   /* (HOME: the headset rows, then BLUETOOTH, AUTOSTART) */
+    unsigned n = page == PH_HOME ? base + 2u :
                  page == PH_FIND ? s.count + (s.phase == HP_RESULTS) :
                  page == PH_HELP ? 4u : page == PH_LINK ? 0u : page == PH_PREP ? 1u : 2u;
     if (!n) return;
@@ -126,6 +127,18 @@ static void phones_input(uint32_t pressed)
     if (move) ph.sel = (uint8_t)row_turn(ph.sel, move, n);
     unsigned k = ph.sel;
     if (live && page == PH_HOME && !k && turn) headphone_radio_volume(turn);
+    if (page == PH_HOME && k >= base) {
+        if (k == base) {                            /* BLUETOOTH: K1 right ON, left OFF; OCT+ toggles */
+            if (turn > 0 || (ok && !btp.on)) wz_start_radio();
+            else if (turn < 0 || ok) bt_page_off();
+        } else {                                    /* AUTOSTART: saved with the menu, acts at power-on */
+            bt_set_t set;
+            bt_set_get(&set);
+            set.autostart = (uint8_t)(turn > 0 ? 1u : turn < 0 ? 0u : ok ? !set.autostart : set.autostart);
+            bt_set_put(&set);
+        }
+        return;
+    }
     if (!ok) return;
     switch (page) {
     case PH_HOME:
@@ -169,6 +182,13 @@ static void phones_input(uint32_t pressed)
     }
 }
 
+static unsigned ph_autostart(void)
+{
+    bt_set_t set;
+    bt_set_get(&set);
+    return set.autostart;
+}
+
 static void ph_suffix(char *out, const uint8_t *addr)
 {
     *bt_hex2(bt_hex2(out, addr[1]), addr[0]) = 0;
@@ -209,6 +229,8 @@ static void phones_draw(void)
             PH_ROW("NO SOUND?", 0);
             PH_ROW("DISCONNECT", 0);
             PH_ROW("PAIR NEW", 0);
+            PH_ROW("BLUETOOTH", btp.on ? "ON" : "OFF");
+            PH_ROW("AUTOSTART", ph_autostart() ? "ON" : "OFF");
             if (s.pending >= 0) { fmt_int(pending, s.pending); PH_ROW("REQUESTED", pending); }
             PH_ROW("BATTERY", "N/A");
             if (ph.sel == 3) hint = speaker_mode() == SPEAKER_MUTE_WITH_BT ?
@@ -219,6 +241,8 @@ static void phones_draw(void)
             else title = "HEADPHONES";
             PH_ROW("PAIR NEW", 0);
             if (phone_db.has_last) PH_ROW("FORGET", 0);
+            PH_ROW("BLUETOOTH", btp.on ? "ON" : "OFF");
+            PH_ROW("AUTOSTART", ph_autostart() ? "ON" : "OFF");
             if (s.retry && phone_db.has_last && (s.phase == HP_IDLE || s.phase == HP_FAILED)) status = "RETRYING";
             if (phone_db.has_last && hp_hint() == HP_HINT_PAIR) status = "PAIRING LOST: PAIR AGAIN";
         }

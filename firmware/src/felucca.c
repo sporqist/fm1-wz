@@ -230,7 +230,9 @@ static void ota_commit(const uint8_t *parm)
 #endif
 #include "ble/ble_core.h"            /* the BLE unit's entry points (ble.c) */
 #include "bt_set.c"                  /* what Bluetooth keeps: btset's bits, its own store (0x9F000 / 0xFE000) */
+#if !FELUCCA_HEADPHONE_AUDIO                 /* (the headphone build has no BLE-MIDI link: nothing receives or sends it) */
 #include "smc.c"                     /* the SMC-Mixer DAW layout: decode, actions, LEDs, fader pickup */
+#endif
 #include "bt_midi.c"                 /* BLE MIDI in (the SMC-Mixer or the input ring, source 3), out, clock out */
 #include "bt_fml.c"                  /* FM-Link: two FM-1s in time (fmlink.c), CLK INT leads, LINK follows */
 #include "bt_devs.c"                 /* the saved devices, each link's target; this FM-1's address; the RF copy */

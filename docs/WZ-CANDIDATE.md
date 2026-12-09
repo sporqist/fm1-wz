@@ -27,7 +27,7 @@ These are [emulator captures](experiments/emulator.md) of the packaged firmware 
 | Mix | Open MIXER. SELECT moves between eight strips. K1 adjusts level and K2 adjusts pan on your tracks. Clip indicators and limiter activity have distinct meanings. Choose Classic or Peak Guard under AUDIO OUTPUT. |
 | Personalize | Open SESSION → MY NAME. Turn K1 for a suggestion or OCT+ to type. DISPLAY controls dimming, motion and resume view. These settings stay local. |
 | Browse saved work | PROJECTS shows local slots and recovery. SELECT moves, K1 chooses the action, OCT+ confirms and OCT− cancels. The stopped preview is a short headphone sketch. |
-| Save the shared take | Stop both players. Use SESSION EDITOR to choose the destination FM-1 and slot A–D. Check the name and destination before confirming an overwrite. |
+| Save the shared take | Stop both players. Open **SESSION → SHARING** (OCT+) to choose the destination FM-1 and slot A–D. Check the name and destination before confirming an overwrite. |
 
 The [recovery copy](experiments/stopped-recovery.md) is separate from A–D. Stop and wait for a stable checkpoint before switching off. There is a 30-second write throttle after a checkpoint. Changes made during playback or before the next completed write can be lost. For a take you need to keep, explicitly save it. A recovered personal project opens stopped.
 
