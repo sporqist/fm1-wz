@@ -20,6 +20,12 @@
  * The link down: what the device held is released (CC 64 = 0 and CC 123 on each channel it played), as a pulled cable
  *   would otherwise leave it held. */
 #define BT_MIDI_C 1
+#if FELUCCA_HEADPHONE_AUDIO
+/* The headphone build has no BLE-MIDI link (ble.c hands no packet to the core, core_ble_link is not called): its
+ * callers in seq.c and midi_out.c keep these two, which send nothing. */
+static void bt_midi_out_isr(uint32_t pkt) { (void)pkt; }
+static int bt_sync_out(uint32_t pkt, int rt) { (void)pkt; (void)rt; return 0; }
+#else
 #define BT_OUT_Q 32u
 static struct {
     uint32_t drops;                                  /* MIDI mode: packets refused, the ring's last 8 slots are TRS's */
@@ -183,3 +189,4 @@ static void bt_midi_frame(void)
         bt_out_r++;
     }
 }
+#endif
