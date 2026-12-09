@@ -37,6 +37,8 @@ unsigned headphone_audio_active(void) { return 1; }
 int headphone_radio_rssi(void) { return -127; }
 const char *headphone_radio_label(void) { return "RE-PAIR LAST ++++"; }   /* longer than the 15 bytes kept */
 void hp_diag(uint32_t w[HP_DIAG_N]) { for (unsigned i = 0; i < HP_DIAG_N; i++) w[i] = 0xFFFFFFFFu - i; }
+void hp_swi_diag(uint32_t w[HP_SWI_N]) { for (unsigned i = 0; i < HP_SWI_N; i++) w[i] = 0xFFFFFF00u + i; }
+void hp_run_diag(uint32_t w[HP_RUN_N]) { for (unsigned i = 0; i < HP_RUN_N; i++) w[i] = 0xFFFFFE00u + i; }
 #define ED_DIAG_STORE() 0xFFFFFFFFu
 /* the supply registers the reset record reads (fm1_ble_hal.h on the device) */
 static void fm1_irq_off(void) {}

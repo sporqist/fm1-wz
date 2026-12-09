@@ -50,6 +50,27 @@ The link replay in the queue test now models a main loop that holds both the enc
 
 The starved and clean links are unchanged. All of these are host models, and no headset has heard the change.
 
+## The encoder in a software interrupt (hp-swi, 2026-12-09)
+
+A heavy 8-track project on unit A (Pixel Buds Pro, Wi-Fi off) rendered 6.2 ms per 5.8 ms half at 74 % load. Encoder gaps reached 98 to 110 ms against the 46 ms PCM ring, with thousands of tap splices and the bitpool down to 20. The crossfades above hid the clicks but not the cause: the encoder ran on the main loop, so it waited for every render and every SDK task run.
+
+The encoder now runs in software interrupt SOFT7 (vector 127) at priority 1. That is below the BT controller's interrupts (2), the audio DMA (3) and TIMER5 (4), and above the main loop and the BT tasks. The interrupt is made pending by setting bit 7 of the latch at 0x1EEF1A0 and cleared through 0x1EEF1A4, as the AC79 SDK's own RTOS does for its context switch (system.a: `port.c` requests vector `127 - cnum` at priority 0 and pends with `ILAT_SET |= 1 << (7 - cnum)`; `port_asm.S` clears the latch in the handler). The wrapper and the pend are in `hal/fm1_ctx.S`, and `ble_start` attaches the vector. Four things pend the interrupt: the tap once an SBC frame's worth of PCM waits, every pull, TIMER5 when PCM waits and the encoder has not run for 2 ms, and the main loop's old service points. `HP_SWI=0` builds the main-loop encoder instead.
+
+Every queue index has one writer. A whole packet shed at the cap moves the encoder's own position, and the consumer jumps past it at its next pull. A pull sets a flag, and an interrupt that finds the flag set returns at once; the pull pends it again when done. No BT-stack call is made from the interrupt. The main loop resumes the stack's run loop when a run has encoded something. The interrupt needs 1,928 B of the 7,936 B interrupt stack (`tools/stack_depth.py BUILD --roots isr_hp_swi`). The worst nesting is the interrupt, then a BT interrupt, then the render (2,348 B), then TIMER5 (256 B): about 5 KB.
+
+The preemptive model in the queue test (`-DHP_SWI=1`) puts the render, the encoder interrupt and the main loop on one CPU in 50 us steps, with 300 us per SBC frame. It holds the main loop for 81 ms three times a second. With renders of 6.2 ms one half in four and 4.0 ms otherwise, there are 0 drop events and 0 sheds, encoder gaps are at most 13 ms, and the queue reaches 98 ms at bitpool 53 or 110 ms at 37 on a slower link. With every render at 4.8 ms, there are also 0 drop events, with gaps of 6 ms.
+
+On unit A, the same heavy project over about 1.5 min:
+
+| | Main-loop encoder (5205891) | Interrupt (1fd56dc) |
+|---|---:|---:|
+| tap splices | 13,356 | 0 |
+| encoder gap max | 110 ms | 35–41 ms |
+| packet sheds | 50 | 5 |
+| bitpool min | 20 | 20 |
+
+The interrupt ran about 75 times a second, and its longest run took 3.6 to 4.0 ms. The main-loop fallback never had to pend it, and 786 runs were put off by a pull. Pulls stopped for up to 255 ms and single radio slices took up to 179 ms. The remaining short dropouts are therefore on the send side.
+
 ## How to diagnose
 
 On the Wi-Fi candidate, **Can you hear it?** and **No sound?** show BT Input separately from packet movement. OFF means the encoder is closed. SIGNAL means the input recently crossed the probe threshold. QUIET includes normal rests, zero volume, a muted guest and signals the small sampler missed. The probe inspects two rotating stereo positions per 32-frame render block for values outside −32…31 and holds activity for 500 ms. It samples the actual headset tap after monitor gain, including local auditions, even when a full PCM queue rejects the block. It never changes the sound. No device counter confirms that the user heard it.

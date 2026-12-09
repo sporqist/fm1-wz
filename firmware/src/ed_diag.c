@@ -18,14 +18,17 @@
  * low_frames shed shed_events drop_events queue_ms queue_max_ms), the BR/EDR power level (HP_BT_TX_LEVEL), then
  * the reconnect record (headphone_radio.h hp_diag: last failure, failure counts, last disconnect, key, retry_ms,
  * next attempt, state, ms in state), the Bluetooth store (dirty | copy in charge << 8 | failed writes << 16: a key
- * not yet in flash shows dirty 1), then the state label (16 bytes, NUL padded). Older readers take the words they
- * know and the label at the end. */
+ * not yet in flash shows dirty 1), the encoder's software interrupt (headphone_audio.h hp_swi_diag: runs, the longest
+ * run in us, main-loop fallback pends, runs put off by a pull, the longest gap between pulls since the previous query),
+ * the longest SDK run since the previous query (hp_run_diag: us, what, its timer or callback, a PC inside it), then the state label (16 bytes, NUL padded). Older
+ * readers take the words they know and the label at the end. */
 #ifndef ED_DIAG_STORE
 #define ED_DIAG_STORE() ((uint32_t)bt_st.dirty | (uint32_t)bt_st.cur << 8 | (uint32_t)bt_st.fails << 16)
 #endif
-enum { ED_PHONES_N = 1 + HP_COUNT + 13 + HP_DIAG_N + 1 };
+enum { ED_PHONES_N = 1 + HP_COUNT + 13 + HP_DIAG_N + 1 + HP_SWI_N + HP_RUN_N };
 _Static_assert(4u * ED_PHONES_N + 16u <= 255u, "one-byte section length");
-_Static_assert(HP_DIAG_N == 8 && ED_PHONES_N <= 59, "tools/linkdiag.py PHONES: the reconnect record's 9 words");
+_Static_assert(HP_DIAG_N == 8 && HP_SWI_N == 5 && HP_RUN_N == 4 && ED_PHONES_N <= 59,
+               "tools/linkdiag.py PHONES: the reconnect record's 9 words, the software interrupt's 5, the run's 4");
 static uint32_t ed_diag_phones(uint8_t *o)
 {
     unsigned v[HP_COUNT];
@@ -55,6 +58,10 @@ static uint32_t ed_diag_phones(uint8_t *o)
     hp_diag(w + n);
     n += HP_DIAG_N;
     w[n++] = ED_DIAG_STORE();
+    hp_swi_diag(w + n);
+    n += HP_SWI_N;
+    hp_run_diag(w + n);
+    n += HP_RUN_N;
     o[0] = 'H';
     o[1] = (uint8_t)(4u * ED_PHONES_N + 16u);
     for (i = 0; i < 4u * ED_PHONES_N; i++)

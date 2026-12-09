@@ -8,6 +8,10 @@
 #ifndef BLE_OS_CHECKPOINT
 #define BLE_OS_CHECKPOINT(now) 0u
 #endif
+#ifndef BLE_OS_TIMED                               /* one SDK task run or inline timer: task + 1 (0 a timer), what it
+                                                    * was given (the timer, or the task queue's head message) */
+#define BLE_OS_TIMED(task, what, arg, call) call
+#endif
 #ifdef BLE_OS_HOST
 #include <ucontext.h>
 #define BLE_POOL
@@ -550,7 +554,7 @@ static void run_timers(uint32_t start, uint32_t budget)
                     continue;
             }
             (void)BLE_OS_CHECKPOINT(ble_os_now_ms());
-            fn(priv);                              /* a timer without a task runs on the core */
+            BLE_OS_TIMED(0, 0, (uint32_t)(uintptr_t)fn, fn(priv));   /* a timer without a task runs on the core */
 #if FELUCCA_HEADPHONE_AUDIO
             if (fm1_ticks() - start >= budget)
                 break; /* Leave the next timer pending. Give one ready task a turn below. */
@@ -599,7 +603,8 @@ uint32_t ble_os_service(uint32_t budget_us)
                 continue;
             (void)BLE_OS_CHECKPOINT(now);
 #if defined(BLE_OS_HOST) || (defined(BLE_CONSOLE) && !BLE_CONSOLE)
-            run(i);
+            BLE_OS_TIMED(i + 1, q_used(t) >= 2u ? t->q[(t->qh + 1u) % QWORDS] << 8 | t->q[t->qh % QWORDS] << 24 : 0u,
+                         q_used(t) >= 3u ? t->q[(t->qh + 2u) % QWORDS] : 0u, run(i));
 #else
             {
                 uint32_t t1 = fm1_ticks();

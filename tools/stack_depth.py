@@ -26,7 +26,7 @@ POP = re.compile(r"^\{[^}]*\} = \[sp\+\+\]$")
 ADJ = re.compile(r"^sp \+= (-?\d+)$")
 CALL = re.compile(r"^call -?\d+ <([^+ >]+)")
 GOTO = re.compile(r"\bgoto -?\d+ <([^+ >]+)")
-ICALL = re.compile(r"^call r\d+$")
+ICALL = re.compile(r"^call(?:ns)? r\d+$")          # (callns: an indirect call in the open compiler's listings)
 LOAD = re.compile(r"<([^+ :>]+) : ([0-9a-f]+) >")
 WRITES_SP = re.compile(r"(^|[^\w])sp\s*(\+|-)?=(?!=)")
 
@@ -82,9 +82,21 @@ def address_taken(funcs, starts, blobs):
     return taken
 
 
-def analyse(funcs, blobs):
+def analyse(funcs, blobs, lazy=False):
+    """lazy (--roots): an unknown form fails only in a function the walk reaches. The Bluetooth build's task switch
+    and library code are never entered from the interrupts it walks."""
     starts = {n: ins[0][0] for n, ins in funcs.items() if ins}
-    frames = {n: frame(n, ins) for n, ins in funcs.items()}
+    bad = {}
+
+    def checked(n, f, *a):
+        try:
+            return f(*a)
+        except StackError as e:
+            if not lazy:
+                raise
+            bad[n] = str(e)
+            return 0
+    frames = {n: checked(n, frame, n, ins) for n, ins in funcs.items()}
     indirect = {n for n, ins in funcs.items() if any(ICALL.match(t) for _, t in ins)}
     ram = {n for n, a in starts.items() if 0x01C00000 <= a < 0x01D00000}
     taken = address_taken(funcs, starts, blobs)
@@ -92,8 +104,8 @@ def analyse(funcs, blobs):
     targets = (ram | taken) - entries                # a pointer call back into the path is skipped in deep()
     by_addr = {a: n for n, a in starts.items()}
     edges, iedges = {}, {}
-    for n, ins in funcs.items():
-        e, ie = set(), set()
+
+    def calls(n, ins, e, ie):
         for a, t in ins:
             m = CALL.match(t)
             if m:
@@ -115,6 +127,9 @@ def analyse(funcs, blobs):
                 e.add(m.group(1))
             if ICALL.match(t):
                 ie |= targets
+    for n, ins in funcs.items():
+        e, ie = set(), set()
+        checked(n, calls, n, ins, e, ie)
         edges[n], iedges[n] = e, ie
     memo, onpath = {}, set()
 
@@ -123,6 +138,8 @@ def analyse(funcs, blobs):
             return memo[n]
         if n in onpath:
             raise StackError(f"recursion through {n}")
+        if n in bad:
+            raise StackError(bad[n])
         onpath.add(n)
         best, path = 0, []
         for c in sorted(edges.get(n, ())) + sorted(c for c in iedges.get(n, ()) if c not in onpath):   # (sorted: the
@@ -203,9 +220,33 @@ def selftest():
     return 0 if ok else 1
 
 
+def roots(build, names):
+    """stack_depth.py BUILD_DIR --roots NAME...: each function's worst-case stack on its own (the lazy walk). For the
+    Bluetooth build, whose interrupts the default report does not cover: add the depths of a nesting chain."""
+    d = Path(build)
+    funcs = dis_parse.functions(d / "felucca.dis")
+    blobs = [(d / f).read_bytes() for f in ("text.bin", "data.bin", "ramtext.bin") if (d / f).exists()]
+    deep = analyse(funcs, blobs, lazy=True)
+    rc = 0
+    for n in names:
+        if n not in funcs:
+            print(f"FAIL  {n}: not in the listing")
+            rc = 1
+            continue
+        try:
+            b, p = deep(n)
+            print(f"stack: {n} {b} B: {' > '.join(p[:12])}")
+        except StackError as e:
+            print(f"FAIL  {n}: {e}")
+            rc = 1
+    return rc
+
+
 def main(argv):
     if argv[:1] == ["--selftest"]:
         return selftest()
+    if argv[1:2] == ["--roots"]:
+        return roots(argv[0], argv[2:])
     try:
         mb, mp, sb, sp = report(argv[0])
     except StackError as e:

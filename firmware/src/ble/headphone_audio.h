@@ -9,6 +9,20 @@ enum { SPEAKER_MUTE_WITH_BT, SPEAKER_PLAY_WITH_BT, SPEAKER_DIGITAL_ONLY };
 /* Q15 stereo after this FM-1's master fader, before its DAC conversion. */
 void headphone_audio_tap(const int32_t *stereo, unsigned frames);
 void headphone_audio_service(void);
+#ifndef HP_SWI
+/* 1: the encoder runs in a software interrupt (priority 1: below the BT, audio and TIMER5 interrupts, above the main
+ * loop and the BT tasks), pended by the tap, a pull, TIMER5 and the main loop. 0: on the main loop, as before. */
+#ifdef __PI32V2__
+#define HP_SWI 1
+#else
+#define HP_SWI 0
+#endif
+#endif
+void headphone_audio_swi(uint32_t pc); /* the interrupt's body (hal/fm1_ctx.S isr_hp_swi): pc, where it came in */
+/* Samples of the main-loop PC the interrupt came in at: the count, and *pc (if given) the latest. */
+uint32_t headphone_audio_sample(uint32_t *pc);
+void headphone_audio_tick(void); /* TIMER5 (felucca.c): pend it if PCM waits and it has not run for 2 ms */
+void fm1_swi_pend(void);         /* hal/fm1_ctx.S */
 void headphone_audio_retry_wake(uint32_t now);
 unsigned headphone_audio_active(void);
 /* Nonempty SBC payloads pulled by the SDK in this encoder session. */
@@ -37,6 +51,16 @@ enum { HP_HZ, HP_BYTES, HP_PCM, HP_SBC, HP_PCM_MAX, HP_SBC_MAX, HP_DROP, HP_FULL
        HP_DROP_EVENTS, HP_QUEUE_MS, HP_QUEUE_MAX_MS, HP_COUNT };
 enum { HP_WIRE_OLD = HP_BITPOOL }; /* counters in the original wire position */
 void hp_audio_stats(unsigned out[HP_COUNT]);
+/* The software interrupt's record (ed_diag.c, after the reconnect record): runs that encoded, the longest of them in
+ * us less the audio ISR's time inside it, main-loop services that found PCM waiting with no run for 5 ms (the
+ * fallback pended it), and runs put off by a pull in progress. */
+enum { HP_SWI_N = 5 };
+void hp_swi_diag(uint32_t w[HP_SWI_N]);
+/* The longest single SDK task run or inline timer while streaming, since the previous call (ble.c; it resets): us,
+ * what (task + 1, 0 a timer | the task queue's head message type << 8 | its argument count << 24), the timer or the
+ * message's first argument (a callback's address), and the main-loop PC the encoder interrupt last sampled in it. */
+enum { HP_RUN_N = 4 };
+void hp_run_diag(uint32_t w[HP_RUN_N]);
 unsigned hp_audio_stuck(void);
 unsigned hp_audio_input(void);
 unsigned hp_radio_peak(void);

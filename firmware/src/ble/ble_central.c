@@ -726,6 +726,11 @@ void ble_start(void)
     ble_os_trace = &ble_diag.task;
     ble_stage(1);
     core_ble_stack_window();                       /* the task stacks are in .pool: inside the stack-limit window */
+#if FELUCCA_HEADPHONE_AUDIO && HP_SWI
+    local_irq_disable();                           /* the headphone encoder's software interrupt (headphone_audio.c) */
+    core_irq_attach(FM1_BLE_SWI, isr_hp_swi, FM1_BLE_SWI_PRIO);
+    local_irq_enable();
+#endif
     ble_stage(2);
     ble_on = 1;
     st = BLE_STARTING;

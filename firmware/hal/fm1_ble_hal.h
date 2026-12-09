@@ -125,6 +125,11 @@ static uint32_t fm1_clk_hz(uint32_t which)
     }
 }
 
+/* the headphone encoder's software interrupt (fm1_ctx.S isr_hp_swi, fm1_swi_pend): SOFT7, priority 1, below the BT
+ * interrupts (2, ble_port.c request_irq), the audio DMA (3) and TIMER5 (4), above the main loop and the BT tasks */
+enum { FM1_BLE_SWI = 127, FM1_BLE_SWI_PRIO = 1 };
+void isr_hp_swi(void);
+
 static volatile uint32_t fm1_ble_irq_depth;
 /* Target equivalent of the SDK asm/irq.h local_irq_save/restore. A queue
  * producer may run inside another critical section or in the radio ISR. */

@@ -39,8 +39,11 @@ unsigned headphone_audio_packets(void) { return 0; }
 void hp_audio_stats(unsigned v[HP_COUNT]) { for (unsigned i = 0; i < HP_COUNT; i++) v[i] = 0; }
 unsigned hp_radio_peak(void) { return 0; }
 unsigned hp_starts(void) { return 0; }
+void hp_swi_diag(uint32_t w[HP_SWI_N]) { for (unsigned i = 0; i < HP_SWI_N; i++) w[i] = 0; }
+void hp_run_diag(uint32_t w[HP_RUN_N]) { for (unsigned i = 0; i < HP_RUN_N; i++) w[i] = 0; }
 #endif
 void headphone_audio_tap(const int32_t *p, unsigned n) { (void)p; (void)n; }
+void headphone_audio_tick(void) {}
 void ble_headphone_render_yield(void) {}
 void ble_headphone_encode_yield(void) {}
 void headphone_radio_stop(void) {}

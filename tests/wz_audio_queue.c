@@ -339,8 +339,132 @@ static void links(void)
     assert(slow.bitpool_min >= 26 && slow.low_pct <= 6 && !slow.shed);
 }
 
+#if HP_SWI
+/* The encoder in its software interrupt (HP_SWI=1), on one modelled CPU in 50 us steps. Priorities as on the
+ * device: the audio render first (each DMA half renders when due, or when the previous render ends; its 32-frame taps
+ * land when it ends), then the encoder interrupt (pended by the tap, a pull and the main loop; ENCODE_US of CPU per
+ * SBC frame), then the main loop, which pulls packets while the controller has room and runs the old service points.
+ * The radio slice holds the main loop (no pull, no service) for slice_ms every period_ms; the encoder still runs. */
+enum { STEP_US = 50, ENCODE_US = 300 };
+static unsigned swi_pending;
+void fm1_swi_pend(void) { swi_pending = 1; }
+volatile uint32_t core_audio_isr_ticks;
+struct swi_result { unsigned drop_events, shed, queue_max, bitpool_min, gap, delivered, rendered, runs, clicks; };
+static struct swi_result swi_link(const char *name, unsigned heavy_us, unsigned light_us, unsigned slice_ms,
+                                  unsigned period_ms, unsigned percent)
+{
+    struct swi_result r = {0};
+    sbc_t decoder;
+    struct sbc_frame parsed;
+    uint8_t buf_packet[640];
+    static int16_t out[2 * (LINK_FRAMES + 512)];
+    unsigned half_no = 0, buf = 0, decoded = 0, rendering = 0, render_left = 0, encode_left = 0;
+    uint64_t drain = 0;
+    const uint64_t per_step = (uint64_t)percent * 494u * 86133u / 100u / 1000u * STEP_US / 1000u;
+    sbc_reset(&decoder);
+    now = 0;
+    swi_pending = 0;
+    assert(!a2dp_sbc_encoder_init(cfg));
+    for (uint64_t t = 0; t < (uint64_t)LINK_MS * 1000u; t += STEP_US) {
+        now = (uint32_t)(t / 1000u);
+        unsigned cpu = STEP_US;
+        /* The render: the next half starts once its DMA edge has come and the previous render has ended. */
+        if (!rendering && (uint64_t)half_no * 256000000u / 44100u <= t) {
+            rendering = 1;
+            render_left = half_no % 4 == 3 ? heavy_us : light_us;
+        }
+        if (rendering) {
+            unsigned use = render_left < cpu ? render_left : cpu;
+            render_left -= use, cpu -= use;
+            if (!render_left) {
+                for (unsigned k = 0; k < 256; ++k) {
+                    unsigned n = half_no * 256 + k;
+                    mix[2 * k] = (int16_t)(9000 * sin(2 * M_PI * 441.0 * n / 44100.0));
+                    mix[2 * k + 1] = (int16_t)(7000 * sin(2 * M_PI * 1033.0 * n / 44100.0 + 1.0));
+                }
+                half();
+                rendering = 0, ++half_no;
+            }
+        }
+        /* The encoder interrupt: it runs (state at once, its CPU time after) whenever no render holds the CPU. */
+        if (cpu && !encode_left && swi_pending) {
+            unsigned before = frames_written;
+            swi_pending = 0;
+            headphone_audio_swi(0);
+            encode_left = (frames_written - before) * ENCODE_US;
+        }
+        if (cpu && encode_left) {
+            unsigned use = encode_left < cpu ? encode_left : cpu;
+            encode_left -= use, cpu -= use;
+        }
+        /* The main loop: held through a radio slice, else the SDK pulls and the service points pend the encoder. */
+        int held = now > 1000 && now % period_ms < slice_ms;
+        if (cpu && !held) {
+            if (t % 1000u == 0) headphone_audio_service();
+            while (CTRL_BUF - buf >= CTRL_GATE) {
+                int size, n = a2dp_sbc_encoder_get_data(buf_packet, sizeof buf_packet, &size);
+                if (n <= 0) break;
+                buf += (unsigned)n + 18u;
+                for (int at = 0; at < n; at += size) {
+                    assert(decoded + 128 <= LINK_FRAMES + 512);
+                    assert(!sbc_decode(&decoder, buf_packet + at, (unsigned)size, &parsed, out + 2 * decoded, 2,
+                                       out + 2 * decoded + 1, 2));
+                    decoded += 128;
+                }
+            }
+        }
+        /* The radio drains the controller at the link rate, whatever the CPU does. */
+        drain += per_step;
+        unsigned bytes = (unsigned)(drain / 1000u);
+        drain %= 1000u;
+        buf = buf > bytes ? buf - bytes : 0;
+        if (!buf) drain = 0;
+    }
+    hp_audio_stats(v);
+    uint32_t w[HP_SWI_N];
+    hp_swi_diag(w);
+    r.drop_events = v[HP_DROP_EVENTS], r.shed = v[HP_SHED], r.queue_max = v[HP_QUEUE_MAX_MS];
+    r.bitpool_min = v[HP_BITPOOL_MIN], r.gap = v[HP_GAP], r.delivered = decoded, r.rendered = half_no * 256;
+    r.runs = w[0];
+    unsigned last = 0;
+    for (unsigned n = 44101; n + 1 < decoded; ++n)
+        for (unsigned ch = 0; ch < 2; ++ch) {
+            int d2 = out[2 * (n + 1) + ch] - 2 * out[2 * n + ch] + out[2 * (n - 1) + ch];
+            if ((d2 < 0 ? -d2 : d2) > 1500 && n - last >= 64) { ++r.clicks; last = n; }
+        }
+    printf("swi %-10s render %u/%u us, slice %3u/%4u ms, link %3u%%: drops %u events, shed %u f, queue max %u ms, "
+           "bitpool min %u, encoder gap %u ms, %u interrupt runs, delivered %u of %u frames, clicks %u\n",
+           name, heavy_us, light_us, slice_ms, period_ms, percent, r.drop_events, r.shed, r.queue_max,
+           r.bitpool_min, r.gap, r.runs, r.delivered, r.rendered, r.clicks);
+    fflush(stdout);
+    assert(!a2dp_sbc_encoder_init(NULL));
+    return r;
+}
+
+static void swi_links(void)
+{
+    /* Measured on unit A (heavy 8-track project, 2026-12-09): render up to 6.2 ms per 5.8 ms half at 74 % load,
+     * radio slices up to 81 ms. The main-loop encoder lost 2,668 taps there (and in "held3" / "buds" above). */
+    struct swi_result a = swi_link("heavy", 6200, 4000, 81, 333, 200);
+    /* The same at the Pixel Buds Pro's bitpool 37 and with a radio at 110 % of that stream. */
+    cfg[9] = 37;
+    struct swi_result b = swi_link("buds", 6200, 4000, 81, 333, 80);
+    /* Every half 4.8 ms (83 %): with the encoder about 93 % of the CPU, the main loop 0.4 ms a half. */
+    struct swi_result c = swi_link("render83", 4800, 4800, 81, 333, 200);
+    cfg[9] = 53;
+    assert(!a.drop_events && !b.drop_events && !c.drop_events);
+    assert(!a.shed && !b.shed && !c.shed && !a.clicks && !b.clicks && !c.clicks);
+    assert(a.gap <= 20 && b.gap <= 20 && c.gap <= 20);         /* a few renders, never a radio slice */
+    assert(a.rendered - a.delivered <= 4096 && b.rendered - b.delivered <= 4096 && c.rendered - c.delivered <= 4096);
+}
+#endif
+
 int main(void)
 {
+#if HP_SWI
+    swi_links();
+    return 0;
+#endif
 #if HP_EXTRA_START
     extra_start();
     return 0;
