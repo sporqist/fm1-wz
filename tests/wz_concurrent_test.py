@@ -119,6 +119,7 @@ def run(folder, lib, scan):
     assert all(host.device_track_hash(k) == guest.device_track_hash(k) for k in range(8))
     editor.device_button(HOME)
     original = view()
+    until(guest.device_full_control, "guest full control")   # a guest shows SYNCING, and cannot edit, until it has it
     edit(12)
     monitor = False
     host.replica_test_stop()

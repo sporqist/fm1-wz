@@ -49,6 +49,8 @@ int concurrent_intact(unsigned role, unsigned index)
 void concurrent_scan(void)
 {
     wz_open(MI_BT);
+    assert(ph.page == PH_HOME);   /* HEADPHONES always opens on its main list; the first row, with no headset remembered, scans */
+    device_button(B_OCTUP);
     assert(ph.page == PH_PREP);
     device_button(B_OCTUP);
     assert(request == HP_SCAN && ph.page == PH_FIND);
