@@ -535,7 +535,11 @@ void headphone_audio_swi(uint32_t pc)
     swi.at = core_ms();
     uint32_t t0 = HP_TEST_TICKS(), isr0 = core_audio_isr_ticks;
     if (encode_run(~0u)) {
-        uint32_t t = HP_TEST_TICKS() - t0 - (core_audio_isr_ticks - isr0);
+        /* The audio ISR adds its ticks when it ends. Read its total before the clock: an ISR that runs between the two
+         * reads then stays in the wall time, never in the part taken out (the other order gave a negative run, which
+         * the unsigned sum reported as about 179 s). The start reads the clock first for the same reason. */
+        uint32_t isr1 = core_audio_isr_ticks, wall = HP_TEST_TICKS() - t0, isr = isr1 - isr0;
+        uint32_t t = wall > isr ? wall - isr : 0;
         ++swi.runs;
         if (t > swi.ticks) swi.ticks = t;
     }
