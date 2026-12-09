@@ -75,6 +75,7 @@ class Pair:
         for i, dev in enumerate(self.units):
             choose(dev, bool(i))
             dev.replica_test_patch((47, 22)[i])
+        self.h.device_set_layout(1)     # SPLIT 1-4, as these measurements always ran (new settings start SHARED)
         self.h.replica_test_sample_install(0, 32)
         self.h.replica_test_kit_sample()
         self.g.replica_test_sample_install(2, 77)
@@ -174,7 +175,8 @@ class Pair:
             assert user.track() == track
             step = (3 + 5*i) % 16
             target = 1 - h.gate(track, step)
-            if user is g and not g.pair_grid_writable():
+            full = hasattr(g, "device_full_control") and g.device_full_control()   # (bt_edit.c: writes at once)
+            if user is g and not full and not g.pair_grid_writable():
                 user.device_step(step)
                 assert g.detail() == b"WAIT FOR GRID"
                 self.wait(f"grid{track}", g.pair_grid_writable, 4000)
@@ -187,7 +189,8 @@ class Pair:
             self.trace[f"step{track}"] = ms(self.block - start)
         before = h.preset(6)
         g.device_turn(K1, -1)
-        self.wait("preset_grid", g.pair_grid_writable, 4000)
+        if not (hasattr(g, "device_full_control") and g.device_full_control()):
+            self.wait("preset_grid", g.pair_grid_writable, 4000)
         g.device_turn(PRESETS, 1)
         if hasattr(g, "core_wifi_code"):
             g.device_button(HOME)  # Close the browser before K1 navigates tracks.

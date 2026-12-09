@@ -350,6 +350,16 @@ void device_set_tempo(int bpm) { song.g[G_BPM] = bpm; }
 int device_split_base(void) { return ws_split_base(); }
 int device_link_icon(void) { return bt_head_icon(); }
 int device_layout(void) { return ws_host_layout(); }
+/* the host's LAYOUT choice as the BLUETOOTH page stores it (bits 4..5: layout + 1) */
+void device_set_layout(unsigned n)
+{
+    bt_st.r.set = (uint8_t)((bt_st.r.set & ~48u) | ((n + 1u) << 4));
+    bt_st_save();
+    if (ws.mode == WS_SHARE) {
+        ws_split_reset();
+        bt_fml.announce = 1;
+    }
+}
 unsigned device_delay(void) { return output_delay(); }
 unsigned device_click(void) { return !!CAL_CLICK; }
 void device_media(unsigned active) { test_media = active; }
@@ -760,4 +770,100 @@ void replica_test_sample_install(unsigned k, unsigned seed)
     h->zone[0].rate = 65536; h->zone[0].hi = 127;
     smp_user_scan(k);
 }
+#endif
+#if WZ_WIFI_SESSION
+/* Full control on the guest (bt_edit.c): what each unit holds and shows. */
+int device_full_control(void) { return ws_full_control(); }
+int device_param(unsigned k, unsigned id) { return trk[k].p[id]; }
+int device_shown(unsigned k, unsigned id) { return ws_shown(&trk[k].p[id]); }
+int device_global(unsigned id) { return song.g[id]; }
+unsigned device_solo(void) { return song.solo; }
+unsigned device_solo_shown(void) { return ws_solo_shown(); }
+unsigned device_mute_q(void) { return song.mute_q; }
+unsigned device_fill(void) { return fill_on; }
+unsigned device_song_count(void) { return chain.cfg.count; }
+unsigned device_song_row(unsigned r) { return chain.cfg.row[r].slot | chain.cfg.row[r].repeat << 8; }
+unsigned device_step_word(unsigned k, unsigned s)
+{
+    uint32_t w;
+    memcpy(&w, &trk[k].step[s], sizeof w);
+    return w;
+}
+int device_lock_shown(unsigned k, unsigned s, unsigned id)
+{
+    int16_t v;
+    return lock_get(k, s, id, &v) ? v : -1000;
+}
+int device_lock_held(unsigned k, unsigned s, unsigned id)
+{
+    int i = lk_find(&mo.b, lk_key(k, s, id), 1);
+    return i < 0 ? -1000 : mo.b.val[i];
+}
+unsigned device_lock_count(unsigned k) { return lock_count(k); }
+unsigned device_pending(void)
+{
+    unsigned n = 0;
+    if (ws.mode == WS_EDIT)
+        for (unsigned i = 0; i < WE_N; ++i) n += we.g.e[i].state != WE_FREE;
+    return n;
+}
+unsigned device_part_hash(unsigned part)
+{
+    static rp_track_t t;
+    static rp_global_t g;
+    if (part < NTRK) {
+        rp_read_track(part, &t);
+        return proj_hash(&t, sizeof t);
+    }
+    if (part == NTRK) {
+        rp_read_global(&g);
+        return proj_hash(&g, sizeof g);
+    }
+    static lk_bank_t b;                           /* (as the replica reads it: sealed for slot 0) */
+    b = mo.b;
+    lk_seal(&b, 0);
+    return proj_hash(&b, sizeof b);
+}
+/* Every replicated part as the replica reads it: each track's resting knobs and steps, the musical globals, solo,
+ * fill and the song, the lock and motion bank. */
+unsigned device_digest(void)
+{
+    static rp_track_t t;
+    static rp_global_t g;
+    uint32_t h = 0;
+    for (unsigned k = 0; k < NTRK; ++k) {
+        rp_read_track(k, &t);
+        h = h * 31u + proj_hash(&t, sizeof t);
+    }
+    rp_read_global(&g);
+    h = h * 31u + proj_hash(&g, sizeof g);
+    return h * 31u + device_part_hash(NTRK + 1u);
+}
+unsigned device_handover_rev(void) { return wh.rev; }
+void device_full_page(unsigned family) { open_family(family); }
+int device_page_slot(unsigned slot) { return (int)page_id(cur_page(), slot) | (int)cur_page()->scope << 12; }
+void device_track_select(unsigned k) { track_select(k); }
+int device_p_fcut(void) { return P_FCUT; }
+int device_p_mute(void) { return P_MUTE; }
+void device_mute(unsigned k) { track_mute_toggle(k); }
+void device_solo_set(unsigned k, unsigned on) { track_solo_set(k, on); }
+void device_lock_set(unsigned k, unsigned s, unsigned id, int v) { lock_set(k, s, id, v); }
+void device_lock_clear(unsigned k, unsigned s) { (void)lock_clear_step(k, s, 0); }
+unsigned device_live_key(void) { return live_key(); }
+void device_song_page(void)
+{
+    open_family(FAM_SEQ);
+    for (unsigned i = 0; i < 16u && cur_page()->graph != GR_SONG; ++i) page_turn(1);
+}
+/* Serials for injected EDITs: the guest's next n, which its own edits then skip (bt_edit.c's dedup ring). */
+int device_edit_serials(unsigned n)
+{
+    unsigned first = (unsigned)we.g.serial + 1u;
+    we.g.serial = (uint8_t)(we.g.serial + n);
+    return (int)(first & 255u);
+}
+int device_wh_start(unsigned track) { return ws_handover_start(track); }
+int device_wh_answer(int accept) { return ws_handover_answer(accept); }
+int device_wh_phase(void) { return wh.phase; }
+int device_wh_mask(void) { return wh.mask; }
 #endif

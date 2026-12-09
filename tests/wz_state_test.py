@@ -14,6 +14,7 @@ from session_replica_test import choose
 class Session:
     def __init__(self, folder, lib, name):
         self.h, self.g = self.pair = [device(folder, lib, f"{name}-{i}") for i in range(2)]
+        self.h.device_set_layout(1)   # (authority changes need SPLIT; new settings start SHARED, bt_set.c)
         self.stamp = 24000000
         self.pcm = (C.c_int32 * 64)()
         self.queries = []

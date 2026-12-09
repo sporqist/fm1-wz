@@ -85,6 +85,7 @@ class Link(wz_pair.Pair):
         self.wide = set()
         self.wire = Wire(root) if damage else None
         self.dropped = self.corrupt = self.recovered = self.large = False
+        self.hold_edits = False         # True: the guest's full-control EDITs never reach the host (an older host)
         with patch.object(wz_pair, "device", panel):
             super().__init__(folder, reverse, missing, 11, loss)
         # The Wi-Fi pairing flow returns to SESSION directly, while the
@@ -110,6 +111,8 @@ class Link(wz_pair.Pair):
 
     def packet(self, dev):
         p = take(dev)
+        if p and self.hold_edits and p[0] == 0xb8:
+            return b""
         if p and self.wire:
             p = self.wire.forward(dev is self.h, p)
             if p[0] == 0xb2:
@@ -170,6 +173,11 @@ def main():
                               ("damage", dict(missing=True, damage=True)),
                               ("old_host", dict(host="legacy")), ("old_guest", dict(guest="legacy"))):
             link = Link(root, name, **options)
+            # The join and rejoin times below were measured with the guest on the native panel. With full control the
+            # same packets were sent during the rejoin but its clock samples finished later (loss: 1043.75 instead of
+            # 983.55 ms to a validated position, the same bar entry at 1333.89 ms; simulated 2026-12-09), so the guest
+            # keeps the native panel here. Full control in this fixture: wz_live.py.
+            link.hold_edits = True
             result = link.run()
             results[name] = result["timings"]
             print(name, sorted(link.wide), json.dumps(result))

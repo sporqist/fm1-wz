@@ -27,6 +27,7 @@ def rejoin(folder, lib):
     # controllers, sequencer blocks and packet handlers.
     host = device(folder, lib, "pair-host")
     guest = device(folder, lib, "pair-guest")
+    host.device_set_layout(1)   # (the handover needs SPLIT; new settings start SHARED, bt_set.c)
     for i, d in enumerate((host, guest)):
         assert d.device_shared_save_fixture(i, 34 + i)
         if i:
