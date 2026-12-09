@@ -2246,11 +2246,11 @@ static void draw_mute(void)
 {
     uint32_t k, blink = (fm1_ticks() / (250u * 1000u * FM1_TICKS_PER_US)) & 1u;
     uint32_t sig = settings.mutebar * 7u + song.mute_q * 977u + (song.mute_q ? blink + 1u : 0u) * 131u + ui.ml.on * 5003u +
-                   song.solo * 65537u + solo_mom * 1000003u;
+                   ws_solo_shown() * 65537u + solo_mom * 1000003u;
     int32_t x, w;
     char b[24];
     for (k = 0; k < NTRK; k++)
-        sig = (sig ^ ((uint32_t)(trk[k].p[P_MUTE] != 0) + (uint32_t)trk[k].p[P_MODEL] * 2u)) * 16777619u;
+        sig = (sig ^ ((uint32_t)(ws_shown(&trk[k].p[P_MUTE]) != 0) + (uint32_t)trk[k].p[P_MODEL] * 2u)) * 16777619u;
     if (ui.force) {                                   /* the ground between the two canvases (y 22..145, 164..225) */
         static const uint8_t BAND[3][2] = {{H_HEAD, MU_Y}, {MU_Y + 124u, 164u}, {226u, 239u}};
         for (k = 0; k < 3u; k++) {
@@ -2277,10 +2277,10 @@ static void draw_mute(void)
                                                        * box blinks solid / outline */
         int32_t bx = (int32_t)MU_BX(k), by = (int32_t)(MU_BY(k) - MU_Y);
         uint32_t wait = (song.mute_q >> k) & 1u;
-        int on = !trk[k].p[P_MUTE] ^ (wait && blink);
+        int on = !ws_shown(&trk[k].p[P_MUTE]) ^ (wait && blink);
         const char *mn = N_MODEL[(uint32_t)trk[k].p[P_MODEL] % NMODELS];
         uint16_t pen = on ? C_BG : C_INK;
-        int hushed = on && song.solo && !((song.solo >> k) & 1u);   /* (another track's SOLO) */
+        int hushed = on && ws_solo_shown() && !((ws_solo_shown() >> k) & 1u);   /* (another track's SOLO) */
         if (on)
             cv_ink(bx, by, MU_BW, MU_BH);
         else
@@ -2291,7 +2291,7 @@ static void draw_mute(void)
         b[1] = 0;
         md_label(bx + ((int32_t)MU_BW - md_width(b)) / 2, by + 6, b, pen);
         md_label(bx + ((int32_t)MU_BW - md_width(mn)) / 2, by + 22, mn, pen);
-        if ((song.solo >> k) & 1u)
+        if ((ws_solo_shown() >> k) & 1u)
             md_label(bx + 4, by + 6, "S", pen);
         note_text(b, 53 + KEY_TRK_KEY[k]);
         md_ink(bx + ((int32_t)MU_BW - md_width(b)) / 2, by + (int32_t)MU_BH + 4, b);
@@ -3147,7 +3147,8 @@ static void draw_home_strip(void)
                 ui.focus_l[0] = 0;
             continue;
         }
-        sv = lock_shown(lock_id(c), *vp, &lk);        /* (a step held in STEPS: the macro's lock there) */
+        sv = lock_shown(lock_id(c), ws_shown(vp), &lk);   /* (a step held in STEPS: the macro's lock there; a guest:
+                                                       * its edit until the echo) */
         inv |= (uint32_t)(lk || c == hot) << c;
         param_format(d, sv, val, &unit);
         md_fit(l[c], abbr4(param_label(d), ab), sizeof l[c], 36);
@@ -3311,23 +3312,23 @@ static void draw_columns(void)
     }
     if (pg->scope == SC_MIX) {                          /* TRACK LEVEL LEN PAN of the selected track */
         const track_t *t = TSEL;
-        uint32_t lvl = (uint32_t)t->p[P_LEVEL];
+        uint32_t lvl = (uint32_t)ws_shown(&t->p[P_LEVEL]);
         fmt_int(val, (int32_t)song.sel + 1);
         draw_column(0, "TRACK", val, "/8", HOT(0u), (int32_t)song.sel * 1000 / (NTRK - 1));
         int lk;
         lvl = (uint32_t)lock_shown(P_LEVEL, (int16_t)lvl, &lk);   /* (a step held in STEPS: LEVEL's lock) */
-        if (!lk && (!lvl || t->p[P_MUTE])) {
+        if (!lk && (!lvl || ws_shown(&t->p[P_MUTE]))) {
             str_cpy(val, "MUTE", 12);
             unit = "";
         } else {
             param_format(&TP[P_LEVEL], (int32_t)lvl, val, &unit);
         }
         draw_column(1, "LEVEL", val, unit, WZ_CELL(lk ? CV_HOT : lvl && !trk_silent(t) ? HOT(1u) : CV_DIM, P_LEVEL, 1, lk, -1), (int32_t)lvl * 1000 / 127);
-        param_format(&TP[P_SLEN], t->p[P_SLEN], val, &unit);
-        draw_column(2, "LEN", val, unit, HOT(2u), RATIO(&TP[P_SLEN], t->p[P_SLEN]));
+        param_format(&TP[P_SLEN], ws_shown(&t->p[P_SLEN]), val, &unit);
+        draw_column(2, "LEN", val, unit, HOT(2u), RATIO(&TP[P_SLEN], ws_shown(&t->p[P_SLEN])));
         {                                               /* (a step held in STEPS: PAN's lock) */
             int lp;
-            int16_t pv = lock_shown(P_PAN, t->p[P_PAN], &lp);
+            int16_t pv = lock_shown(P_PAN, ws_shown(&t->p[P_PAN]), &lp);
             param_format(&TP[P_PAN], pv, val, &unit);
             draw_column(3, "PAN", val, unit, WZ_CELL(lp ? CV_HOT : HOT(3u), P_PAN, 3, lp, -1), RATIO(&TP[P_PAN], pv));
         }
@@ -3388,7 +3389,7 @@ static void draw_columns(void)
             continue;
         }
         int lk = 0;
-        int16_t sv = pg->scope == SC_TRACK ? lock_shown(lock_id(c), *vp, &lk) : *vp;   /* (a step held in STEPS: the
+        int16_t sv = pg->scope == SC_TRACK ? lock_shown(lock_id(c), ws_shown(vp), &lk) : ws_shown(vp);   /* (a step held in STEPS: the
                                                                                           * knob's lock there) */
         if (pg->id[c] == G_INFO && pg->scope == SC_GLOBAL) {
             fmt_int(val, (int32_t)(song.cpu_q8 * 100u / 256u));

@@ -248,6 +248,11 @@ static unsigned ws_badge(unsigned c)
 }
 #endif
 static int ws_local_track(unsigned track) { return ws_owned(track, ws_guest_active()); }
+#if WZ_WIFI_SESSION
+typedef struct { step_t steps[NSTEP]; chain_config_t song; uint32_t key; uint8_t k1, held; } we_pass_t;   /* bt_edit.c: a guest's pass */
+static void we_pass_begin(we_pass_t *p);
+static void we_pass_end(we_pass_t *p);
+#endif
 static uint8_t ws_peek;
 /* Only accepted panel turns originate gestures. Clock correction, loads and
  * snapshots can update BPM without implying that a partner turned SELECT. */
@@ -320,6 +325,8 @@ static void page_entered(void)
 /* SCL: KEYS on / off (a key still held: its release still ends its note, seq.c keyboard_block) */
 static void keys_toggle(void)
 {
+    if (ws_guest_refuse("KEYS PLAY ON HOST"))     /* (a session guest: its notes stay quiet) */
+        return;
     ui.keys ^= 1u;
     if (ui.keys)
         ui.env = 0;                                    /* one key role at a time: STEPS off */

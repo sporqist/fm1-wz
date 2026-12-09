@@ -55,6 +55,9 @@ static uint32_t bt_fml_heard;                        /* (the host tests: set by 
 #include "bt_session.c"
 #if FELUCCA_HEADPHONE_AUDIO
 #include "bt_split.c"
+#if WZ_WIFI_SESSION
+#include "bt_edit.c"                                 /* full control on the guest: EDIT / ACK */
+#endif
 #if WZ_HANDOVER
 /* HELLO bits 2..3 carry observed sequencer state in Time Sync. Legacy
  * peers leave them zero. Never treat a transport hint as a command. */
@@ -240,6 +243,16 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         ws_file_rx(p, len);
         return;
     }
+#if WZ_WIFI_SESSION
+    if (len && (p[0] == WE_EDIT || p[0] == WE_ACK)) {
+        /* The answer can fill the only slot: a due clock or shared start first, as for the replica below. */
+        if (p[0] == WE_EDIT && ws.mode == WS_SHARE && bt_fml.role == FML_LEADER &&
+            (bt_fml.announce || bt_fo.len || bt_fml.pong_due || fml_due(fm1_ticks(), bt_fml.next_state)))
+            bt_fml_frame();
+        we_rx(p, len);
+        return;
+    }
+#endif
     if (len && p[0] >= RP_QUERY && p[0] <= RP_LAST) {
         /* A reply can fill the only available ATT slot. Send any due clock
          * or shared start first, even when the guest polls before our frame. */
