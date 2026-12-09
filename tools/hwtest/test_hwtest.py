@@ -816,7 +816,8 @@ class SessionEditorRules(unittest.TestCase):
         self.assertEqual([i for i, n in enumerate(names) if n == "ARP"], list(S.ARP_PAGES))
         self.assertEqual([i for i, n in enumerate(names) if n == "GRIDS"], list(S.GRIDS_PAGES))
 
-    # a fake panel: ARP opens page 38 (and 39 on a second tap) with KEYS on, GRIDS 31 with KEYS off
+    # a fake panel as measured 2026-12-09: ARP from another page lands on GRIDS 1/2 (31); more ARP taps go round the ARP pages
+    # (38, 39) with KEYS on, or the GRIDS pages (31, 32) with KEYS off
     class Panel:
         def __init__(self, keys=False, scl_dead=0):
             self.keys, self.page, self.scl_dead, self.taps = keys, 0, scl_dead, []
@@ -834,7 +835,16 @@ class SessionEditorRules(unittest.TestCase):
                 else:
                     self.keys = not self.keys
             elif key == "ARP":
-                self.page = (39 if self.page == 38 else 38) if self.keys else 31
+                if self.page in (38, 39):
+                    self.page = 39 if self.page == 38 else 38
+                elif self.page == 31 and not self.keys:
+                    self.page = 32
+                elif self.page == 32 and not self.keys:
+                    self.page = 31
+                elif self.page == 31 and self.keys:
+                    self.page = 38
+                else:
+                    self.page = 31
 
         def screen(self):
             return fm1_remote.Screen(screen_text(None).replace("page=0", f"page={self.page}"))
@@ -849,13 +859,14 @@ class SessionEditorRules(unittest.TestCase):
         p = self.Panel(scl_dead=1)                                  # KEYS stays off: ARP opens GRIDS (31), the old failure
         ok, page = S.open_arp_page(p)
         self.assertEqual((ok, page), (True, 38))
-        self.assertEqual(p.taps.count("ARP"), 2)
+        self.assertIn("SCL", p.taps[p.taps.index("ENV") + 2:])         # KEYS toggled once GRIDS 1/2 and 2/2 had both come round
 
     def test_open_arp_page_reports_failure_never_grids_as_arp(self):
         import hwtests_session as S
         p = self.Panel(scl_dead=99)
         ok, page = S.open_arp_page(p)
-        self.assertEqual((ok, page), (False, 31))
+        self.assertFalse(ok)
+        self.assertIn(page, S.GRIDS_PAGES)                          # never reported as the ARP page
 
     class Dumper:
         """models by track, a selection, and SELECT as the editor does it"""

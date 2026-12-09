@@ -28,6 +28,11 @@ from hwtests import (CHORD, WHITE, audio_capture, both, changed, keys_off, keys_
 # the arpeggiator's pages; with KEYS off it opens GRIDS, whose MODE is a global knob (DUMP index 104).
 ARP_PAGES = (38, 39)
 GRIDS_PAGES = (31, 32)
+# FX opens its family's pages in turn: FILTER 1/2 (7: TYPE CUT RESO ENV), FILTER 2/2, FX (DIST CHOR DLY REV), INSERT ...
+# FILTER K1 is TYPE, a list of 5 names (no acceleration, and MOTION cannot lock it): the knob tests use K2, CUT (0..127,
+# DUMP index 56, firmware core.h P_FCUT), a lockable knob with room to move both ways.
+FILTER_PAGE = 7
+CUT_KNOB, P_FCUT, CUT_MAX = "K2", 56, 127
 # models whose notes are pitched, where an arp is audible as a melody (firmware dmodels.c enum: MEMB 21, FM 22, ACID 23,
 # SMPL 14). The arpeggiator itself is a track setting (track_t.arp) that works on every model; only GATE and SLIDE are
 # absent on models without a note length. Its settings are NOT in DUMP (editor.c: "the arp: not in DUMP's knobs").
@@ -61,27 +66,66 @@ def restore_selection(ctx, saved):
                 ctx.info(selection_not_restored=u.role, error=f"{type(e).__name__}: {e}")
 
 
-def open_arp_page(u, tries=3):
-    """the ARP page 1/2 on screen, KEYS on: returns (ok, page). ARP with KEYS off opens GRIDS (page 31): SCL toggles KEYS, then
-    ARP again; ARP on page 2/2 goes round to 1/2."""
+def open_arp_page(u, tries=4):
+    """the ARP page 1/2 on screen, KEYS on: returns (ok, page). Measured on 1.4.0-pre (2026-12-09): ARP from any other page
+    lands on GRIDS 1/2 (31) first; further ARP taps then go round the ARP pages (38, 39) when KEYS is on, or the GRIDS pages
+    (31, 32) when it is off. SCL toggles KEYS. So: tap ARP until page 38; once both GRIDS pages came round, toggle KEYS once."""
     u.home()
     keys_on(u)
     page = None
-    for k in range(tries):
+    seen = set()
+    toggled = False
+    u.arp_trace = []
+    for _ in range(tries * 2):
         u.tap("ARP", expect_change=False)
         time.sleep(0.4)
-        page = u.screen().num("page", -1)
+        sc = u.screen()
+        page = sc.num("page", -1)
+        u.arp_trace.append((page, sc.get("toast"), sc.get("linked")))
         if page == ARP_PAGES[0]:
             return True, page
-        if page == ARP_PAGES[1]:
-            continue                                        # the second page: another tap comes round to the first
-        if page in GRIDS_PAGES and k == 0:
+        seen.add(page)
+        if not toggled and set(GRIDS_PAGES) <= seen:
             u.tap("SCL", expect_change=False)               # KEYS was off after all
+            time.sleep(0.3)
+            toggled = True
+            seen.clear()
     return False, page
 
 
 def new_values(chg):
     return {i: v[1] for i, v in chg.items()}
+
+
+def open_filter_page(u, tries=9):
+    """FILTER 1/2 on screen (FX taps go round the FX family's pages): the page number reached"""
+    page = u.screen().num("page", -1)
+    for _ in range(tries):
+        if page == FILTER_PAGE and not u.screen().num("home", 0):
+            return page
+        u.tap("FX", expect_change=False)
+        time.sleep(0.15)
+        page = u.screen().num("page", -1)
+    return page
+
+
+def knobs(u, t):
+    """the track's resting knobs (DUMP knobs only: the globals hold device settings, e.g. CLOCK is LINK on a guest, so
+    two linked units never have equal globals)"""
+    return u.dump(t)["knobs"]
+
+
+def clicks(u, knob, n):
+    """n detents, one at a time, slower than the acceleration's ACC_GAP (80 ms): exactly n steps, so a turn is undone
+    by the opposite count"""
+    for _ in range(abs(n)):
+        u.turn(knob, 1 if n > 0 else -1)
+        time.sleep(0.09)
+
+
+def away(v, lo=0, hi=CUT_MAX):
+    """+1 or -1: the direction with more room from value v"""
+    return 1 if v - lo < hi - v else -1
 
 
 def read_row(u, route_rows, label):
@@ -119,6 +163,14 @@ def t_fullctl(ctx):
         raise Skip("guest full control needs both units")
     host, guest = ctx.A, ctx.B
     ctx.step("0. before the session: the guest's selected track and baselines (editor commands are refused in a session)")
+    pre = {u.role: (u.screen().linked, u.screen().lead) for u in (host, guest)}
+    if any(v[0] for v in pre.values()):
+        # a session already up (whoever made it): SELECT below is refused in it (rc 6 LEAVE SESSION), so leave it
+        ctx.info(session_found=pre)
+        ctx.sessions = True
+        import fm1_remote
+        for u in (host, guest):
+            fm1_remote.leave_session(u)
     host.home()
     guest.home()
     saved = [(host, host.selected_track()), (guest, guest.selected_track())]
@@ -147,29 +199,40 @@ def _fullctl_session(ctx, host, guest, t):
               limit="SHARED (a unit with settings from before LAYOUT keeps SPLIT 1-4: turn K1 to SHARED once)",
               host=hv, guest=gv)
 
-    def knob(name, actor, other, gesture, undo):
+    def knob(name, actor, other, n):
+        """actor turns FILTER CUT n clicks (away from its nearer end), then back. The first change seen is not the
+        answer (a guest applies its own value at the host's ACK, a value behind while the next is in flight): both
+        units are polled until each has moved and the two agree, and those settled values are compared."""
+        page = open_filter_page(actor)
         ba, bo = vec(actor, t), vec(other, t)
-        gesture()
-        ca, co, sa, so = watch_both(actor, other, t, ba, bo)
-        ok = bool(ca and co) and new_values(ca) == new_values(co)
-        ctx.check(name, ok, limit="the same knobs move to the same values on both units within 4 s",
-                  actor=new_values(ca or {}), other=new_values(co or {}), actor_s=sa, other_s=so)
-        undo()
+        n = abs(n) * away(ba[P_FCUT])
+        clicks(actor, CUT_KNOB, n)
+        t0 = time.time()
+        ca = co = None
+        while time.time() - t0 < 4:
+            ca, co = changed(ba, vec(actor, t)), changed(bo, vec(other, t))
+            if ca and co and new_values(ca) == new_values(co):
+                break
+            time.sleep(0.08)
+        secs = round(time.time() - t0, 2)
+        want = ba[P_FCUT] + n
+        ok = bool(ca and co) and new_values(ca) == new_values(co) == {P_FCUT: want}
+        ctx.check(name, ok, limit=f"CUT (DUMP {P_FCUT}) {ba[P_FCUT]} -> {want} on both units, nothing else, within 4 s",
+                  actor=new_values(ca or {}), other=new_values(co or {}), settle_s=secs, page=page, clicks=n)
+        clicks(actor, CUT_KNOB, -n)
         back, _ = wait_for(lambda: (vec(actor, t) == ba and vec(other, t) == bo) or None, 4)
-        ctx.check(name + ": undone on both", back is not None)
+        ctx.check(name + ": undone on both", back is not None,
+                  actor=new_values(changed(ba, vec(actor, t))), other=new_values(changed(bo, vec(other, t))))
         return ok
 
-    ctx.step("3. FX, stopped: B turns K1 +5")
-    guest.tap("FX", expect_change=False)
-    ctx.guarded("3 FX stopped", lambda: knob("3 FX stopped (B turns, A follows)", guest, host,
-                                             lambda: guest.turn("K1", 5), lambda: guest.turn("K1", -5)))
+    ctx.step("3. FX, stopped: B turns FILTER CUT 5 clicks (FX K1 is TYPE, a 5-name list)")
+    ctx.guarded("3 FX stopped", lambda: knob("3 FX stopped (B turns, A follows)", guest, host, 5))
 
-    ctx.step("4. FX, playing: A plays, B turns K1 -5")
+    ctx.step("4. FX, playing: A plays, B turns FILTER CUT 5 clicks")
     up = start(ctx, host)
     wait_for(seq_is(guest, 1), 30)
     ctx.check("4 both run", up is not None and guest.screen().seq == 1, host_start_s=up)
-    ctx.guarded("4 FX playing", lambda: knob("4 FX playing (B turns, A follows)", guest, host,
-                                             lambda: guest.turn("K1", -5), lambda: guest.turn("K1", 5)))
+    ctx.guarded("4 FX playing", lambda: knob("4 FX playing (B turns, A follows)", guest, host, 5))
     stop(host)
     wait_for(seq_is(guest, 0), 8)
 
@@ -209,26 +272,47 @@ def _fullctl_session(ctx, host, guest, t):
     revert_taps(host, "A3", lambda: sig(host), bh, tries=4)
     wait_for(lambda: sig(guest) == sig(host) or None, 3)
 
-    ctx.step("8. the same knob on both: K1 +4 then -2 at once")
-    host.tap("FX", expect_change=False)
-    guest.tap("FX", expect_change=False)
-    b0 = vec(host, t)
-    both(lambda: (host.turn("K1", 4), host.turn("K1", -2)), lambda: (guest.turn("K1", 4), guest.turn("K1", -2)))
-    eq, secs = wait_for(lambda: vec(host, t) == vec(guest, t) or None, 5)
-    now = vec(host, t)
-    ctx.check("8 both end equal", eq is not None and now != b0, limit="equal on both within 5 s, and moved",
-              changed=new_values(changed(b0, now)), settle_s=secs)
+    ctx.step("8. the same knob on both: FILTER CUT +4 then -2 at once (a fast turn: accelerated)")
+    pages = (open_filter_page(host), open_filter_page(guest))
+    b0 = knobs(host, t)
+    d = away(b0[P_FCUT])
+    both(lambda: (host.turn(CUT_KNOB, 4 * d), host.turn(CUT_KNOB, -2 * d)),
+         lambda: (guest.turn(CUT_KNOB, 4 * d), guest.turn(CUT_KNOB, -2 * d)))
+    # the track's knobs, not DUMP's globals: those hold device settings (CLOCK is LINK on the guest)
+    eq, secs = wait_for(lambda: knobs(host, t) == knobs(guest, t) or None, 5)
+    now, gnow = knobs(host, t), knobs(guest, t)
+    ctx.check("8 both end equal", eq is not None and now[P_FCUT] != b0[P_FCUT],
+              limit=f"the track's knobs equal on both within 5 s, and CUT (DUMP {P_FCUT}) moved",
+              changed=new_values(changed(b0, now)), differ={i: (a, b) for i, (a, b) in enumerate(zip(now, gnow)) if a != b},
+              settle_s=secs, pages=pages)
 
-    ctx.step("9. a parameter lock on B: hold step 3, turn K1")
-    guest.tap("SEQ", expect_change=False)
-    lg0, lh0 = guest.locks(t), host.locks(t)
-    guest.audible_down(WHITE[2])
-    time.sleep(0.3)
-    guest.turn("K1", 3)
-    guest.up(WHITE[2])
-    ok, secs = wait_for(lambda: (guest.locks(t) == host.locks(t) and len(host.locks(t)) > len(lh0)) or None, 5)
-    ctx.check("9 lock on both", ok is not None, limit="equal lock lists, one more than before, within 5 s",
-              before=len(lh0), host=len(host.locks(t)), guest=len(guest.locks(t)), settle_s=secs)
+    ctx.step("9. a parameter lock on B: ENV (STEPS), FILTER page, hold step 3, turn CUT; then cleared (OCT- with it held)")
+    # A lock is a held step + a recordable knob on a page off the SEQ family, in ENV's STEPS mode (firmware ui.c
+    # lock_page). On SEQ a held step's K1 is its PROB (step_edit), which is what this step did before. A guest's ENV
+    # is off after joining (ws_guest_reset): one tap turns STEPS on, one more off.
+    open_filter_page(guest)
+    lh0 = host.locks(t)
+    guest.tap("ENV", expect_change=False)
+    try:
+        cut = vec(guest, t)[P_FCUT]
+        guest.audible_down(WHITE[2])
+        time.sleep(0.3)
+        guest.turn(CUT_KNOB, 3 * away(cut))
+        time.sleep(0.2)
+        guest.up(WHITE[2])
+        ok, secs = wait_for(lambda: (guest.locks(t) == host.locks(t) and len(host.locks(t)) > len(lh0)) or None, 5)
+        ctx.check("9 lock on both", ok is not None, limit="equal lock lists, one more than before, within 5 s",
+                  before=len(lh0), host=len(host.locks(t)), guest=len(guest.locks(t)), settle_s=secs,
+                  new=[e for e in host.locks(t) if e not in lh0])
+        guest.audible_down(WHITE[2])
+        time.sleep(0.3)
+        guest.tap("OCT-", expect_change=False)              # let go before 600 ms: this page's locks of the step
+        guest.up(WHITE[2])
+        ok, secs = wait_for(lambda: (guest.locks(t) == host.locks(t) == lh0) or None, 5)
+        ctx.check("9 lock cleared on both", ok is not None, limit="both lock lists as before within 5 s",
+                  before=len(lh0), host=len(host.locks(t)), guest=len(guest.locks(t)), settle_s=secs)
+    finally:
+        guest.tap("ENV", expect_change=False)               # STEPS off
 
     ctx.step("12. refusal: TOOLS on B")
     guest.tap("SEQ", hold=0.6, expect_change=False)
@@ -262,7 +346,7 @@ def arp_on(ctx, u, t, name):
     that opened (ARP, not GRIDS) and by no DUMP knob having moved (on GRIDS K1 moves a global, DUMP index 104)."""
     ok, page = open_arp_page(u)
     ctx.check(f"{name}: the ARP page opened", ok, limit=f"panel page {ARP_PAGES[0]} (ARP 1/2) with KEYS on; "
-              f"{GRIDS_PAGES[0]} is GRIDS (KEYS off)", page=page, track=t)
+              f"{GRIDS_PAGES[0]} is GRIDS (KEYS off)", page=page, track=t, trace=getattr(u, "arp_trace", None))
     if not ok:
         return False
     base = vec(u, t)
@@ -334,6 +418,18 @@ def t_arp(ctx):
         ctx.info(on_track={"A": host.selected_track(), "B": guest.selected_track()}, track=t)   # reads only from here
         for player, other in ((guest, host), (host, guest)):
             ctx.step(f"{player.role}'s arp on track {t}")
+            if player is guest:
+                # keyboard play belongs to the host in a session: the guest's KEYS is refused with a toast (firmware
+                # behaviour, measured 2026-12-09), so its ARP opens GRIDS. The refusal is what is checked here.
+                player.home()
+                keys_on(player)
+                time.sleep(0.3)
+                toast = player.screen().get("toast")
+                ctx.check(f"session: {player.role} (guest): KEYS refused", toast == "KEYS PLAY ON HOST",
+                          limit="toast KEYS PLAY ON HOST", toast=toast)
+                keys_off(player)
+                player.home()
+                continue
             if not arp_on(ctx, player, t, f"session: {player.role}"):
                 keys_off(player)
                 player.home()

@@ -115,6 +115,7 @@ def add_common(p):
     g.add_argument("--a-mac", help="radio address of unit A (overrides the roles file)")
     g.add_argument("--b-mac", help="radio address of unit B")
     g.add_argument("--fix-route", action="store_true", help="set AUDIO OUTPUT > ROUTE to DIGITAL ONLY if it is not")
+    g.add_argument("--sound-ok", action="store_true", help="the owner wants to hear: leave the route and the headset volume as set (daytime only)")
     g.add_argument("--expect-firmware", help="e.g. 1.4.0; a unit reporting another version fails the compatibility check")
     g.add_argument("--expect-pcount", type=int, help="the knob count INFO must report (differs before and after the arp merge)")
     g.add_argument("--discard-c-edits", action="store_true", help="slot C with unsaved changes: drop them instead of aborting")
@@ -344,7 +345,7 @@ def common_argv(args):
                       ("--audio-devices", args.audio_devices), ("--audio-api", args.audio_api)):
         if val is not None:
             out += [flag, str(val)]
-    for flag, on in (("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
+    for flag, on in (("--sound-ok", args.sound_ok), ("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
         if on:
             out.append(flag)
     out += ["--runs", str(args.runs), "--minutes", str(args.minutes), "--interval", str(args.interval),
@@ -396,6 +397,7 @@ def cmd_overnight(args):
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    silence.SOUND_OK = bool(getattr(args, "sound_ok", False))
     if args.dry_run:
         return dry_run(args)
     if args.cmd == "discover":

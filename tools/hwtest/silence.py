@@ -20,6 +20,7 @@ import re
 import time
 
 ROUTE_OK = "DIGITAL ONLY"
+SOUND_OK = False                                          # --sound-ok: the owner wants to hear; route and volume are left as set
 VOL_WAIT_S = 4.0                                          # how long to wait for the headset to report the lowered volume
 VOL_RE = re.compile(r"^(\d+)\s*/\s*127$")
 
@@ -111,6 +112,16 @@ def ensure_silent(u, fix=False, log=lambda m: None):
     s = u.nav(["AUDIO OUTPUT"])
     s = u.settle(timeout=3)
     rv = route_verdict(s)
+    if SOUND_OK:                                              # nothing is changed: playback was stopped, that is all
+        u.home()
+        rec["route"] = rv
+        rec["sound_ok"] = True
+        d = u.diag()
+        u.last_now = d["now"]
+        u.silent_ok = True
+        rec["uptime_ms"] = d["now"]
+        log(f"{u.name}: sound allowed (--sound-ok): route {rv['route']}, headset volume left as set")
+        return rec
     if not rv["ok"] and fix:
         log(f"{u.name}: route is {rv['route']!r}; --fix-route sets DIGITAL ONLY")
         rv = set_route_digital(u)
