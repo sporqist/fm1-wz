@@ -86,7 +86,9 @@ static struct {
     uint8_t msg_t;                                  /* frames the page's message stays in the head */
     const char *msg;
     uint32_t add_t0;                                /* the ADD list's scan start (BT_ADD_MS: then it stays) */
+#if BT_DEVICES
     ble_ui_dev_t adev[BT_SHOW];                     /* the ADD list as drawn: a pick takes these */
+#endif
     uint32_t sig;
     uint8_t drawn_cursor, drawn_keys;
 } btp;
@@ -225,6 +227,7 @@ static void bt_state_text(char *o)                  /* the state line (40 B; 29 
 /* the ADD list: the BLE unit's scan list without the saved devices, BLE-MIDI devices first, each part by signal, the
  * first BT_SHOW; the cursor kept on the device it was on (the list re-sorts as signals change); after BT_ADD_MS it
  * stays as it is */
+#if BT_DEVICES
 static int bt_saved(const uint8_t a[6])
 {
     bt_dev_t d;
@@ -261,6 +264,7 @@ static void bt_add_list(void)
     if (btp.asel >= btp.an)
         btp.asel = btp.an ? (uint8_t)(btp.an - 1u) : 0u;
 }
+#endif
 static void bt_add_close(void) { btp.add = 0; }
 
 /* BLUETOOTH ON: links wanted, the role handed over, the stack started if it is not (the user's trigger: the only
@@ -601,6 +605,7 @@ static void bt_page_input(uint32_t pressed)
             bt_add_close();
         } else if (ok && !btp.an) {
             btp.add_t0 = fm1_ms;                    /* (nothing found: OCT+ scans again) */
+#if BT_DEVICES
         } else if (ok && btp.asel < btp.an) {
             const ble_ui_dev_t *a = &btp.adev[btp.asel];
             bt_dev_t d;
@@ -612,6 +617,7 @@ static void bt_page_input(uint32_t pressed)
             bt_devs_add(&d);                        /* (first of its kind: bt_devs_frame connects it) */
             bt_add_close();
             btp.sel = BT_SET_ROWS;                  /* on its line */
+#endif
         }
         return;
     }
@@ -932,8 +938,10 @@ static void bt_page_draw(void)
     bt_set_t set;
     bt_dev_t d;
     int scan_ok;
-    if (BT_DEVICES && btp.add)
+#if BT_DEVICES
+    if (btp.add)
         bt_add_list();
+#endif
     bt_set_get(&set);
     n = BT_DEVICES && !set.role ? bt_devs_n() : 0u;
     rows = bt_page_rows();
@@ -1007,12 +1015,14 @@ static void bt_page_draw(void)
 #endif
 #endif
     h = bt_hash(h, bt_st.r.dev, sizeof bt_st.r.dev);
+#if BT_DEVICES
     for (i = 0; btp.add && i < btp.an; i++) {
         const ble_ui_dev_t *a = &btp.adev[i];
         h = bt_hash(h, a->addr, sizeof a->addr);
         h = bt_hash(h, a->name, str_len(a->name) + 1);
         h = (h ^ a->midi ^ ((uint32_t)(uint8_t)a->rssi << 8)) * 16777619u;
     }
+#endif
     if (btp.add && !btp.an)
         h ^= (fm1_ms - btp.add_t0 >= BT_ADD_MS);
     {
@@ -1077,7 +1087,8 @@ static void bt_page_draw(void)
             cv_wz_initials(202, 8, multicolour ? accents->secondary : C_INK);
         cv_hdot(1, 238, 36, C_INK);
 #endif
-        if (BT_DEVICES && btp.add) {                /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
+#if BT_DEVICES
+        if (btp.add) {                              /* the ADD list over the rows: a device a line, BLE-MIDI tagged */
             if (!btp.an)
                 cv_wz_background(130, 89);
             for (i = btp.atop; i < btp.an && i < btp.atop + BT_VIS; i++) {
@@ -1093,7 +1104,9 @@ static void bt_page_draw(void)
             if (!btp.an)
                 md_ink(14, BT_Y0 + 2 * BT_DY, fm1_ms - btp.add_t0 < BT_ADD_MS ? "LOOKING FOR DEVICES..." :
                         "OCT+: SCAN AGAIN");
-        } else {
+        } else
+#endif
+        {
             for (i = btp.top; i < rows && i < btp.top + BT_VIS; i++) {
                 int32_t y = BT_Y0 + (int32_t)(i - btp.top) * BT_DY;
                 int sel = i == btp.sel;

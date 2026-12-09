@@ -117,13 +117,24 @@ int core_headphone_last(uint8_t addr[6], int save)
     return phone_db.has_last;
 }
 #endif
+#if !FELUCCA_HEADPHONE_AUDIO                 /* (ble.c, ble_central.c call these only without it) */
 void core_ble_midi_in(uint32_t pkt) { bt_midi_in(pkt); }
+#endif
 void core_fml_rx(const uint8_t *p, uint32_t len, uint32_t t) { bt_fml_rx(p, len, t); }
 #if BLE_CONSOLE
-uint32_t core_ble_in_drops(void) { return bt_in.drops; }
+uint32_t core_ble_in_drops(void)
+{
+#if FELUCCA_HEADPHONE_AUDIO
+    return 0;
+#else
+    return bt_in.drops;
 #endif
+}
+#endif
+#if !FELUCCA_HEADPHONE_AUDIO
 void core_ble_link(int up)
 {
     bt_link(up);                                /* first: smc_link's frame needs the mode */
     smc_link(up);                               /* (BT CONNECTED / BT LOST) */
 }
+#endif
