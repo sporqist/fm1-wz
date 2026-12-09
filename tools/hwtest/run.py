@@ -58,7 +58,7 @@ SPECS = [
           "  leave any session, HOST on one, JOIN on the other, pick the host by name, compare the six digits, approve",
           "  wait for linked=1 on both and fml=1 on the guest; record the times and the digits"], hwtests.t_pair),
     Spec("transport", "PLAY and STOP from both units", "PLAY/STOP works alone and across a session",
-         lambda a: 4.0, "1", False, False,
+         lambda a: 6.0, "1", False, False,
          ["silence guard", "each unit alone, 3 times: PLAY, still running after 2 s, PLAY (stop); times measured",
           "A hosts, B joins: PLAY on A; B follows within 30 s; STOP on A stops both",
           "PLAY on B (the guest): both units end in agreement; STOP on B if it started",
