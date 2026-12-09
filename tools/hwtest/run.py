@@ -11,6 +11,7 @@
   python tools/hwtest/run.py sync [--sync-seconds 60] both units' USB audio against each other
   python tools/hwtest/run.py soak [--minutes 15]      a session left running, both units sampled every 5 s
   python tools/hwtest/run.py phones [--seconds 300]   the headphone stream at volume 0 (needs a saved headset)
+  python tools/hwtest/run.py soak-vec [--phase-minutes 60]   CPU exceptions per hour: idle, backup loop, linked, linked + loop (reads only)
   python tools/hwtest/run.py overnight [--rounds 1]   all of them in turn, each in its own process
   python tools/hwtest/run.py stop                     stop every unit that answers, keys up (no roles needed; stops ANYTHING playing)
   python tools/hwtest/run.py seed-c --scratch-slot X --from A   copy a project into an EMPTY scratch slot (never overwrites)
@@ -42,6 +43,7 @@ import silence  # noqa: E402
 import slotc  # noqa: E402
 import hwtests  # noqa: E402
 import hwtests_session  # noqa: E402
+import soak_vec  # noqa: E402
 import units as U  # noqa: E402
 
 Spec = namedtuple("Spec", "name summary proves minutes needs buds edits steps fn")
@@ -107,6 +109,18 @@ SPECS = [
           "silence guard again (now the headset is live: volume to 0/127, read back)", "PLAY, log the phones section every second",
           "counters: drops, full, dma_late, splices; stream active >= 90 % of samples", "stop; next unit"], hwtests.t_phones),
 ]
+SPECS.append(Spec("soak-vec", "CPU exceptions per hour, four loads", "how often the vector fault happens idle, under the backup loop, "
+                  "linked, and linked with the loop (docs/experiments/vecfault.md)", soak_vec.minutes, "2", False, False,
+                  ["phases (--phases) idle, backup, linked, linked-backup, --phase-minutes each, both units at once; a sample "
+                   "(screen + diagnostics) of each unit every --interval s",
+                   "before each unlinked phase: the hands-off gate again (read only)",
+                   "backup phases: BACKUP_LIST then one BACKUP_GET (CRC-32 checked) per unit in turn, all the time (reads only)",
+                   "linked phases: A hosts, B joins (this run's session); nothing is played",
+                   "a restart: logged with its symbolized record (fm1_crash, with the vector-fault record); units found again, "
+                   "silence guard again, the session again in a linked phase",
+                   "a phase ends early at --max-crashes (3); a unit found playing or streaming to a headset ends the run",
+                   "end: the four slots' CRC-32s as before; exceptions per hour per phase and unit with the 95 % upper bound"],
+                  soak_vec.t_soak_vec))
 BY_NAME = {s.name: s for s in SPECS}
 OVERNIGHT = ["preflight", "pair", "transport", "fullctl", "arp", "sync", "soak"]
 
@@ -139,6 +153,10 @@ def add_common(p):
     a.add_argument("--minutes", type=float, default=15.0, help="soak length")
     a.add_argument("--interval", type=float, default=5.0, help="soak sampling interval, s")
     a.add_argument("--seconds", type=int, default=300, help="phones: streaming time per unit")
+    a.add_argument("--phases", default=None, help="soak-vec: comma list of idle,backup,linked,linked-backup (default all four, "
+                   "unlinked ones first)")
+    a.add_argument("--phase-minutes", type=float, default=60.0, dest="phase_minutes", help="soak-vec: minutes per phase")
+    a.add_argument("--max-crashes", type=int, default=3, dest="max_crashes", help="soak-vec: end a phase at this many restarts")
     a.add_argument("--sync-seconds", type=int, default=60, dest="sync_seconds")
     a.add_argument("--no-audio", action="store_false", dest="audio", help="arp: no USB audio capture")
     a.add_argument("--audio-devices", help="capture device indices I,J (default: the FM-1 inputs found)")

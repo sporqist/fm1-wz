@@ -42,7 +42,7 @@ last SFC-off window (µs, TIMER4) and since the last erase/program (ms); Wi-Fi r
 attach count, last index and time; CACHE_CON, SFC_CON, AXI invalid-access ids, write-limit error counts and id; ICFG word 7.
 The record (96 bytes) is kept over the reboot in the pool region's last 128 bytes (0x01C73F80, above `_pool_end`; .noinit is
 full and app.ld is frozen), with a magic, the exception count it belongs to and a checksum. The reply's 'V' section carries it
-and the live comparison (`tools/linkdiag.py` VFIELDS, `tools/fm1_crash.py` prints it). Costs 784 B of pool (560 B shadow and state)
+and the live comparison (`tools/linkdiag.py` VFIELDS, `tools/fm1_crash.py` prints it). Costs 784 B of pool (560 B shadow and state,
 the rest the longer reply; 592 B stay spare, so the diag package is built with `WZ_POOL_RESERVE=256`. App flash +1212 B (3732 B spare), .data+.bss unchanged.
 
 ## Soak

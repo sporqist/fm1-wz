@@ -126,6 +126,7 @@ refuse unless the guard passed for that unit and its uptime has not gone backwar
 | `sync` | in a session both units' USB audio onsets match, median offset, jitter and drift within limits over `--sync-seconds` (60) | 4 min | 2 units, slot C, audio capture |
 | `soak` | `--minutes` (15) of a running session: no restart (uptime, boots, crash count), no link drop, host playing >= 99 %, guest >= 95 %; counter deltas logged | 16 min | 2 units |
 | `phones` | `--seconds` (300) of the headphone stream at volume 0 per unit: streaming >= 90 % of samples, no drops, full queues, late DMA or splices | 13 min for two | a saved headset, buds on and in range |
+| `soak-vec` | CPU exceptions per hour on both units in four phases: idle, the BACKUP_LIST/GET loop, linked idle, linked with the loop; a phase stops at `--max-crashes` (3); each restart logged with its symbolized record and the vector-fault record ([`vecfault.md`](experiments/vecfault.md)); reads only, nothing played | 4 x (`--phase-minutes` + 2) | 2 units, a vecfault-diag build |
 | `overnight` | all of the above except `phones` (`--with-phones`), each in its own process, `stop` between them, `--rounds`; `overnight-summary.json` | 45 min a round | 2 units |
 
 Limits for `sync` and `arp` are my choices, not owner numbers: `--max-offset-ms 40`, `--max-jitter-ms 10`, `--max-drift-ppm 100`
