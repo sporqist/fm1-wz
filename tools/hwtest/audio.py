@@ -95,8 +95,33 @@ def regularity(times):
 
 
 def energy(samples):
-    """mean |x| of an int16 array: what identify_devices compares"""
+    """mean |x| of an int16 array (DC included: a constant offset counts as energy; level() is what identify_devices uses)"""
     return sum(abs(x) for x in samples) / max(1, len(samples))
+
+
+def level(samples, ch=2, sr=DEFAULT_SR, win_ms=50.0):
+    """the signal in an interleaved int16 buffer with the DC offset taken out (per channel, over the buffer): the DC
+    offset itself, the RMS, and the RMS of the loudest win_ms window (a note of a few tens of ms still shows, a long
+    buffer does not dilute it). The largest over the channels. A capture device that is silent but carries a constant
+    offset or a dither of one LSB has dc != 0 and rms near 0: it is not a signal."""
+    best = {"dc": 0.0, "rms": 0.0, "peak_rms": 0.0, "n": 0}
+    for c in range(max(1, ch)):
+        x = samples[c::ch]
+        n = len(x)
+        if not n:
+            continue
+        dc = sum(x) / n
+        w = max(1, int(sr * win_ms / 1000))
+        rms = (sum((v - dc) ** 2 for v in x) / n) ** 0.5
+        peak = 0.0
+        for i in range(0, n, w):
+            seg = x[i:i + w]
+            if len(seg) < max(1, w // 2) and i:
+                break
+            peak = max(peak, (sum((v - dc) ** 2 for v in seg) / len(seg)) ** 0.5)
+        if peak > best["peak_rms"] or not best["n"]:
+            best = {"dc": round(dc, 3), "rms": round(rms, 3), "peak_rms": round(peak, 3), "n": n}
+    return best
 
 
 # ---- capture
@@ -112,16 +137,24 @@ def _sd():
         raise AudioUnavailable(f"audio capture needs the `sounddevice` package (pip install sounddevice): {e}")
 
 
-def find_devices(match="fm-1"):
-    """[(index, name, hostapi, channels)] of input devices whose name contains match, one host API only (the first that has
-    any) so a device is not listed once per API"""
+def find_devices(match="fm-1", api=None):
+    """[(index, name, hostapi, channels)] of input devices whose name contains match, from one host API only so a device
+    is not listed once per API. api: a (part of a) host API name to use (WASAPI, WDM-KS, MME); None takes the API with
+    the most devices (the first listed on a tie: MME on Windows, where the devices are "Line (WZ FM-1)")."""
     sd = _sd()
     apis = sd.query_hostapis()
     found = {}
     for i, d in enumerate(sd.query_devices()):
         if d["max_input_channels"] > 0 and match in d["name"].lower():
             found.setdefault(d["hostapi"], []).append((i, d["name"], apis[d["hostapi"]]["name"], d["max_input_channels"]))
-    return next(iter(sorted(found.values(), key=lambda v: -len(v))), []) if found else []
+    if not found:
+        return []
+    if api:
+        for v in found.values():
+            if api.lower() in v[0][2].lower():
+                return v
+        return []
+    return next(iter(sorted(found.values(), key=lambda v: -len(v))))
 
 
 class Capture:
@@ -135,6 +168,16 @@ class Capture:
         self.streams = []
         self.ch = {i: min(2, self.sd.query_devices(i)["max_input_channels"]) for i in self.indices}
 
+    def _extra(self, i):
+        """WASAPI shared mode only opens at the device's mix format: let PortAudio convert to ours"""
+        try:
+            api = self.sd.query_hostapis()[self.sd.query_devices(i)["hostapi"]]["name"]
+            if "WASAPI" in api and hasattr(self.sd, "WasapiSettings"):
+                return self.sd.WasapiSettings(auto_convert=True)
+        except Exception:
+            pass
+        return None
+
     def _cb(self, i):
         def cb(indata, frames, tinfo, status):
             self.t_first.setdefault(i, time.perf_counter())
@@ -144,7 +187,7 @@ class Capture:
     def start(self):
         for i in self.indices:
             s = self.sd.RawInputStream(device=i, samplerate=self.sr, channels=self.ch[i], dtype="int16",
-                                       callback=self._cb(i))
+                                       callback=self._cb(i), extra_settings=self._extra(i))
             s.start()
             self.streams.append(s)
 
@@ -178,18 +221,38 @@ class Capture:
         return [base + o for o in onsets(envelope(self.buf[i][a:b], self.sr, ch), **kw)]
 
 
-def identify_devices(capture, drive_a, quiet_s=0.6, drive_s=1.2):
-    """which capture device is unit A's: unit A is driven (drive_a() sounds a note on A only, returns after releasing it)
-    while all devices record; the device with the clearly largest energy is A's. {'A': index, 'B': index, 'energy': {...}}
-    or raises ValueError when no device stands out (the two are then not told apart and the audio checks are skipped)."""
+def identify_devices(capture, drive_a, quiet_s=0.8, drive_s=1.2, min_level=20.0, min_ratio=5.0, min_gain=3.0):
+    """which capture device is unit A's. All devices record quiet_s of silence (the baseline), then drive_a() sounds
+    A alone (it returns after the sound; the window runs to drive_s after it was called). Each device is judged on the
+    loudest 50 ms of the driven window with the DC offset removed (level()), minus its own silent baseline: a constant
+    offset or noise floor that is the same on both devices cancels. The device that rose by at least min_level (int16
+    units, RMS), at least min_gain times its baseline and min_ratio times more than the other is A's.
+    Returns {'A': index, 'B': index, 'energy': {index: rise}, 'detail': {index: {...}}} or raises ValueError (the audio
+    checks are then skipped) with the baseline and driven levels of every device in the message."""
+    m_q0 = capture.mark()
     time.sleep(quiet_s)
     m0 = capture.mark()
     drive_a()
-    time.sleep(drive_s - 0.2)
+    time.sleep(max(0.0, drive_s - 0.2))
     m1 = capture.mark()
-    en = {i: energy(capture.segment(i, m0[i], m1[i])) for i in capture.indices}
-    rank = sorted(en.items(), key=lambda kv: -kv[1])
-    if len(rank) < 2 or rank[0][1] < 20 or rank[0][1] < 5 * max(rank[1][1], 1):
-        raise ValueError(f"no capture device stands out when unit A sounds: energies {en}")
-    other = [i for i in capture.indices if i != rank[0][0]]
-    return {"A": rank[0][0], "B": other[0], "energy": en}
+    chs = getattr(capture, "ch", {})
+    sr = getattr(capture, "sr", DEFAULT_SR)
+    detail, rise = {}, {}
+    for i in capture.indices:
+        c = chs.get(i, 2)
+        q = level(capture.segment(i, m_q0[i], m0[i]), c, sr)
+        d = level(capture.segment(i, m0[i], m1[i]), c, sr)
+        floor = max(q["peak_rms"], 1.0)
+        detail[i] = {"quiet": q, "driven": d, "gain": round(d["peak_rms"] / floor, 2)}
+        rise[i] = round(d["peak_rms"] - q["peak_rms"], 3)
+    rank = sorted(rise.items(), key=lambda kv: -kv[1])
+    top = rank[0][0] if rank else None
+    ok = (len(rank) >= 2 and rank[0][1] >= min_level and detail[top]["gain"] >= min_gain
+          and rank[0][1] >= min_ratio * max(rank[1][1], 1.0))
+    if not ok:
+        both = len(rank) >= 2 and rank[1][1] >= min_level
+        why = ("both devices rose by a similar amount: one mixed or duplicated stream? try --audio-api WASAPI" if both else
+               "neither device carries a signal above its silent baseline: nothing sounded on USB audio "
+               "(unit streaming? headset volume?), or the wrong devices")
+        raise ValueError(f"no capture device stands out when unit A sounds ({why}); rise {rise}, detail {detail}")
+    return {"A": top, "B": [i for i in capture.indices if i != top][0], "energy": rise, "detail": detail}

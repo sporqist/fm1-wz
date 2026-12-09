@@ -6,7 +6,14 @@ How a result is read back. The remote panel only sends text for list pages; knob
 the editor protocol on the same USB port (DUMP, STEPS_GET, LOCKS_GET), on both units, and compared with each other and
 with their own baseline. A change is judged by what moved (indices and new values), not by absolute values, so a guest
 whose editor shows another base project does not fail a test that is about propagation. All of these run on slot C
-(slotc.py), which is restored afterwards."""
+(slotc.py), which is restored afterwards.
+
+The editor protocol in a session (editor.c ed_handle). A GUEST (ws.mode WS_EDIT) refuses every editor WRITE with rc 6 BUSY
+"LEAVE SESSION": SET, SELECT (even SELECT with no argument, the query), PRESET_LOAD, STEPS_SET, LOCK_EDIT, CUE, SAVE,
+RESTORE and the sample commands. A HOST (WS_SHARE) refuses only RESTORE and the sample commands. The READ commands (INFO,
+DUMP, STEPS_GET, LOCKS_GET, BACKUP_*) work on both. So: the selected track is read with DUMP (its reply names the
+track), never with SELECT; every SELECT is sent before the session starts (the host's may also be sent in it) and the
+original selection is put back after the session is left; during a session only reads and panel gestures are used."""
 import threading
 import time
 
@@ -15,6 +22,62 @@ import edproto
 from harness import Abort, Skip, wait_for
 from hwtests import (CHORD, WHITE, audio_capture, both, changed, keys_off, keys_on, link, seq_is, start, stop, vec,
                    watch_both)
+
+
+# page ids of the panel (pages.c PAGES, counted from 0; test_hwtest.py checks these against the table). With KEYS on, ARP opens
+# the arpeggiator's pages; with KEYS off it opens GRIDS, whose MODE is a global knob (DUMP index 104).
+ARP_PAGES = (38, 39)
+GRIDS_PAGES = (31, 32)
+# models whose notes are pitched, where an arp is audible as a melody (firmware dmodels.c enum: MEMB 21, FM 22, ACID 23,
+# SMPL 14). The arpeggiator itself is a track setting (track_t.arp) that works on every model; only GATE and SLIDE are
+# absent on models without a note length. Its settings are NOT in DUMP (editor.c: "the arp: not in DUMP's knobs").
+PITCHED_MODELS = (23, 22, 21, 14)
+
+
+def pick_arp_track(u):
+    """the track to arpeggiate on: the first with a pitched model (ACID, FM, MEMB, SMPL), else the selected one. Returns
+    (track, original selection, models). Selects it (editor SELECT: only when the unit is not a guest in a session)."""
+    orig = u.selected_track()
+    models = {k: u.dump(k)["model"] for k in range(8)}
+    t = next((k for m in PITCHED_MODELS for k in range(8) if models[k] == m), orig)
+    if t != orig:
+        u.ed(edproto.SELECT, bytes([t]))
+    return t, orig, models
+
+
+def restore_selection(ctx, saved):
+    """put the selections back; a unit still in a session (a guest refuses SELECT) leaves it first. Never raises."""
+    for u, orig in saved:
+        try:
+            if u.selected_track() != orig:
+                u.ed(edproto.SELECT, bytes([orig]))
+        except Exception:
+            try:
+                import fm1_remote
+                fm1_remote.leave_session(u)
+                u.home()
+                u.ed(edproto.SELECT, bytes([orig]))
+            except Exception as e:
+                ctx.info(selection_not_restored=u.role, error=f"{type(e).__name__}: {e}")
+
+
+def open_arp_page(u, tries=3):
+    """the ARP page 1/2 on screen, KEYS on: returns (ok, page). ARP with KEYS off opens GRIDS (page 31): SCL toggles KEYS, then
+    ARP again; ARP on page 2/2 goes round to 1/2."""
+    u.home()
+    keys_on(u)
+    page = None
+    for k in range(tries):
+        u.tap("ARP", expect_change=False)
+        time.sleep(0.4)
+        page = u.screen().num("page", -1)
+        if page == ARP_PAGES[0]:
+            return True, page
+        if page == ARP_PAGES[1]:
+            continue                                        # the second page: another tap comes round to the first
+        if page in GRIDS_PAGES and k == 0:
+            u.tap("SCL", expect_change=False)               # KEYS was off after all
+    return False, page
 
 
 def new_values(chg):
@@ -55,15 +118,29 @@ def t_fullctl(ctx):
     if not (ctx.A and ctx.B):
         raise Skip("guest full control needs both units")
     host, guest = ctx.A, ctx.B
-    ctx.step("1. pair: A hosts, B joins")
-    if not link(ctx, host, guest, "fullctl"):
-        raise Abort("no link; the rest of the checklist needs one")
+    ctx.step("0. before the session: the guest's selected track and baselines (editor commands are refused in a session)")
     host.home()
     guest.home()
-    t = guest.selected_track()
+    saved = [(host, host.selected_track()), (guest, guest.selected_track())]
+    t = saved[1][1]
     host.ed(edproto.SELECT, bytes([t]))                    # both panels on one track, so one knob is one knob
-    ctx.info(track=t, host_state=host.state(), guest_state=guest.state())
+    ctx.info(track=t, host_was_on=saved[0][1], host_state=host.state(), guest_state=guest.state())
+    try:
+        ctx.step("1. pair: A hosts, B joins")
+        if not link(ctx, host, guest, "fullctl"):
+            raise Abort("no link; the rest of the checklist needs one")
+        host.home()
+        guest.home()
+        # only reads from here (DUMP, STEPS_GET, LOCKS_GET, INFO): the guest's SELECT is refused
+        ctx.check("1 both panels still on the track", guest.selected_track() == t and host.selected_track() == t,
+                  limit="the joined guest and the host select the track chosen before the session",
+                  guest=guest.selected_track(), host=host.selected_track(), track=t)
+        _fullctl_session(ctx, host, guest, t)
+    finally:
+        restore_selection(ctx, saved)
 
+
+def _fullctl_session(ctx, host, guest, t):
     ctx.step("2. layout")
     hv, gv = read_row(host, ["SESSION"], "LAYOUT"), read_row(guest, ["SESSION"], "LAYOUT")
     ctx.check("2 layout is SHARED on the host", hv == "SHARED",
@@ -173,25 +250,6 @@ def t_fullctl(ctx):
 
 
 # ---- arpeggiator
-def arp_mode_on(ctx, u, t, name):
-    """KEYS on, ARP page, K1 +1 (MODE OFF -> UP); the knob that moved, from DUMP"""
-    keys_on(u)
-    u.tap("ARP", expect_change=False)
-    b = vec(u, t)
-    u.turn("K1", 1)
-    time.sleep(0.5)
-    chg = changed(b, vec(u, t))
-    ctx.check(f"{name}: MODE knob moved by one", len(chg) == 1 and list(chg.values())[0][1] - list(chg.values())[0][0] == 1,
-              limit="exactly one knob, +1", moved=chg)
-    return b, chg
-
-
-def arp_mode_off(ctx, u, t, base, name):
-    u.turn("K1", -1)
-    ok, _ = wait_for(lambda: vec(u, t) == base or None, 3)
-    ctx.check(f"{name}: MODE back to OFF", ok is not None)
-
-
 def chord(u, secs):
     for k in CHORD:
         u.audible_down(k)
@@ -199,17 +257,43 @@ def chord(u, secs):
     u.allup()
 
 
+def arp_on(ctx, u, t, name):
+    """ARP page 1/2 with KEYS on, K1 +1 (MODE OFF -> UP). The arp's settings are not in DUMP, so this is judged by the page
+    that opened (ARP, not GRIDS) and by no DUMP knob having moved (on GRIDS K1 moves a global, DUMP index 104)."""
+    ok, page = open_arp_page(u)
+    ctx.check(f"{name}: the ARP page opened", ok, limit=f"panel page {ARP_PAGES[0]} (ARP 1/2) with KEYS on; "
+              f"{GRIDS_PAGES[0]} is GRIDS (KEYS off)", page=page, track=t)
+    if not ok:
+        return False
+    base = vec(u, t)
+    u.turn("K1", 1)
+    time.sleep(0.5)
+    chg = changed(base, vec(u, t))
+    ctx.check(f"{name}: K1 changed the arp, not a DUMP knob", not chg, limit="no DUMP knob moves (MODE is not in DUMP)",
+              moved=chg, page=u.screen().num("page", -1))
+    return True
+
+
 def t_arp(ctx):
     cap = audio_capture(ctx, want=len(ctx.units)) if ctx.args.audio else None
     dev = {}
+    saved = []
     try:
+        ctx.step("before any session: an arp track on each unit (a pitched model if there is one)")
+        tracks = {}
+        for u in ctx.units:
+            u.home()
+            t, orig, models = pick_arp_track(u)
+            saved.append((u, orig))
+            tracks[u.role] = t
+            ctx.info(unit=u.role, arp_track=t, was_on=orig, models=models)
         if cap and len(cap.indices) == 1:
             dev = {ctx.units[0].role: cap.indices[0]}
         elif cap:
             first = ctx.units[0]
             keys_on(first)
             try:
-                m = audio.identify_devices(cap, lambda: (first.audible_down("C4"), time.sleep(1.0), first.allup()))
+                m = audio.identify_devices(cap, lambda: chord(first, 1.5), drive_s=2.0)
                 dev = {first.role: m["A"], ctx.units[1].role: m["B"]}
                 ctx.info(audio_devices=dev, energy=m["energy"])
             except ValueError as e:
@@ -217,10 +301,13 @@ def t_arp(ctx):
                 cap = None
             keys_off(first)
         for u in ctx.units:
-            ctx.step(f"{u.role}: the arpeggiator on its own")
+            ctx.step(f"{u.role}: the arpeggiator on its own, track {tracks[u.role]}")
             u.home()
-            t = u.selected_track()
-            base, chg = arp_mode_on(ctx, u, t, u.role)
+            t = tracks[u.role]
+            if not arp_on(ctx, u, t, u.role):
+                keys_off(u)
+                u.home()
+                continue
             if cap and u.role in dev:
                 t0 = cap.clock_ms()
                 chord(u, 4.0)
@@ -230,28 +317,27 @@ def t_arp(ctx):
                           limit="at least 6 onsets in 4 s, interval variation (cv) <= 0.2", **reg)
             else:
                 chord(u, 1.0)
-            arp_mode_off(ctx, u, t, base, u.role)
+            u.turn("K1", -1)                               # MODE back to OFF
             keys_off(u)
             u.home()
         if not (ctx.A and ctx.B):
             return
         host, guest = ctx.A, ctx.B
-        ctx.step("in a session: A hosts, B joins")
+        t = tracks[host.role]
+        ctx.step(f"in a session: both on track {t} first (SELECT is refused on a guest in a session), then A hosts, B joins")
+        host.ed(edproto.SELECT, bytes([t]))
+        guest.ed(edproto.SELECT, bytes([t]))
         if not link(ctx, host, guest, "arp"):
             raise Abort("no link")
         for u in (host, guest):
             u.home()
+        ctx.info(on_track={"A": host.selected_track(), "B": guest.selected_track()}, track=t)   # reads only from here
         for player, other in ((guest, host), (host, guest)):
-            t = player.selected_track()
             ctx.step(f"{player.role}'s arp on track {t}")
-            ba, bo = vec(player, t), vec(other, t)
-            keys_on(player)
-            player.tap("ARP", expect_change=False)
-            player.turn("K1", 1)
-            ca, co, sa, so = watch_both(player, other, t, ba, bo)
-            ctx.check(f"session: {player.role}'s MODE reaches {other.role}", bool(ca and co) and new_values(ca) == new_values(co),
-                      limit="same knob, same value on both within 4 s", player=new_values(ca or {}), other=new_values(co or {}),
-                      player_s=sa, other_s=so)
+            if not arp_on(ctx, player, t, f"session: {player.role}"):
+                keys_off(player)
+                player.home()
+                continue
             if cap and len(dev) == 2:
                 t0 = cap.clock_ms()
                 chord(player, 4.0)
@@ -267,11 +353,11 @@ def t_arp(ctx):
             else:
                 chord(player, 1.0)
             player.turn("K1", -1)
-            ok, _ = wait_for(lambda: (vec(player, t) == ba and vec(other, t) == bo) or None, 4)
-            ctx.check(f"session: {player.role}'s MODE back to OFF on both", ok is not None)
             keys_off(player)
             player.home()
-        ctx.info(not_automated={"arp pattern pitch and accent": "onset times only; pitches are not analysed",
+        ctx.info(not_automated={"arp MODE value": "the arp's settings are not in DUMP and the ARP page is not a list page; "
+                                "judged by the page opened and, with USB audio, by the onsets",
+                                "arp pattern pitch and accent": "onset times only; pitches are not analysed",
                                 "LATCH, ACCNT, SLIDE, RATE": "settings travel as the same knob mechanism; not each exercised",
                                 "lost chord repaired by the refresh": "needs a lossy link (the simulated test covers it)"})
     finally:
@@ -283,6 +369,7 @@ def t_arp(ctx):
                 keys_off(u)
             except Exception:
                 pass
+        restore_selection(ctx, saved)
 
 
 # ---- sync
@@ -315,12 +402,16 @@ def t_sync(ctx):
         trk, made = ensure_pattern(ctx, host, host.selected_track())
         ctx.info(pattern_track=trk, steps_added=made)
         if cap:
-            ctx.step("which capture device is which: A alone plays 1.5 s")
-            start(ctx, host)
+            ctx.step("which capture device is which: 0.8 s of silence, then A alone plays 3 s")
+            host.home()
             try:
-                m = audio.identify_devices(cap, lambda: time.sleep(1.5), quiet_s=0.0, drive_s=1.6)
+                def drive():
+                    up = start(ctx, host)                    # (the transport starts here, after the silent baseline)
+                    ctx.info(identify_start_s=up)
+                    time.sleep(3.0)
+                m = audio.identify_devices(cap, drive, quiet_s=0.8, drive_s=4.5)
                 dev = {"A": m["A"], "B": m["B"]}
-                ctx.info(audio_devices=dev, energy=m["energy"])
+                ctx.info(audio_devices=dev, energy=m["energy"], levels=m["detail"])
             except ValueError as e:
                 ctx.info(audio="skipped", reason=str(e))
                 cap = None

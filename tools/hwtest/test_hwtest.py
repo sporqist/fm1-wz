@@ -671,33 +671,229 @@ class AudioAnalysis(unittest.TestCase):
         self.assertEqual((r["n"], r["median_interval_ms"], r["cv"]), (20, 125.0, 0.0))
         self.assertGreater(audio.regularity([0, 100, 300, 350, 900, 1000])["cv"], 0.2)
 
-    def test_identify_devices_by_energy(self):
+    # ---- identify_devices on recorded-like and fake buffers (bug 3: both devices at 0.2295, "nothing stands out")
+    def stereo(self, ms, f=0.0, amp=0, dc=0, noise=0):
+        """interleaved int16 buffer, ms long: a tone of f Hz and amplitude amp, a DC offset, and a deterministic noise"""
+        import math
+        from array import array
+        out = array("h")
+        for k in range(int(self.SR * ms / 1000)):
+            v = dc + (amp * math.sin(2 * math.pi * f * k / self.SR) if amp else 0) + (noise if k % 3 == 0 else -noise // 2)
+            out.append(int(v))
+            out.append(int(v))
+        return out
+
+    def cap_with(self, quiet, driven):
+        """a capture whose three mark() calls delimit a silent baseline (quiet: {index: buffer}) and the driven window"""
         from array import array
 
         class Cap:
-            indices = [4, 9]
+            indices = sorted(quiet)
+            ch = {i: 2 for i in quiet}
+            sr = self.SR
 
             def __init__(s):
-                s.b = {4: array("h", [0] * 100), 9: array("h", [0] * 100)}
+                s.b = {i: array("h") for i in quiet}
+                s.calls = 0
 
             def mark(s):
+                s.calls += 1
+                if s.calls == 2:
+                    for i in quiet:
+                        s.b[i].extend(quiet[i])
                 return {i: len(b) for i, b in s.b.items()}
 
             def segment(s, i, a, b):
                 return s.b[i][a:b]
-        cap = Cap()
 
-        def drive():
-            cap.b[9].extend([8000, -8000] * 500)                    # device 9 hears the driven unit
-            cap.b[4].extend([20, -20] * 500)
-        m = audio.identify_devices(cap, drive, quiet_s=0, drive_s=0.2)
+            def drive(s):
+                for i in driven:
+                    s.b[i].extend(driven[i])
+        return Cap()
+
+    def test_level_removes_dc(self):
+        self.assertEqual(audio.level(self.stereo(200, dc=5000), 2, self.SR)["peak_rms"], 0.0)
+        self.assertEqual(audio.level(self.stereo(200, dc=5000), 2, self.SR)["dc"], 5000.0)
+        self.assertAlmostEqual(audio.level(self.stereo(200, f=440, amp=8000), 2, self.SR)["peak_rms"], 8000 / 2 ** 0.5, delta=80)
+
+    def test_identify_devices_by_rise_over_the_silent_baseline(self):
+        noise = {4: self.stereo(800, dc=40, noise=6), 9: self.stereo(800, dc=-35, noise=6)}   # same floor, other DC
+        cap = self.cap_with(noise, {})
+        cap.drive = lambda: (cap.b[9].extend(self.stereo(500, f=330, amp=6000, dc=-35, noise=6)),
+                             cap.b[4].extend(self.stereo(500, dc=40, noise=6)))
+        m = audio.identify_devices(cap, cap.drive, quiet_s=0, drive_s=0.2)
         self.assertEqual((m["A"], m["B"]), (9, 4))
+        self.assertGreater(m["energy"][9], 3000)
+        self.assertLess(m["energy"][4], 5)
+        self.assertGreater(m["detail"][9]["gain"], 50)
 
-        def both_loud():
-            cap.b[9].extend([8000, -8000] * 500)
-            cap.b[4].extend([7000, -7000] * 500)
+    def test_identify_devices_a_short_note_in_a_long_window(self):
+        cap = self.cap_with({4: self.stereo(800, noise=4), 9: self.stereo(800, noise=4)}, {})
+        cap.drive = lambda: (cap.b[4].extend(self.stereo(3000, noise=4)),
+                             cap.b[9].extend(self.stereo(1000, noise=4) + self.stereo(120, f=500, amp=9000, noise=4)
+                                             + self.stereo(1900, noise=4)))
+        self.assertEqual(audio.identify_devices(cap, cap.drive, quiet_s=0, drive_s=0.2)["A"], 9)
+
+    def test_identify_devices_fails_on_the_recorded_silent_pair(self):
+        # sync-113714.jsonl: energies {1: 0.22954565142065142, 7: 0.22951007326007325}: a tiny identical offset, no sound
+        from array import array
+        silent = lambda: array("h", ([0, 1] * 2 + [0, 0] * 3) * 2400)                     # noqa: E731 (mean |x| about 0.23)
+        cap = self.cap_with({1: silent(), 7: silent()}, {})
+        cap.drive = lambda: (cap.b[1].extend(silent()), cap.b[7].extend(silent()))
+        self.assertAlmostEqual(audio.energy(silent()), 0.2, delta=0.1)
+        with self.assertRaises(ValueError) as e:
+            audio.identify_devices(cap, cap.drive, quiet_s=0, drive_s=0.2)
+        self.assertIn("neither device carries a signal", str(e.exception))
+
+    def test_identify_devices_same_constant_offset_is_not_a_signal(self):
+        cap = self.cap_with({1: self.stereo(800, dc=3000), 7: self.stereo(800, dc=3000)}, {})
+        cap.drive = lambda: (cap.b[1].extend(self.stereo(800, dc=3000)), cap.b[7].extend(self.stereo(800, dc=3000)))
         with self.assertRaises(ValueError):
-            audio.identify_devices(cap, both_loud, quiet_s=0, drive_s=0.2)
+            audio.identify_devices(cap, cap.drive, quiet_s=0, drive_s=0.2)
+
+    def test_identify_devices_a_mixed_stream_is_named(self):
+        cap = self.cap_with({4: self.stereo(800, noise=4), 9: self.stereo(800, noise=4)}, {})
+        cap.drive = lambda: (cap.b[9].extend(self.stereo(500, f=330, amp=6000)), cap.b[4].extend(self.stereo(500, f=330, amp=5500)))
+        with self.assertRaises(ValueError) as e:
+            audio.identify_devices(cap, cap.drive, quiet_s=0, drive_s=0.2)
+        self.assertIn("--audio-api WASAPI", str(e.exception))
+
+
+class SessionEditorRules(unittest.TestCase):
+    """bug 1 and 2: what a guest may be asked in a session, and the arp page"""
+
+    def dump_reply(self, seq, track=5, model=23):
+        body = bytes([track, model]) + u14(18) + bytes([0, 2]) + u14(8192 + 3) + u14(8192) + bytes([1]) + u14(8192 + 7)
+        return bytes([0xF0, 0x7D, 0x48, 0x54, edproto.DUMP, seq, 0]) + body + b"\xF7"
+
+    def test_selected_track_is_a_dump_not_a_select(self):
+        midi, x, y = two_unit_midi()
+        x.ed_override[edproto.SELECT] = lambda seq: ed_error(edproto.SELECT, seq, 6, 0, "LEAVE SESSION")
+        x.ed_override[edproto.DUMP] = lambda seq: self.dump_reply(seq, track=5)
+        u = U.Unit(midi, DISC(midi)[0], role="A")
+        self.assertEqual(u.selected_track(), 5)
+        sent = [m[4] for m in midi.sent_to(2) if m[1:4] == bytes([0x7D, 0x48, 0x54])]
+        self.assertIn(edproto.DUMP, sent)
+        self.assertNotIn(edproto.SELECT, sent)
+        with self.assertRaises(U.EdError) as c:                    # while the real SELECT is what a guest refuses
+            u.select_track(2)
+        self.assertEqual((c.exception.rc, c.exception.msg), (6, "LEAVE SESSION"))
+
+    def test_the_firmware_refuses_what_the_tests_avoid_in_a_session(self):
+        src = (HERE.parent.parent / "firmware" / "src" / "editor.c")
+        if not src.exists():
+            self.skipTest("firmware source not here")
+        text = src.read_text()
+        w = text[text.index("static int ed_is_write"):][:400]
+        self.assertIn("cmd == ED_SELECT", w)                       # a write: refused on a guest in a session
+        self.assertNotIn("ED_DUMP", w)                             # a read
+        self.assertNotIn("ED_STEPS_GET", w)
+        self.assertNotIn("ED_LOCKS_GET", w)
+        self.assertIn("ws.mode == WS_EDIT && ed_is_write(cmd)", text)
+
+    def test_no_editor_write_after_the_link_in_a_session_test(self):
+        import inspect
+        import hwtests_session as S
+        fc = inspect.getsource(S._fullctl_session)
+        for w in ("edproto.SELECT", "select_track", "STEPS_SET", "edproto.SET", "LOCK_EDIT", "PRESET_LOAD", "edproto.CUE"):
+            self.assertNotIn(w, fc)
+        arp = inspect.getsource(S.t_arp)
+        in_session = arp[arp.index('link(ctx, host, guest, "arp")'):arp.index("    finally:")]
+        for w in ("edproto.SELECT", "select_track", "pick_arp_track"):
+            self.assertNotIn(w, in_session)
+        sync = inspect.getsource(S.t_sync)
+        self.assertNotIn("edproto.SELECT", sync[sync.index('link(ctx, host, guest, "sync")'):])
+
+    def test_arp_page_ids_are_the_pages_table(self):
+        import re
+        import hwtests_session as S
+        src = HERE.parent.parent / "firmware" / "src" / "pages.c"
+        if not src.exists():
+            self.skipTest("firmware source not here")
+        t = src.read_text()
+        body = t[t.index("static const page_t PAGES[]"):t.index("#define NPAGES")]
+        names = re.findall(r'^\s*\{"(\w+)", FAM_', body, re.M)
+        self.assertEqual([i for i, n in enumerate(names) if n == "ARP"], list(S.ARP_PAGES))
+        self.assertEqual([i for i, n in enumerate(names) if n == "GRIDS"], list(S.GRIDS_PAGES))
+
+    # a fake panel: ARP opens page 38 (and 39 on a second tap) with KEYS on, GRIDS 31 with KEYS off
+    class Panel:
+        def __init__(self, keys=False, scl_dead=0):
+            self.keys, self.page, self.scl_dead, self.taps = keys, 0, scl_dead, []
+
+        def home(self):
+            self.page = 0
+
+        def tap(self, key, **kw):
+            self.taps.append(key)
+            if key == "ENV":
+                self.keys = False
+            elif key == "SCL":
+                if self.scl_dead:
+                    self.scl_dead -= 1                              # (a press that did not take, as on unit A)
+                else:
+                    self.keys = not self.keys
+            elif key == "ARP":
+                self.page = (39 if self.page == 38 else 38) if self.keys else 31
+
+        def screen(self):
+            return fm1_remote.Screen(screen_text(None).replace("page=0", f"page={self.page}"))
+
+    def test_open_arp_page_with_keys_on(self):
+        import hwtests_session as S
+        p = self.Panel()
+        self.assertEqual(S.open_arp_page(p), (True, 38))
+
+    def test_open_arp_page_recovers_from_grids(self):
+        import hwtests_session as S
+        p = self.Panel(scl_dead=1)                                  # KEYS stays off: ARP opens GRIDS (31), the old failure
+        ok, page = S.open_arp_page(p)
+        self.assertEqual((ok, page), (True, 38))
+        self.assertEqual(p.taps.count("ARP"), 2)
+
+    def test_open_arp_page_reports_failure_never_grids_as_arp(self):
+        import hwtests_session as S
+        p = self.Panel(scl_dead=99)
+        ok, page = S.open_arp_page(p)
+        self.assertEqual((ok, page), (False, 31))
+
+    class Dumper:
+        """models by track, a selection, and SELECT as the editor does it"""
+        def __init__(self, models, sel):
+            self.models, self.sel, self.log = models, sel, []
+
+        def selected_track(self):
+            return self.sel
+
+        def dump(self, k):
+            return {"model": self.models[k], "track": k}
+
+        def ed(self, cmd, args=b"", **kw):
+            self.log.append((cmd, args))
+            self.sel = args[0]
+
+    def test_pick_arp_track_prefers_a_pitched_model_and_keeps_the_original(self):
+        import hwtests_session as S
+        u = self.Dumper([24, 24, 32, 32, 32, 23, 24, 14], sel=4)      # the log's unit B: track 4 model 32; ACID on 5
+        t, orig, models = S.pick_arp_track(u)
+        self.assertEqual((t, orig, u.sel), (5, 4, 5))
+        self.assertEqual(u.log, [(edproto.SELECT, bytes([5]))])
+        u2 = self.Dumper([24] * 8, sel=0)                             # nothing pitched: stay, select nothing
+        self.assertEqual(S.pick_arp_track(u2)[:2], (0, 0))
+        self.assertEqual(u2.log, [])
+
+    def test_restore_selection_puts_it_back(self):
+        import hwtests_session as S
+
+        class Ctx:
+            def info(self, **kw):
+                self.i = kw
+        u = self.Dumper([24] * 8, sel=5)
+        S.restore_selection(Ctx(), [(u, 4)])
+        self.assertEqual(u.sel, 4)
+        u3 = self.Dumper([24] * 8, sel=4)
+        S.restore_selection(Ctx(), [(u3, 4)])
+        self.assertEqual(u3.log, [])
 
 
 class HarnessPieces(unittest.TestCase):

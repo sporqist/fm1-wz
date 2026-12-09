@@ -106,12 +106,12 @@ def audio_capture(ctx, want=2):
     try:
         dev = [int(x) for x in ctx.args.audio_devices.split(",")] if ctx.args.audio_devices else None
         if dev is None:
-            found = audio.find_devices("fm-1")
+            found = audio.find_devices("fm-1", getattr(ctx.args, "audio_api", None))
             dev = [d[0] for d in found]
             ctx.info(audio_devices=[d[:3] for d in found])
         if len(dev) != want:
             ctx.info(audio="skipped", reason=f"{len(dev)} FM-1 capture devices found, {want} needed "
-                                              f"(--audio-devices I,J to choose)")
+                                              f"(--audio-devices I,J to choose, --audio-api WASAPI)")
             return None
         cap = audio.Capture(dev)
         cap.start()

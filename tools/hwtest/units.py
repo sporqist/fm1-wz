@@ -179,7 +179,13 @@ class Unit(fm1_remote.Remote):
         return self.info()["state"]
 
     def selected_track(self):
-        return edproto.parse_select(self.ed(*edproto.req_select()).body)
+        """the selected track, read with DUMP (its reply names the track). SELECT, even without an argument, is a write
+        command: a guest in a session refuses it with rc 6 BUSY "LEAVE SESSION" (editor.c ed_handle); DUMP is a read."""
+        return self.dump()["track"]
+
+    def select_track(self, track):
+        """SELECT a track (a write: refused on a guest in a session)"""
+        return edproto.parse_select(self.ed(*edproto.req_select(track)).body)
 
     def dump(self, track=edproto.NONE7):
         return edproto.parse_dump(self.ed(*edproto.req_dump(track)).body)

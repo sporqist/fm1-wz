@@ -77,15 +77,16 @@ SPECS = [
           "restore slot C; not scripted: 5 10 11 13 14 15 16 (see docs/HWTEST.md)"], hwtests_session.t_fullctl),
     Spec("arp", "the arpeggiator alone and in a session", "ARP settings travel through a session; chords sound alike on both",
          lambda a: 6.0, "1", False, True,
-         ["back up slot C, cue it", "each unit alone: KEYS on, ARP, K1 +1 (MODE UP): exactly one knob moves by 1",
+         ["back up slot C, cue it", "before any session: each unit selects a track with a pitched model (original kept)",
+          "each unit alone: KEYS on, ARP opens panel page 38 (not GRIDS, 31), K1 +1 (MODE UP; not in DUMP: no DUMP knob moves)",
           "  with USB audio capture: hold C4 E4 G4 for 4 s; at least 6 onsets, steady (interval cv <= 0.2); MODE back to OFF",
-          "A hosts, B joins: B's MODE change reaches A (same knob, same value); B's chord sounds on both outputs within the",
-          "  offset and jitter limits; MODE back to OFF on both; then the same with A's arp",
-          "restore slot C"], hwtests_session.t_arp),
+          "A hosts, B joins (both already on that track: SELECT is refused on a guest): B's ARP page opens, B's chord sounds",
+          "  on both outputs within the offset and jitter limits; MODE back to OFF; then the same with A's arp",
+          "restore the selections and slot C"], hwtests_session.t_arp),
     Spec("sync", "both units' audio against each other", "a session's two renders line up in time and do not drift",
          lambda a: 3.0 + a.sync_seconds / 60.0, "2", False, True,
          ["back up slot C, cue it; make a 4-step pattern if no track has two steps (undone by the restore)",
-          "A alone plays 1.5 s; the capture device with the energy is A's (the two 'WZ FM-1' audio inputs are not told by name)",
+          "0.8 s of silence, then A alone plays 3 s; the capture device that rises over its silent baseline (DC removed) is A's",
           "pair, A PLAY, wait for B to follow, capture --sync-seconds s of both",
           "onsets of both outputs after the first 10 s: matched, median offset, jitter p95, drift ppm against the limits",
           "stop both; restore slot C"], hwtests_session.t_sync),
@@ -125,6 +126,8 @@ def add_common(p):
     a.add_argument("--sync-seconds", type=int, default=60, dest="sync_seconds")
     a.add_argument("--no-audio", action="store_false", dest="audio", help="arp: no USB audio capture")
     a.add_argument("--audio-devices", help="capture device indices I,J (default: the FM-1 inputs found)")
+    a.add_argument("--audio-api", help="host API of the capture devices: WASAPI, WDM-KS or MME (default: the API with most "
+                   "FM-1 inputs, MME on Windows)")
     a.add_argument("--max-offset-ms", type=float, default=40.0, dest="max_offset_ms")
     a.add_argument("--max-jitter-ms", type=float, default=10.0, dest="max_jitter_ms")
     a.add_argument("--max-drift-ppm", type=float, default=100.0, dest="max_drift_ppm")
@@ -338,7 +341,7 @@ def common_argv(args):
     out = ["--log-dir", str(log_dir(args))]
     for flag, val in (("--roles", args.roles), ("--a-mac", args.a_mac), ("--b-mac", args.b_mac),
                       ("--expect-firmware", args.expect_firmware), ("--expect-pcount", args.expect_pcount),
-                      ("--audio-devices", args.audio_devices)):
+                      ("--audio-devices", args.audio_devices), ("--audio-api", args.audio_api)):
         if val is not None:
             out += [flag, str(val)]
     for flag, on in (("--fix-route", args.fix_route), ("--discard-c-edits", args.discard_c_edits), ("--no-audio", not args.audio)):
