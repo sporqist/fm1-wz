@@ -177,6 +177,25 @@ void ble_headphone_render_yield(void)
     if (now - media_serviced >= 5u)
         ble_media_service(now, 1000);
 }
+
+/* The encoder alone, no radio, between other pieces of main-loop work. In a Wi-Fi session the PCM ring (46 ms)
+ * overflowed 3 times a second while the loop went 57-81 ms between encoder services (2026-12-09, unit B): the
+ * headset's state, the link's frames and the session's messages all ran between two ble_media_service calls.
+ * mark: the watchdog step to restore. */
+static void ble_media_encode_due(uint32_t mark)
+{
+    uint32_t now = core_ms();
+    (void)mark;
+    if (media_busy || !headphone_audio_active() || now - media_encoded_at < 5u) return;
+    ble_media_encode(now);
+    WZ_BT_MARK(mark);
+}
+
+/* For the Wi-Fi link's receive loop (wz_link.c), inside ble_service after the headset's state. */
+void ble_headphone_encode_yield(void)
+{
+    if (ble_on && cur < 0 && !fm1_ble_in_irq()) ble_media_encode_due(WZ_BT_LINK);
+}
 #endif
 void ble_service(void)                             /* the main loop (ed_service): a 5 ms slice for the BT tasks */
 {
@@ -198,6 +217,7 @@ void ble_service(void)                             /* the main loop (ed_service)
     WZ_BT_MARK(WZ_BT_HEADPHONES);
     headphone_radio_service();
     WZ_BT_MARK(WZ_BT_LINK);
+    ble_media_encode_due(WZ_BT_LINK);
 #else
     ble_os_service(5000);
 #endif
@@ -211,6 +231,7 @@ void ble_service(void)                             /* the main loop (ed_service)
     wz_wifi_service(st == BLE_IDLE && want, (int)role_now | link_firm << 1);
 #if FELUCCA_HEADPHONE_AUDIO
     wz_wifi_coex(headphone_audio_active() ? 5u : 0u);   /* (wz_wifi.c: the vendor's table while its emitter runs) */
+    ble_media_encode_due(WZ_BT_LINK);              /* (before the core's session work that follows this call) */
 #endif
 #else
     ble_auto();                                    /* the role; the host's slots and scanner or the device role; the

@@ -184,7 +184,12 @@ static void extra_start(void)
  * stream stays aligned to the input, block by block. */
 enum { LINK_MS = 30000, LINK_FRAMES = LINK_MS * 441 / 10 + 512, CTRL_BUF = 3072, CTRL_GATE = 1001 };
 static int16_t link_in[2 * LINK_FRAMES], link_out[2 * LINK_FRAMES];
-struct link_result { unsigned drops, shed, queue_max, bitpool_min, low_pct, delivered; double snr_min; };
+struct link_result { unsigned drops, drop_events, shed, queue_max, bitpool_min, low_pct, delivered, clicks, d2max;
+                     double snr_min; };
+/* The main loop held by other work (the BT stack's slice, the session, the display): no encoder service and no
+ * SDK pull for stall_ms every stall_period ms; between stalls the encoder runs every service_ms. */
+static unsigned stall_ms, stall_period, service_ms = 4, stall_pulls;
+/* stall_pulls: the SDK keeps pulling while the encoder waits (the BT stack's own slice holds the loop). */
 static struct link_result link(const char *name, unsigned percent, unsigned gap_ms, unsigned period_ms)
 {
     struct link_result r = {0};
@@ -211,7 +216,8 @@ static struct link_result link(const char *name, unsigned percent, unsigned gap_
             rendered += 256;
             ++halves;
         }
-        if (now % 4 == 0)
+        int held = stall_period && now > 1000 && now % stall_period < stall_ms;
+        if (!held && now % service_ms == 0)
             headphone_audio_service();
 #ifdef LINK_TRACE
         if (now % 50 == 0 && percent == LINK_TRACE)
@@ -226,22 +232,24 @@ static struct link_result link(const char *name, unsigned percent, unsigned gap_
             buf = buf > bytes ? buf - bytes : 0;
             if (!buf) drain = 0; /* an idle radio banks no credit */
         }
-        while (CTRL_BUF - buf >= CTRL_GATE) {
+        while ((!held || stall_pulls) && CTRL_BUF - buf >= CTRL_GATE) {
             int size, n = a2dp_sbc_encoder_get_data(packet_buf, sizeof packet_buf, &size);
             if (n <= 0) break;
-            assert(size >= 65 && size <= 119 && n == 4 * size); /* constant RTP step: four frames */
+            assert(size >= 20 && size <= 119 && n == (int)group * size); /* constant RTP step: one frame count */
             buf += (unsigned)n + 18u;
             for (int at = 0; at < n; at += size) {
                 assert(decoded + 128 <= LINK_FRAMES);
                 assert(!sbc_decode(&decoder, packet_buf + at, (unsigned)size, &parsed, link_out + 2 * decoded, 2,
                                    link_out + 2 * decoded + 1, 2));
-                assert(parsed.bitpool >= 26 && parsed.bitpool <= 53 && sbc_get_frame_size(&parsed) == (unsigned)size);
+                assert(parsed.bitpool >= cfg[9] / 2 && parsed.bitpool <= cfg[9] &&
+                       sbc_get_frame_size(&parsed) == (unsigned)size);
                 decoded += 128;
             }
         }
     }
     hp_audio_stats(v);
     r.drops = v[HP_DROP];
+    r.drop_events = v[HP_DROP_EVENTS];
     r.shed = v[HP_SHED];
     r.queue_max = v[HP_QUEUE_MAX_MS];
     r.bitpool_min = v[HP_BITPOOL_MIN];
@@ -268,13 +276,25 @@ static struct link_result link(const char *name, unsigned percent, unsigned gap_
         double snr = 10 * log10(sig / (err + 1));
         if (snr < r.snr_min) r.snr_min = snr;
     }
-    printf("link %-9s %3u%% gap %3u/%5u ms: delivered %u of %u frames, drops %u shed %u, queue max %u ms, "
-           "bitpool min %u (%u%% of frames lowered), worst 512-frame SNR %.1f dB (delay %u)\n",
-           name, percent, gap_ms, period_ms, decoded, rendered, r.drops, r.shed, r.queue_max, r.bitpool_min,
-           r.low_pct, r.snr_min, delay);
+    /* Clicks: the decoded waveform's second difference. The two test tones
+     * stay under about 160 per sample plus codec noise; a splice's step is
+     * up to 32,000. Events closer than 64 frames count once. */
+    unsigned last_click = 0;
+    for (unsigned n = 44101; n + 1 < decoded; ++n)
+        for (unsigned ch = 0; ch < 2; ++ch) {
+            int d2 = link_out[2 * (n + 1) + ch] - 2 * link_out[2 * n + ch] + link_out[2 * (n - 1) + ch];
+            unsigned a = (unsigned)(d2 < 0 ? -d2 : d2);
+            if (a > r.d2max) r.d2max = a;
+            if (a > 1500 && n - last_click >= 64) { ++r.clicks; last_click = n; }
+        }
+    printf("link %-9s %3u%% gap %3u/%5u ms stall %2u/%4u ms: delivered %u of %u frames, drops %u (%u events) "
+           "shed %u, queue max %u ms, bitpool min %u (%u%% of frames lowered), worst 512-frame SNR %.1f dB "
+           "(delay %u), clicks %u (max |d2| %u)\n",
+           name, percent, gap_ms, period_ms, stall_ms, stall_period, decoded, rendered, r.drops, r.drop_events,
+           r.shed, r.queue_max, r.bitpool_min, r.low_pct, r.snr_min, delay, r.clicks, r.d2max);
     fflush(stdout);
     /* Everything encoded but the last queued packets reached the sink. */
-    assert(rendered - decoded <= 4096);
+    assert(rendered - decoded <= 4096 + r.drops);
     assert(!a2dp_sbc_encoder_init(NULL));
     return r;
 }
@@ -295,6 +315,28 @@ static void links(void)
     /* No gaps, full rate: the stream is untouched. */
     r = link("clean", 150, 0, 1000);
     assert(!r.drops && !r.shed && r.bitpool_min == 53 && !r.low_pct && r.queue_max <= 30);
+    assert(!r.clicks);
+    /* Measured B in a live session (2026-12-09, Pixel Buds Pro): the sink waited for the encoder (2-17 ms queued,
+     * ~136 early polls/s) while main-loop gaps reached 57-81 ms against the PCM ring's 46 ms. Model: a fast link,
+     * the encoder every 8 ms, the main loop (encoder and SDK pulls) held for 64 ms once a second, then 3 times. */
+    stall_ms = 64, stall_period = 1000, service_ms = 8;
+    struct link_result held = link("held", 200, 0, 1000);
+    stall_period = 333;
+    struct link_result held3 = link("held3", 200, 0, 1000);
+    /* The same with the Pixel Buds Pro's negotiated bitpool 37, the SDK still pulling while the BT stack's slice
+     * holds the encoder (radio slice max 58 ms), and one 270 ms pull gap every 10 s (pull max 267 ms). */
+    cfg[9] = 37, stall_pulls = 1, stall_ms = 58;
+    struct link_result buds = link("buds", 200, 270, 10000);
+    /* And a slower link (80 % of the bitpool-53 stream, about 110 % of this one: Wi-Fi takes airtime) with a 270 ms pull gap every 5 s. */
+    struct link_result slow = link("buds-slow", 80, 270, 5000);
+    stall_ms = stall_period = stall_pulls = 0, service_ms = 4, cfg[9] = 53;
+    /* A held encoder still loses the frames past the ring (one rejected 32-frame block per event), but each splice
+     * is crossfaded: no step in the decoded waveform. The bitpool stays at its maximum while the sink waits. */
+    assert(held.drop_events && held3.drop_events > held.drop_events && buds.drop_events && slow.drop_events);
+    assert(!held.clicks && !held3.clicks && !buds.clicks && !slow.clicks);
+    assert(held.d2max < 1500 && held3.d2max < 1500 && buds.d2max < 1500 && slow.d2max < 1500);
+    assert(held.bitpool_min == 53 && held3.bitpool_min == 53 && buds.bitpool_min == 37 && !buds.shed);
+    assert(slow.bitpool_min >= 26 && slow.low_pct <= 6 && !slow.shed);
 }
 
 int main(void)

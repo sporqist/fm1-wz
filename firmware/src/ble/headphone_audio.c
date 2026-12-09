@@ -14,12 +14,18 @@ _Static_assert(ENCODED_BYTES >= 2048 && !(ENCODED_BYTES & (ENCODED_BYTES - 1)), 
 /* The DAC clocks production and the radio drains as fast as the link
  * delivers. Match the two with the bitrate, never by dropping audio. Every
  * WINDOW_PACKETS packets (93 ms at four frames), while the queue grows past
- * 2 * QUEUE_LOW_MS or stays over QUEUE_HIGH_MS, pick the bitpool whose packets
+ * 2 * QUEUE_LOW_MS or stands still over QUEUE_HIGH_MS (a shrinking queue is
+ * a radio catching up: the delay is cheaper), pick the bitpool whose packets
  * fit the bytes the radio moved in that window, less a share that drains the
  * backlog over DRAIN_PACKETS packets; at most a quarter lower per window.
- * A radio that moved nothing gives no estimate: past QUEUE_STALL_MS, size
- * the bitpool so the free bytes last until QUEUE_CAP_MS. Under QUEUE_LOW_MS,
- * or after RAISE_WINDOWS calm windows under twice that, raise it by one.
+ * Only a window in which no poll found the queue short of a packet says the
+ * radio is the limit: with such a poll the sink waited for the encoder (a
+ * main-loop gap followed by a burst of encoding), and fewer bytes per packet
+ * would not move the audio sooner. A radio that moved nothing gives no
+ * estimate: past QUEUE_STALL_MS, size the bitpool so the free bytes last
+ * until QUEUE_CAP_MS. Under QUEUE_LOW_MS, or after RAISE_WINDOWS calm windows
+ * under twice that, raise it by one; under QUEUE_LOW_MS with the sink waiting
+ * for us, halfway back to the negotiated value.
  * Half the negotiated bitpool is the floor. Out of bytes the PCM ring holds
  * on first; only beyond QUEUE_CAP_MS, or with the PCM ring nearly full, the
  * oldest whole packet goes: one splice instead of a run of rejected 32-frame
@@ -52,6 +58,7 @@ static unsigned frames_written, frames_read, group, group_base;
 static struct {
     unsigned max, floor, min, calm, window, last_ms, capped, pulled_bytes, pulled_packets, judged;
     unsigned low_frames, shed, shed_events, queue_max_ms;
+    unsigned early; /* polls in this window that found less than a packet queued */
 } ctl;
 extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
@@ -192,6 +199,30 @@ int a2dp_sbc_encoder_init(void *setup)
     return 0;
 }
 
+/* A full ring rejects a block, and the stream jumps from the newest queued
+ * block A to the block after the rejected one, B. A step that size is a click
+ * in the headset. Instead, fade A out and B in over A's frames (raised
+ * cosine): the ring then ends exactly where B ends, so the next block joins
+ * without a step, and the jump into A's first frame is a fraction of a
+ * quantization step. The same frames are lost as before; the encoder reads
+ * the oldest end of a full ring, nearly 2,048 frames away from A. A run of
+ * rejected blocks blends each one into the same tail. */
+enum { SPLICE_FRAMES = 32 };
+static const uint16_t splice_fade[SPLICE_FRAMES] = { /* Q14, (1 - cos(pi (i + 1) / 32)) / 2 */
+    39, 157, 353, 624, 967, 1381, 1859, 2399, 2995, 3641, 4330, 5057, 5814, 6594, 7389, 8192,
+    8995, 9790, 10570, 11327, 12054, 12743, 13389, 13985, 14525, 15003, 15417, 15760, 16031, 16227, 16345, 16384};
+static void splice_tail(const int32_t *stereo, unsigned frames, unsigned write)
+{
+    if (frames != SPLICE_FRAMES || write - pcm_read < 4u * SPLICE_FRAMES)
+        return;
+    for (unsigned i = 0; i < SPLICE_FRAMES; i++) {
+        int16_t *dst = buffers.pcm[(write - SPLICE_FRAMES + i) % PCM_FRAMES].ch;
+        int w = splice_fade[i];
+        for (unsigned ch = 0; ch < 2; ch++)
+            dst[ch] = (int16_t)((dst[ch] * (16384 - w) + (int16_t)stereo[2 * i + ch] * w) >> 14);
+    }
+}
+
 void headphone_audio_tap(const int32_t *stereo, unsigned frames)
 {
     if (!active)
@@ -218,6 +249,7 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
 #endif
         pcm_dropped += frames;
         ++drop_events;
+        splice_tail(stereo, frames, write);
         return; /* Never stall the DAC for a slow or suspended receiver. */
     }
 #if WZ_WIFI_SESSION
@@ -268,26 +300,30 @@ static void read_pcm(pcm_frame_t *out)
 }
 
 /* The bitpool for the packet that starts now, judged once per WINDOW
- * packets. With more than QUEUE_HIGH_MS queued the radio is the limit, so
- * what it moved in the window is what it can move: choose the largest
+ * packets. With a queue that grew past 2 * QUEUE_LOW_MS, or stands over
+ * QUEUE_HIGH_MS, and no poll in the window that found it short, the radio is
+ * the limit, so what it moved in the window is what it can move. A queue
+ * that shrinks is a radio catching up after a gap: delay is cheaper than
+ * quality, so it keeps the bitpool. Otherwise choose the largest
  * bitpool whose packets fit that, less a share that drains the backlog in
  * about a second (DRAIN_PACKETS). It rises by one at most per window. A
  * stalled radio (nothing pulled) gives no estimate; only near the cap it
  * steps down to fit more audio into the bytes. Under QUEUE_HIGH_MS, two
  * windows that did not grow raise the bitpool by one, back to the
- * negotiated value. A standing queue does not lower the quality. */
+ * negotiated value; under QUEUE_LOW_MS with a waiting sink, halfway back.
+ * A standing queue does not lower the quality. */
 static void adapt(void)
 {
     if (++ctl.window < WINDOW_PACKETS)
         return;
     unsigned ms = queued_ms(), bitpool = (unsigned)format.bitpool;
     unsigned moved = ctl.pulled_bytes, pulls = ctl.pulled_packets, f = group ? group : DEFAULT_PACKET;
-    unsigned prev = ctl.last_ms;
+    unsigned prev = ctl.last_ms, waited = ctl.early;
     int growth = (int)ms - (int)prev;
-    ctl.window = ctl.pulled_bytes = ctl.pulled_packets = 0;
+    ctl.window = ctl.pulled_bytes = ctl.pulled_packets = ctl.early = 0;
     ctl.last_ms = ms;
-    if (prev > QUEUE_LOW_MS && pulls >= WINDOW_PACKETS / 2 &&
-        (ms > QUEUE_HIGH_MS || (growth > 0 && ms > 2 * QUEUE_LOW_MS))) {
+    if (prev > QUEUE_LOW_MS && pulls >= WINDOW_PACKETS / 2 && !waited &&
+        ((growth > 0 && ms > 2 * QUEUE_LOW_MS) || (!growth && ms > QUEUE_HIGH_MS))) {
         /* Bytes per packet the link sustains, with the media and L2CAP headers. */
         unsigned per = (moved + PACKET_OVERHEAD * pulls) / WINDOW_PACKETS;
         unsigned backlog = (ms - QUEUE_LOW_MS) * rate / 1000u / (f * frame_samples);
@@ -309,7 +345,8 @@ static void adapt(void)
         ctl.calm = 0;
     } else if (ms < QUEUE_LOW_MS || (ms < 2 * QUEUE_LOW_MS && growth <= 0)) {
         if (bitpool < ctl.max && (ms < QUEUE_LOW_MS || ++ctl.calm >= RAISE_WINDOWS)) {
-            ++bitpool;
+            /* A sink that found the queue short had room for more bytes. */
+            bitpool += waited && ms < QUEUE_LOW_MS ? (ctl.max - bitpool + 1u) / 2u : 1u;
             ctl.calm = 0;
         }
     } else {
@@ -468,6 +505,7 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
     if (!packets && ((1u + HP_EXTRA_START) * group + 2u) * frame_bytes <= ENCODED_BYTES)
         need = (1u + HP_EXTRA_START) * group;
     if (frames_written - frames_read < need) {
+        if (packets) ++ctl.early; /* (not the startup threshold's wait) */
 #if WZ_WIFI_SESSION
         ++trace.empty; /* An early poll is not necessarily an underrun. */
 #endif
