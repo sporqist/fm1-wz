@@ -147,11 +147,34 @@ static uint32_t ed_diag_reset(uint8_t *o)
         o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
     return 2u + 4u * ED_RESET_N;
 }
+/* Then the vector-fault record ('V', vec_diag.c vd_words: little-endian u32s): the stored record of the last exception
+ * (all 0 when the stored one is not fm1_crash.count's), then the live comparison against the shadow, VEC[63] now, the
+ * SFC-off windows since boot and the runtime attaches. Only where vec_diag.c is part of the build. */
+#ifdef VD_MAGIC
+enum { ED_DIAG_V = 2 + 4 * VD_WIRE };
+_Static_assert(4 * VD_WIRE <= 255, "the V section's length is one byte");
+static uint32_t ed_diag_vec(uint8_t *o)
+{
+    uint32_t w[VD_WIRE], i;
+#ifdef FM1_CRASH_MAGIC
+    vd_words(w, fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.count : 0u, fm1_ms);
+#else
+    vd_words(w, 0u, fm1_ms);
+#endif
+    o[0] = 'V';
+    o[1] = (uint8_t)(4u * VD_WIRE);
+    for (i = 0; i < 4u * VD_WIRE; i++)
+        o[2 + i] = (uint8_t)(w[i / 4u] >> 8u * (i % 4u));
+    return 2u + 4u * VD_WIRE;
+}
+#else
+enum { ED_DIAG_V = 0 };
+#endif
 /* The whole reply always fits: the link's body (WZ_LINK_DIAG_BYTES), then 'H' and 'R' (hardware, 2026-12-08: the 'H'
  * fields had grown past the old 880-byte buffer and the reset record was left out without a word). The wire buffer
  * holds the reply packed seven bits a byte, between F0 and F7. */
 enum { ED_DIAG_H = 2 + 4 * ED_PHONES_N + 16, ED_DIAG_R = 2 + 4 * ED_RESET_N,
-       ED_DIAG_BODY = WZ_LINK_DIAG_BYTES + ED_DIAG_H + ED_DIAG_R, ED_DIAG_WIRE = 2 + ((7 + ED_DIAG_BODY) * 8 + 6) / 7 };
+       ED_DIAG_BODY = WZ_LINK_DIAG_BYTES + ED_DIAG_H + ED_DIAG_R + ED_DIAG_V, ED_DIAG_WIRE = 2 + ((7 + ED_DIAG_BODY) * 8 + 6) / 7 };
 _Static_assert(ED_DIAG_BODY >= RP_BODY && ED_DIAG_BODY < 65536, "ed_diag holds either reply");
 #ifndef ED_DIAG_POOL
 #define ED_DIAG_POOL __attribute__((section(".pool")))
@@ -182,6 +205,9 @@ static int ed_link_diag(const uint8_t *p, uint32_t n)
         if (n) {
             n += ed_diag_phones(ed_diag + 6 + n);
             n += ed_diag_reset(ed_diag + 6 + n);
+#ifdef VD_MAGIC
+            n += ed_diag_vec(ed_diag + 6 + n);
+#endif
         }
     }
     ed_diag[0] = 0;

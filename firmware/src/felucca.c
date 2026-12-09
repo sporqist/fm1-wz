@@ -17,6 +17,13 @@
 #include "lcd.c"
 #include "gfx.c"
 #include "core.h"
+#if WZ_LINK_DIAG
+#include "vec_diag.c"        /* the vector-fault record: shadow table, SFC-off windows, radio, bus (ed_diag.c 'V') */
+#define VD_MARK(k) vd_sfc((k), fm1_ms)
+static void vd_fault_now(uint32_t count) { vd_fault(count, fm1_ms); }   /* lcd.c lcd_vecscan_take */
+#else
+#define VD_MARK(k) ((void)0)
+#endif
 #include "dsp.c"
 #include "comp.c"           /* Streams compressor (M3) */
 #include "eng_sample.c"      /* ADPCM decoder + user sample slots */
@@ -92,6 +99,7 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
     while (n) {
         uint32_t k = n > 256u ? 256u : n, f = irq_save();
         int rc = FL_FAR(fl_read_ram)(off, d, k);
+        VD_MARK(VD_SFC_READ);
         irq_restore(f);
         if (rc)
             return rc;
@@ -140,14 +148,18 @@ __attribute__((always_inline)) static inline int st_erase(uint32_t off)
     f = irq_save();
     audio_silence();
     rc = FL_FAR(fl_erase4k_ram)(off, &took);
+    VD_MARK(VD_SFC_ERASE);
     irq_restore(f);
     return rc;
 }
 static int st_prog(uint32_t off, const void *src, uint32_t n)
 {
+    int rc;
     if (!FL_STORE_OK(off, n))
         return -8;
-    return fl_write(off, src, n);
+    rc = fl_write(off, src, n);
+    VD_MARK(VD_SFC_PROG);
+    return rc;
 }
 #if FELUCCA_HEADPHONE_AUDIO
 #define st_save st_save_raw
@@ -179,16 +191,22 @@ static int ota_in_area(uint32_t off, uint32_t n) { return FL_IN(off, n, OTA_AREA
 static int ota_erase(uint32_t off)
 {
     uint32_t took;
+    int rc;
     if (!ota_in_area(off, 0x1000u) || (off & 0xFFFu))
         return -8;
     audio_silence();
-    return fl_erase4k(off, &took);
+    rc = fl_erase4k(off, &took);
+    VD_MARK(VD_SFC_ERASE);
+    return rc;
 }
 static int ota_prog(uint32_t off, const void *p, uint32_t n)
 {
+    int rc;
     if (!ota_in_area(off, n))
         return -8;
-    return fl_write(off, p, n);
+    rc = fl_write(off, p, n);
+    VD_MARK(VD_SFC_PROG);
+    return rc;
 }
 static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p, n); }
 static void ota_show(uint32_t step, int32_t code)

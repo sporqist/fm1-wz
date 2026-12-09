@@ -58,6 +58,24 @@ static inline void fm1_rails_stock(void)
 
 /* diagnostics (lcd.c lcd_vecscan): one entry of the interrupt vector table as it is now */
 static inline uint32_t fm1_vec_read(uint32_t n) { return FM1_VEC[n & 127u]; }
+/* diagnostics (vec_diag.c, the vector-fault record): read-only status words, nothing written. which: FM1_DIAG_* */
+enum { FM1_DIAG_ICFG63, FM1_DIAG_CACHE_CON, FM1_DIAG_SFC_CON, FM1_DIAG_C0_WR_ERR, FM1_DIAG_PRP_WR_ERR, FM1_DIAG_PRP_WR_ID,
+       FM1_DIAG_AXI_RD_INV, FM1_DIAG_AXI_WR_INV };
+static inline uint32_t fm1_diag_reg(uint32_t which)
+{
+    switch (which) {
+    case FM1_DIAG_ICFG63: return FM1_ICFG(63u);                              /* vectors 56..63: enable, priority */
+    case FM1_DIAG_CACHE_CON: return *(volatile uint32_t *)0x1EEE008u;        /* b14 cache idle (fm1_flash.h) */
+    case FM1_DIAG_SFC_CON: return *(volatile uint32_t *)0x40200u;            /* b31 busy, [11:8] read mode; 0: XIP off */
+    /* the debug block (SDK csfr.h JL_TypeDef_corex2, read-only words d8, da, db, dc, dd) */
+    case FM1_DIAG_C0_WR_ERR: return *(volatile uint32_t *)0x1EEE360u;        /* C0_WR_LIMIT_ERR_NUM */
+    case FM1_DIAG_PRP_WR_ERR: return *(volatile uint32_t *)0x1EEE368u;       /* PRP_WR_LIMIT_ERR_NUM */
+    case FM1_DIAG_PRP_WR_ID: return *(volatile uint32_t *)0x1EEE36Cu;        /* PRP_WR_LIMIT_ID */
+    case FM1_DIAG_AXI_RD_INV: return *(volatile uint32_t *)0x1EEE370u;       /* AXI_RD_INV_ID */
+    case FM1_DIAG_AXI_WR_INV: return *(volatile uint32_t *)0x1EEE374u;       /* AXI_WR_INV_ID */
+    default: return 0;
+    }
+}
 
 static inline uint32_t fm1_interrupted_pc(void)
 {

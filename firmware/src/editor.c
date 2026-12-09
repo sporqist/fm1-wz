@@ -765,7 +765,7 @@ static void ed_hush(uint32_t now)          /* update traffic: silent ED_SILENCE_
  * the same framing and command with wz_link_diag()'s body (wz_link_diag.c, tools/linkdiag.py). Taken before
  * ed_ota_frame() would read it as update traffic, so the editor stays awake. */
 #include "remote_panel.c"          /* command 0x13: the remote panel (injected input, screen text) */
-#include "ed_diag.c"                /* the reply: the link body, then the H and R sections */
+#include "ed_diag.c"                /* the reply: the link body, then the H, R and V sections */
 #endif
 static void ed_service(void)
 {
@@ -773,6 +773,9 @@ static void ed_service(void)
     uint32_t n, now;
 #if FELUCCA_BLE
     bt_service();                          /* bt_page.c: the BT stack's slice, then the core's Bluetooth work */
+#endif
+#if WZ_LINK_DIAG
+    vd_snap();                             /* vec_diag.c: once, after boot attached its vectors */
 #endif
     now = fm1_ms;
     if (ed.hush && now - ed.call_ms > ED_STALL_MS)

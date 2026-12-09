@@ -31,6 +31,7 @@ static int ed_ident(const uint8_t *p, uint32_t n)
         id[i] = i < sizeof ID - 1u ? (uint8_t)ID[i] : 0;
     f = irq_save();
     j = FL_FAR(fl_jedec_ram)();
+    VD_MARK(VD_SFC_ID);
     irq_restore(f);
     id[24] = (uint8_t)(j >> 16);
     id[25] = (uint8_t)(j >> 8);

@@ -69,6 +69,7 @@ static uint16_t lcd_fillbuf[240];
  * outside code (XIP 0x02xxxxxx, RAM code 0x01C0xxxx), the first such one (index + 1) with its value and neighbours,
  * and the exception count it belongs to (fm1_crash.count; ed_diag.c reads it). */
 static struct { uint32_t count, bad, first, val, prev, next; } lcd_vecscan __attribute__((section(".noinit")));
+static void vd_fault_now(uint32_t count);   /* vec_diag.c (felucca.c includes it after core.h) */
 static void lcd_vecscan_take(void)
 {
     uint32_t i;
@@ -85,6 +86,7 @@ static void lcd_vecscan_take(void)
         }
     }
     lcd_vecscan.count = fm1_crash.magic == FM1_CRASH_MAGIC ? fm1_crash.count : 0;
+    vd_fault_now(lcd_vecscan.count);       /* the full comparison, VEC[63], SFC, radio and bus at the fault */
 }
 #endif
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)

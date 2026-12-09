@@ -207,7 +207,20 @@ RESET = ("rst_p33", "rst_src", "boots", "prev_stage", "prev_page", "prev_home", 
          "cpu_etm0", "cpu_etm1", "cpu_etm2", "cpu_etm3",
          "cpu_psr_icfg",
          "vec_bad", "vec_first", "vec_val", "vec_prev", "vec_next", "vec_count", "ana0", "ana1", "ana2") + tuple(f"irqv{i}" for i in range(24))
+# 'V' (vecfault-diag builds, firmware/src/vec_diag.c vd_words): the vector-fault record of the last exception (zeros when
+# the stored one is not that exception's), then the live state; merged into the reset record as vd_*
+VFIELDS = ("vd_count", "vd_vec63", "vd_cmp", "vd_bad1", "vd_exp1", "vd_bad2", "vd_exp2", "vd_sfc_us", "vd_sfc", "vd_wr_ms",
+           "vd_radio", "vd_attach", "vd_attach_ms", "vd_icfg63", "vd_cache_con", "vd_sfc_con", "vd_axi_rd_inv",
+           "vd_axi_wr_inv", "vd_c0_wr_err", "vd_prp_wr_err", "vd_prp_wr_id", "vd_uptime_ms",
+           "vd_live_cmp", "vd_live_vec63", "vd_live_sfc_n", "vd_live_attach")
 BT_FAULTS = {0: "none", 1: "library assert", 2: "library reset request", 3: "task stack overflow"}
+
+
+def decode_v(data, reset):
+    """the 'V' section's words into the reset record dict (vd_*)"""
+    n = min(len(VFIELDS), len(data) // 4)
+    reset.update(zip(VFIELDS, struct.unpack_from(f"<{n}I", data, 0)))
+    return reset
 HALF_US = 256 * 1000000 // 44100                     # one DAC half: the render's whole budget (5804 us)
 ROLES = {0: "OFF", 1: "JOIN", 2: "HOST"}
 SAS = {0: "OFF", 1: "SEARCH", 2: "LINK", 3: "CHECK", 4: "WAIT", 5: "DONE", 6: "FAIL"}
@@ -255,7 +268,9 @@ def decode(body):
             p["label"] = body[at + 4 * n:at + 4 * n + 16].split(b"\0")[0].decode("ascii", "replace")
             d["phones"] = p
         elif tag == "R":
-            d["reset"] = dict(zip(RESET, struct.unpack_from(f"<{min(len(RESET), size // 4)}I", body, at)))
+            d.setdefault("reset", {}).update(zip(RESET, struct.unpack_from(f"<{min(len(RESET), size // 4)}I", body, at)))
+        elif tag == "V":
+            decode_v(body[at:at + size], d.setdefault("reset", {}))
         at += size
     return d
 

@@ -15,6 +15,9 @@ void core_irq_attach(uint32_t n, void (*h)(void), uint32_t prio)   /* IRQs off (
     fm1_guard_unlock_top();                     /* the vector table is write-protected after boot */
     fm1_irq_attach(n, h, prio);
     fm1_guard_lock_top();
+#if WZ_LINK_DIAG
+    vd_attached(n, (uint32_t)(uintptr_t)h, fm1_icfg(), fm1_ms);   /* vec_diag.c: the shadow follows the attach */
+#endif
 }
 void core_ble_stack_window(void)                /* the BLE tasks' stacks are in .pool, below the main stacks */
 {

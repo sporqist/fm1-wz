@@ -3,7 +3,7 @@
  * and its 'X' section, every headphone counter at its widest, the reset record, and the remote panel's text at its
  * limit. Built under AddressSanitizer and UBSan (tests/ed_diag_test.py), with ed_diag and ed_diag_wire as ordinary
  * globals, so a write past either one fails. Checks the wire message: F0, 7-bit data, F7, within ed_diag_wire; the
- * unpacked reply's length, checksum and sections (the link's body, X, H, R); and that the headphone stream is
+ * unpacked reply's length, checksum and sections (the link's body, X, H, R, V); and that the headphone stream is
  * served while the reply waits for the USB queue (ota_idle). */
 #include <assert.h>
 #include <stdint.h>
@@ -123,11 +123,26 @@ static int ota_wire_send(const uint8_t *p, uint32_t n)
     return 0;
 }
 
+/* the vector-fault record (vec_diag.c) on a fake table and registers: the reply carries its 'V' section */
+int ble_ui_link_role(void) { return 2; }
+int ble_fml_ready(void) { return 1; }
+unsigned headphone_radio_has_media(void) { return 1; }
+static uint32_t vd_table[128], vd_rec_area[24];
+enum { FM1_DIAG_ICFG63, FM1_DIAG_CACHE_CON, FM1_DIAG_SFC_CON, FM1_DIAG_C0_WR_ERR, FM1_DIAG_PRP_WR_ERR, FM1_DIAG_PRP_WR_ID,
+       FM1_DIAG_AXI_RD_INV, FM1_DIAG_AXI_WR_INV };   /* (hal/fm1_ble_hal.h fm1_diag_reg) */
+static uint32_t vd_fake_rd(uint32_t id) { return 0xA0u + id; }
+#define VD_RD(id) vd_fake_rd(id)
+#define VD_T4() 0u
+#define VD_VEC(i) vd_table[(i)]
+#define VD_REC ((vd_rec_t *)(void *)vd_rec_area)
+#define VD_POOL
+#include "vec_diag.c"
+
 #include ED_DIAG_SRC
 
 static uint32_t reply(const uint8_t *query, unsigned qn, uint8_t *body, unsigned cmd)
 {
-    uint8_t msg[1280];
+    uint8_t msg[1536];
     sent_n = 0;
     assert(ed_link_diag(query, qn));
     assert(sent_n >= 2 && sent[0] == 0xF0 && sent[sent_n - 1] == 0xF7 && sent_n <= sizeof ed_diag_wire);
@@ -148,12 +163,12 @@ int main(void)
     static const uint8_t link_query[] = {0x00, 0x32, 0x49, 0x00, 0x00, 0x00, 0x40, 0x7F};
     uint8_t panel_query[16], raw[8] = {0x00, 0x59, 0x13, 0x01, 0x00, 0x00, 0x00, 0xFF};
     unsigned pn = ota_pack7(raw, sizeof raw, panel_query);
-    uint8_t body[1280];
+    uint8_t body[1536];
     for (int round = 0; round < 3; ++round) {
         uint32_t n = reply(link_query, sizeof link_query, body, 0x12);
         printf("link reply: %u body bytes, %u on the wire (buffer %zu), %u headphone services while it waited\n",
                (unsigned)n, (unsigned)sent_n, sizeof ed_diag_wire, yields);
-        assert(n == WZ_LINK_DIAG_BYTES + ED_DIAG_H + ED_DIAG_R);
+        assert(n == WZ_LINK_DIAG_BYTES + ED_DIAG_H + ED_DIAG_R + ED_DIAG_V && ED_DIAG_V == 2 + 4 * VD_WIRE);
         assert(body[0] == 1);                           /* the link's body */
         unsigned at = WZ_LINK_DIAG_BYTES - 74;
         char tags[8] = {0};
@@ -162,13 +177,14 @@ int main(void)
             tags[k++] = (char)body[at];
             at += 2u + body[at + 1];
         }
-        assert(at == n && !strcmp(tags, "XHR"));
-        assert(body[n - ED_DIAG_R] == 'R' && body[n - ED_DIAG_R + 1] == 4 * ED_RESET_N);
+        assert(at == n && !strcmp(tags, "XHRV"));
+        assert(body[n - ED_DIAG_V - ED_DIAG_R] == 'R' && body[n - ED_DIAG_V - ED_DIAG_R + 1] == 4 * ED_RESET_N);
+        assert(body[n - ED_DIAG_V] == 'V' && body[n - ED_DIAG_V + 1] == 4 * VD_WIRE);
         assert(yields > 0 && !ota_idle_media);
         n = reply(panel_query, pn, body, 0x13);
         assert(n == RP_BODY);
     }
-    printf("ok  the diagnostics reply at its largest stays within ed_diag and ed_diag_wire, carries X, H and R, and "
+    printf("ok  the diagnostics reply at its largest stays within ed_diag and ed_diag_wire, carries X, H, R and V, and "
            "serves the headphone stream while it waits for USB\n");
     return 0;
 }

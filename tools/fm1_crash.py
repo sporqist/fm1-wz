@@ -152,6 +152,52 @@ def bits(v, table):
     return ", ".join(t for b, t in sorted(table.items()) if v >> b & 1) or (f"{v:#x}" if v else "-")
 
 
+SFC_KINDS = {1: "read", 2: "erase", 3: "program", 4: "id"}
+WIFI_ROLES = {0: "OFF", 1: "JOIN", 2: "HOST", 3: "?"}
+NONE32 = 0xFFFFFFFF
+
+
+def _cmp_text(cmp, b1, e1, b2, e2):
+    n, i1, i2, flags = cmp & 0xFF, cmp >> 8 & 0xFF, cmp >> 16 & 0xFF, cmp >> 24
+    if not flags & 1:
+        return "no shadow (taken at the first main-loop pass)"
+    out = "every entry equals the shadow" if not n else (
+        f"{n} entr{'y' if n == 1 else 'ies'} unlike the shadow: VEC[{i1}] {b1:#010x}, attached {e1:#010x}" +
+        (f"; VEC[{i2}] {b2:#010x}, attached {e2:#010x}" if n > 1 else ""))
+    return out + ("" if flags & 2 else " (the shadow itself is damaged)")
+
+
+def vec_lines(rec):
+    """the vector-fault record (vecfault-diag builds: linkdiag 'V', vd_*) as text lines; [] for builds without it"""
+    if "vd_count" not in rec:
+        return []
+    out = []
+    if not rec["vd_count"] or rec["vd_count"] != rec.get("cpu_count"):
+        out.append("vector fault: no vector-fault record for this exception (none yet, or the pool top was not kept)")
+    else:
+        r = rec
+        out.append(f"vector fault: VEC[63] = {r['vd_vec63']:#010x} at the fault; " +
+                   _cmp_text(r["vd_cmp"], r["vd_bad1"], r["vd_exp1"], r["vd_bad2"], r["vd_exp2"]))
+        sfc, us = r["vd_sfc"], r["vd_sfc_us"]
+        out.append("  " + ("no SFC-off window since boot" if not sfc >> 8 else "no SFC-off window in the last 170 s" if us == NONE32
+                           else f"SFC-off window ({SFC_KINDS.get(sfc & 0xFF, sfc & 0xFF)}, #{sfc >> 8}) ended {us} us before") +
+                   "; " + ("no erase/program since boot" if r["vd_wr_ms"] == NONE32 else
+                           f"last erase/program {r['vd_wr_ms']} ms before"))
+        rad = r["vd_radio"]
+        out.append(f"  radio: Wi-Fi {WIFI_ROLES[rad & 3]} link {'up' if rad >> 2 & 1 else 'down'}, headphone stream "
+                   f"{'on' if rad >> 8 & 1 else 'off'}{', media channel open' if rad >> 9 & 1 else ''}")
+        a = r["vd_attach"]
+        out.append("  runtime attaches: " + ("none" if not a & 0xFF else
+                   f"{a & 0xFF}, last VEC[{a >> 8 & 0xFF}] {r['vd_attach_ms']} ms before (icfg {a >> 16:#x})"))
+        out.append(f"  bus: CACHE_CON {r['vd_cache_con']:#x} SFC_CON {r['vd_sfc_con']:#x} AXI inv rd/wr id "
+                   f"{r['vd_axi_rd_inv']:#x}/{r['vd_axi_wr_inv']:#x} write-limit errors C0 {r['vd_c0_wr_err']} PRP "
+                   f"{r['vd_prp_wr_err']} (id {r['vd_prp_wr_id']:#x}) ICFG7 {r['vd_icfg63']:#010x}")
+    if "vd_live_cmp" in rec:
+        out.append(f"  now: VEC[63] {rec['vd_live_vec63']:#010x}, " + _cmp_text(rec["vd_live_cmp"], 0, 0, 0, 0).split(":")[0] +
+                   f", SFC-off windows since boot {rec['vd_live_sfc_n']}")
+    return out
+
+
 def report(rec, syms=None, elf_note=""):
     """the text lines for one reset record (linkdiag decode's 'reset' dict)"""
     d = lambda a: syms.describe(a) if syms else f"{a:#x}"        # noqa: E731
@@ -183,6 +229,7 @@ def report(rec, syms=None, elf_note=""):
             out.append("  vector table at the fault: " + ("every entry 0x02xxxxxx or 0x01C0xxxx (lcd.c's scan: the top "
                                                           "bits only)" if not rec["vec_bad"] else
                        f"{rec['vec_bad']} bad, first VEC[{rec['vec_first'] - 1}] = {rec['vec_val']:#010x}"))
+        out += ["  " + ln for ln in vec_lines(rec)]
     else:
         out.append("CPU exception: none recorded")
     return out
