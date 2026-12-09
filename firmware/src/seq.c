@@ -646,6 +646,270 @@ static __attribute__((noinline)) void keys_on(uint32_t key)
     kz.trk = song.sel;
 }
 
+/* ---------------------------------------------------------------------------------------------- the arpeggiator ---
+ * KEYS on a track whose ARP MODE is on (the ARP pages: P_AMODE .. P_ASLIDE): the keys held are a chord the arp plays a
+ * note at a time on the tempo's grid. One arp at a time: the track whose keys made the chord (a LATCHed chord plays on
+ * while another track is selected and played; a chord on another arp track takes over). Playing, a beat starts where
+ * the Grids clock's every 4th 1/16 does (gclk: the step tracks' 1/16s, counted alike, so tempo changes and an external
+ * clock keep it on them) and RATE divides it into 1, 2, 3, 4, 6 or 8 at the points a track of that DIV starts its
+ * steps (the carried remainder: floor(k x beat / n); the odd 1/8s, 1/16s and 1/32s late by the track's SWING, as
+ * step_samples does): an arp note sounds in the block such a step does. Stopped: the same grid from the chord's first
+ * key, at the tempo. A note plays as a KEYS note does (drum_play at its note: a drum transposed), at 96 (127
+ * accented), no MIDI out; a gated model's gate (ACID) counts down GATE; a SAMPLE note with SUS holds GATE. Armed and
+ * playing: each note recorded as a KEYS note is (rec_hit), one a step. Not in a shared session (its notes would be
+ * voices the partner does not hear): the keys play as KEYS there */
+#define ARP_N 8u                                        /* notes in a chord */
+static const uint8_t ARP_DIV[6] = {0, 1, 4, 2, 5, 3};   /* P_ARATE -> the N_DIV id: 1/4 1/8 8T 1/16 16T 1/32 */
+static struct {
+    uint32_t keys;                                      /* the keys held into the arp (bit per key) */
+    uint32_t nkeys;                                     /* .. the chord's notes' keys */
+    uint32_t pos;                                       /* samples since the beat began */
+    uint32_t idx;                                       /* the chord's notes played (its pattern's place) */
+    uint32_t rng;                                       /* RND (MODE, ACCNT, SLIDE): its own (PROB's left alone) */
+    uint32_t rcnt;                                      /* live record: the step count last written + 1 */
+    uint8_t sub;                                        /* the beat's next arp step (0: the beat's own, at its line) */
+    uint8_t den;                                        /* .. its steps a beat (RATE) */
+    uint8_t trk, n;                                     /* the track it plays; the chord's notes */
+    uint8_t now;                                        /* a new chord: its first note in the next block */
+    uint8_t slid;                                       /* the note sounding glides into the next (SLIDE) */
+    int8_t cur;                                         /* the note sounding (the ARP page) */
+    int8_t nt[ARP_N];                                   /* the chord (NOTE - 60) as played */
+    int8_t up[ARP_N];                                   /* .. low to high */
+    uint8_t key[ARP_N];                                 /* .. as played: each note's key */
+} arp;
+
+/* the arp plays track t's keys: MODE on, no shared session */
+static int arp_on(const track_t *t)
+{
+#if FELUCCA_BLE && FELUCCA_HEADPHONE_AUDIO
+    if (midi_session_role())
+        return 0;
+#endif
+    return arp_get(t, P_AMODE) > 0;
+}
+
+/* the chord's note number i of its pattern (MODE; RND: the order UP) over OCT octaves, into *pass the pattern's length */
+static int32_t arp_pick(const track_t *t, uint32_t i, uint32_t *pass)
+{
+    uint32_t n = arp.n ? arp.n : 1u, len = n * (uint32_t)clamp(arp_get(t, P_AOCT), 1, 4), j = i % len, k;
+    *pass = len;
+    if (arp_get(t, P_AMODE) == 2) {                    /* DOWN */
+        j = len - 1u - j;
+    } else if (arp_get(t, P_AMODE) == 3) {             /* UP-DN: the top and the bottom once */
+        *pass = len > 1u ? 2u * len - 2u : 1u;
+        k = i % *pass;
+        j = k < len ? k : *pass - k;
+    }
+    return clamp((arp_get(t, P_AMODE) == 4 ? arp.nt : arp.up)[j % n] + 12 * (int32_t)(j / n), NT_MIN, NT_MAX);
+}
+
+/* the arp steps a beat by t's RATE; RATE changed (or the arp moved to another track's): the beat's next step is the
+ * first of the new ones not passed yet */
+static uint32_t arp_grid(const track_t *t, uint32_t beat)
+{
+    uint32_t den = DIV_DEN[ARP_DIV[clamp(arp_get(t, P_ARATE), 0, 5)]];
+    if (den != arp.den) {
+        arp.den = (uint8_t)den;
+        if (arp.sub)
+            arp.sub = (uint8_t)(arp.pos >= beat ? den : arp.pos * den / beat + 1u);
+    }
+    return den;
+}
+
+/* the chord ends: a slid note's held gate closes (one counting GATE ends by itself) */
+static void arp_stop(void)
+{
+    track_t *t = &trk[arp.trk % NTRK];
+    if (arp.slid && t->gate_n && t->gate_n != GATE_HELD)
+        acid_gate_off(t);
+    arp.n = 0;
+    arp.nkeys = 0;
+    arp.slid = 0;
+}
+
+/* the chord's notes whose keys are in mask leave it */
+static __attribute__((noinline)) void arp_drop(uint32_t mask)
+{
+    uint32_t i, k = 0, u = 0;
+    int8_t gone[ARP_N];
+    for (i = 0; i < arp.n; i++) {
+        if ((mask >> arp.key[i]) & 1u) {
+            gone[u++] = arp.nt[i];
+            continue;
+        }
+        arp.nt[k] = arp.nt[i];
+        arp.key[k++] = arp.key[i];
+    }
+    for (i = 0, u = 0; i < arp.n; i++) {               /* (the sorted ones: each gone note once) */
+        uint32_t g;
+        for (g = 0; g < arp.n - k && gone[g] != arp.up[i]; g++)
+            ;
+        if (g < arp.n - k) {
+            gone[g] = (int8_t)-128;
+            continue;
+        }
+        arp.up[u++] = arp.up[i];
+    }
+    arp.n = (uint8_t)k;
+    arp.nkeys &= ~mask;
+    if (!k)
+        arp_stop();
+}
+
+/* a key pressed into the arp (KEYS, track sel's MODE on): with no key held a new chord (a latched one replaced, another
+ * track's ended); else the chord gains its note. A new chord's first note: at once stopped, or playing within a
+ * quarter of an arp step after its grid point (a late press); else at the next one */
+static __attribute__((noinline)) void arp_key_on(uint32_t key)
+{
+    track_t *t = TSEL;
+    int32_t nt;
+    uint32_t i, den, beat, at;
+    if (!keys_note(t, key, &nt))
+        return;                                         /* (a black key on a CHOP track) */
+    if (arp.trk != song.sel || !arp.keys) {
+        arp_stop();
+        arp.trk = song.sel;
+    }
+    arp.keys |= 1u << key;
+    for (i = 0; i < arp.n && arp.nt[i] != nt; i++)
+        ;
+    if (i < arp.n || arp.n >= ARP_N)
+        return;                                         /* (the note in it already, or the chord full) */
+    arp.nt[arp.n] = (int8_t)nt;
+    arp.key[arp.n] = (uint8_t)key;
+    for (i = arp.n; i && arp.up[i - 1u] > nt; i--)
+        arp.up[i] = arp.up[i - 1u];
+    arp.up[i] = (int8_t)nt;
+    arp.nkeys |= 1u << key;
+    if (arp.n++)
+        return;
+    arp.idx = 0;
+    arp.slid = 0;
+    t->key_nt = (int8_t)nt;                             /* (a new step's note: as KEYS) */
+    if (!song.playing) {
+        arp.now = 1;
+        return;
+    }
+    beat = beat_samples();
+    den = arp_grid(t, beat);
+    at =arp.sub ? beat * (arp.sub - 1u) / den : 0u;
+    arp.now = arp.sub && arp.sub <= den && arp.pos >= at && arp.pos - at < beat / den / 4u;
+}
+
+/* a key let go: out of the chord unless LATCHed */
+static void arp_keys_off(uint32_t mask)
+{
+    arp.keys &= ~mask;
+    if (!arp_get(&trk[arp.trk % NTRK], P_ALATCH) && (arp.nkeys & mask))
+        arp_drop(mask);
+}
+
+/* live record of an arp note (playing, armed): into the nearest step as a KEYS note (rec_hit, its NOTE; SLIDE when it
+ * glides on), one a step (a faster arp: the step's first); no TIEs: GATE plays as the step's own */
+static __attribute__((noinline)) void arp_rec(track_t *t, int32_t nt, uint32_t vel, uint32_t slide)
+{
+    uint32_t pos = t->seq_pos, cur = step_samples(t, div_period((uint32_t)t->p[P_SDIV], t->seq_rem), t->seq_cnt);
+    uint32_t c = t->seq_cnt + (pos >= 0x7FFFFFFFu || pos > cur / 2u) + 1u, idx;
+    if (c == arp.rcnt)
+        return;
+    arp.rcnt = c;
+    idx = rec_hit(t, vel);
+    t->step[idx].nt = (int8_t)nt;
+    t->step[idx].slide = (uint8_t)slide;
+}
+
+/* one arp step: the pattern's next note on track t (per: an arp step's samples) */
+static __attribute__((noinline)) void arp_step(track_t *t, uint32_t per)
+{
+    const dmodel_t *m = trk_model(t);
+    uint32_t i = arp.idx++, pass, a = (uint32_t)arp_get(t, P_AACC), s = (uint32_t)arp_get(t, P_ASLIDE),
+             g = (uint32_t)arp_get(t, P_AGATE);
+    uint32_t r, acc, slide, vel, age = dvage, k;
+    int32_t nt;
+    arp.rng = arp.rng * 1664525u + 1013904223u;
+    r = arp.rng >> 16;
+    nt = arp_pick(t, i, &pass);
+    if (arp_get(t, P_AMODE) == 5)                      /* RND: any of them */
+        nt = arp_pick(t, r % pass, &pass);
+    acc = a == 1u ? i % pass == 0u : a >= 2u && a <= 4u ? (i + 1u) % a == 0u : a == 5u && r % 3u == 0u;
+    slide = m->gate && (s >= 1u && s <= 3u ? (i + 1u) % (s + 1u) == 0u : s == 4u || (s == 5u && (r & 256u)));
+    vel = acc ? 127u : 96u;
+    if (m->gate) {
+        dvoice_t *v = &t->v[0];
+        model_follow(t);
+        if (arp.slid && v->active && (v->x[2] & 1)) {   /* the last note glides here: no restart */
+            t->nt = (int8_t)nt;
+            v->vel = (uint8_t)vel;
+            m->glide(t, v);
+        } else {
+            drum_play(t, vel, nt);
+        }
+        t->gate_n = slide ? per + per / 2u : g ? per / 10u * g : acid_gate_len(t, per);   /* (a slide: open past the
+                                                         * next step, swung too) */
+        if (!t->gate_n)
+            t->gate_n = 1;
+        t->slide_in = 0;
+    } else {
+        drum_play(t, vel, nt);
+        for (k = 0; g && k < NDV; k++)                  /* SAMPLE with SUS: GATE (TRK: a step, as its hits) */
+            if (t->v[k].age > age && smpl_gated(t, &t->v[k]) && !t->v[k].inc[1])
+                t->v[k].x[1] = (int32_t)(per / 10u * g);
+    }
+    arp.slid = (uint8_t)slide;
+    arp.cur = (int8_t)nt;
+    t->key_nt = (int8_t)nt;
+    if (((song.rec >> arp.trk) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED())
+        arp_rec(t, nt, vel, slide);
+}
+
+/* every block before the steps (events_block, adv: the steps' advance): MODE off or a session ends the chord, LATCH
+ * off drops the notes let go; the arp's grid moves on (playing: on the Grids clock's beats, before grids_tick moves
+ * it) and its step due plays (one a block: a tempo jump drops the others, as a roll's) */
+static __attribute__((noinline)) void arp_block(uint32_t adv)
+{
+    track_t *t = &trk[arp.trk % NTRK];
+    uint32_t beat = beat_samples(), den = arp_grid(t, beat), line = 0, fired = 0, sw = 0;
+    if (arp.n && !arp_on(t))
+        arp_stop();
+    else if (arp.n && !arp_get(t, P_ALATCH) && (arp.nkeys & ~arp.keys))
+        arp_drop(arp.nkeys & ~arp.keys);
+    if (song.playing) {
+        if (gclk.pos >= 0x7FFFFFFFu) {                  /* PLAY: the first beat (as grids_tick) */
+            line = 1;
+            arp.pos = CLK_FOLLOWS() ? adv : 0u;
+        } else if (!((gclk.cnt + 1u) & 3u) && gclk.pos + adv >= grids_l16(gclk.cnt)) {
+            line = 1;                                   /* a beat's first 1/16 starts in this block */
+            arp.pos = gclk.pos + adv - grids_l16(gclk.cnt);
+        } else {
+            arp.pos += adv;
+        }
+        if (arp.now && !line && arp.n) {                /* a late press: the grid point just gone */
+            arp_step(t, beat / den);
+            fired = 1;
+        }
+    } else {
+        if (!arp.n)
+            return;
+        arp.pos += adv;
+        if (arp.now || arp.pos >= beat) {               /* the chord's first key, or the tempo's next beat */
+            line = 1;
+            arp.pos = arp.now || arp.pos - beat >= beat ? 0u : arp.pos - beat;
+        }
+    }
+    arp.now = 0;
+    if (line)
+        arp.sub = 0;
+    if (!(den & 1u))                                    /* 1/8 1/16 1/32: the odd ones late by SWING (step_samples) */
+        sw = (uint32_t)track_swing(t) * (beat / den) / 250u;
+    while (arp.sub < den && (arp.sub ? arp.pos >= beat * arp.sub / den + ((arp.sub & 1u) ? sw : 0u) : line)) {
+        arp.sub++;
+        if (arp.n && !fired) {
+            arp_step(t, beat / den);
+            fired = 1;
+        }
+    }
+}
+
 static void keyboard_block(void)
 {
     uint32_t cur = fm1_in.notes, ch = cur ^ kb_prev, i, key;
@@ -690,14 +954,20 @@ static void keyboard_block(void)
     }
     if (kz.key && ((ch >> (kz.key - 1u)) & 1u) && !((cur >> (kz.key - 1u)) & 1u))
         keys_off();                                 /* KEYS: the sounding key let go, whoever has the keys now */
+    if (arp.keys & ch & ~cur)
+        arp_keys_off(arp.keys & ch & ~cur);         /* the arp's keys let go, whoever has the keys now */
     if (kz.rec)
         keys_tie();                                 /* KEYS live record: the held note's TIEs (before this block's
                                                      * presses: a legato key in the block that passes a middle finds
                                                      * its TIE, the SLIDE goes there) */
     if (song.seq_mode == 3u) {                      /* KEYS: the presses play the selected track */
         for (key = 0; key < 27u; key++)
-            if (((ch & cur) >> key) & 1u)
-                keys_on(key);
+            if (((ch & cur) >> key) & 1u) {
+                if (arp_on(TSEL))
+                    arp_key_on(key);                /* ARP on: the key into the arp's chord */
+                else
+                    keys_on(key);
+            }
         ch &= ~cur;                                 /* (releases still send their note-off, as on the grid) */
     } else if (song.seq_mode == 1u) {
         ch &= ~cur;                                 /* the STEP grid / TRACKS / COMP ducks (ui_input.c) own presses; releases
@@ -881,6 +1151,7 @@ static void seq_start(void)
         t->rat_n = 0;
         t->rng = 0x9E3779B9u * (i + 1u);           /* PROB: the same variations after every PLAY */
     }
+    arp.rcnt = 0;                                   /* (the arp's live record: a step count from PLAY) */
     gclk.pos = 0x7FFFFFFF;                          /* Grids step 0 on the first block too */
     gclk.cnt = 0xFFFFFFFFu;
     gclk.rem = 0;
@@ -1156,6 +1427,8 @@ static void events_block(uint32_t n)
     if (run) {
         if (chain.running)
             chain_tick(seq_n);                       /* song.c: a row ends in this block -> the next one */
+        arp_block(seq_n);                            /* the arpeggiator (before the steps: a note it records into the
+                                                      * step about to play replaces that step's hit) */
         for (i = 0; i < NTRK; i++)
             seq_tick(&trk[i], seq_n);
         grids_tick(seq_n);

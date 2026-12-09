@@ -50,6 +50,12 @@ const fresh = (o) => createMockDevice(data, o);
   ok(back.tracks[4].p.length === 82 && same(back.tracks[4].p.slice(ia), [9, 100, 127, 2, 1, 1]) && same(back.tracks[0].p.slice(ia), [0, 0, 40, 0, 0, 0])
     && rb[x2] === 9 && rb[x2 + 2] === 87 && rb[P.LAYOUT.project.xp2] === 0 && rb[P.LAYOUT.project.xp3 + 2 * 4] === 1 && rb[P.LAYOUT.project.xp3 + 2 * 4 + 1] === 1 && eqb(P.encodeProject(back), rb),
     "project: ATK SUS REL LOOP in xp2, PLAY CUT in xp3 (their offset from the power-on value; 0 = before them), round trip");
+  const x4 = P.LAYOUT.project.xp4;
+  rec.tracks[2].arp = [3, 5, 4, 0, 1, 0, 0];
+  const ra = P.encodeProject(rec), aback = P.decodeProject(ra);
+  ok(same(aback.tracks[2].arp, [3, 5, 4, 0, 1, 0, 0]) && same(P.decodeProject(fresh().flashObjects(0).record).tracks[2].arp, [0, 3, 1, 0, 0, 0, 0])
+    && ra[x4 + 7 * 2] === 3 && ra[x4 + 7 * 2 + 1] === 2 && ra[x4 + 7 * 2 + 2] === 3 && ra[x4] === 0 && eqb(P.encodeProject(aback), ra),
+    "project: the arpeggiator in xp4 (MODE .. SLIDE, their offset from the power-on value; 0 = before it: ARP OFF), round trip");
 }
 
 /* ------------------------------------------------------------ the copies agree --- */
@@ -135,10 +141,11 @@ const fresh = (o) => createMockDevice(data, o);
   ok(P.LAYOUT.xp2Def.every((d, j) => data.tp[data.P.indexOf("SATK") + j].def === d) && P.LAYOUT.xp2Def.length === 4
     && data.P.indexOf("SATK") === c.P_NSTORED + P.LAYOUT.xpDef.length && data.P.indexOf("SCUT") === c.P_COUNT - 1
     && same(P.LAYOUT.xp3Def, ["SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].def))
+    && same(P.LAYOUT.xp4Def, data.arpDef) && P.LAYOUT.project.xp4 === data.layout.project.xp4
     && P.LAYOUT.smpl === c.DM_SMPL && P.LAYOUT.uprFenv === c.UPR_FENV && P.LAYOUT.uprFx[c.UPR_FENV] === data.P.indexOf("FENV")
     && same(P.LAYOUT.envMax, ["SATK", "SSUS", "SREL", "SLOOP", "SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].max))
     && same(P.LAYOUT.envDef, ["SATK", "SSUS", "SREL", "SLOOP", "SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].def)),
-  "layout: ATK SUS REL LOOP (xp2), PLAY CUT (xp3), their defaults and ranges, SAMPLE's model id, FILTER ENV's place in a preset's FX");
+  "layout: ATK SUS REL LOOP (xp2), PLAY CUT (xp3), the arp (xp4), their defaults and ranges, SAMPLE's model id, FILTER ENV's place in a preset's FX");
   ok(P.LAYOUT.xpDef.every((d, j) => data.tp[c.P_NSTORED + j].def === d)
     && same(P.LAYOUT.timing, ["SLEN", "SDIV", "SSWING", "SRC"].map((n) => data.P.indexOf(n))), "layout: the step-byte parameters' defaults, the timing ids");
   ok(P.MAGIC.PROJ === data.magic.PROJ && P.MAGIC.LK === data.magic.LK && P.MAGIC.VAR === data.magic.VAR && P.MAGIC.UPR === data.magic.UPR

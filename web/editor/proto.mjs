@@ -87,6 +87,8 @@ export const LAYOUT = {
   xpDef: [0, 0, 0, 64, 96, 96, 127], // P_RKEY P_SRR P_ITYPE P_IA P_IB P_IC P_IMIX: their power-on values (xp; FDRF: step rsv)
   xp2Def: [0, 0, 40, 0], // P_SATK P_SSUS P_SREL P_SLOOP (the SAMPLE model's ATK SUS REL LOOP): xp2; 0 in every record before them
   xp3Def: [0, 0], // P_SPLAY P_SCUT (the SAMPLE model's PLAY: KEY 0, CHOP 1; CUT OFF 0, ON 1): xp3; 0 before them
+  xp4Def: [0, 3, 1, 0, 0, 0, 0], // the arpeggiator's MODE RATE OCT GATE LATCH ACCNT SLIDE (OFF, 1/16, OCT 1 ...): xp4, a track's
+  // arp (not in DUMP: the device keeps them packed, outside its knobs); 0 in every record before it
   envDef: [0, 0, 40, 0, 0, 0], // a SAMPLE user preset's ATK SUS REL LOOP PLAY CUT: their power-on values
   envMax: [127, 127, 127, 4, 1, 1], // .. their ranges (from 0; LOOP OFF FWD PING LOOPI ONE)
   uprKbit: [3, 1, 2], // the SOUND knobs (DRIVE DECAY TONE) whose bytes' top bits are a SAMPLE preset's bits 23..25
@@ -94,7 +96,7 @@ export const LAYOUT = {
   uprFenv: 15, // FILTER ENV's place in a user preset's FX (-64..63; the others 0..127)
   timing: [22, 23, 24, 30], // P_SLEN P_SDIV P_SSWING P_SRC: a variation's own timing
   project: { size: 3840, g: 8, sel: 90, rsv: 91, t: 94, trk: 394, trkStep: 138, lk_n: 3246, lk_link: 3248, var_link: 3252,
-    var_len: 3256, xp: 3258, xp2: 3314, xp3: 3346, song: 3762, name: 3798, pre: 3810, pre_ed: 3826, sum: 3836 },
+    var_len: 3256, xp: 3258, xp2: 3314, xp3: 3346, xp4: 3362, song: 3762, name: 3798, pre: 3810, pre_ed: 3826, sum: 3836 },
   locks: { size: 3208, slot: 4, on: 5, count: 6, key: 8, val: 2056, lock: 3080 },
   vars: { slot: 4, used: 6, d: 8 },
   presets: { size: 3204, slot: 33, fx: 10, mv: 3172, sizeV1: 1284 },
@@ -590,7 +592,8 @@ export function decodeProject(b) {
       steps.push({ flags: b[s] & 0x3f, cond: b[s + 1], note: v.getInt8(s + 2) + STEP.NT_OFFSET,
         micro: f ? 0 : Math.max(-STEP.MICRO_MAX, Math.min(STEP.MICRO_MAX, v.getInt8(s + 3))) });
     }
-    tracks.push({ p, steps, pre: v.getUint16(L.pre + 2 * k, true), preEd: b[L.pre_ed + k] });
+    const arp = LAYOUT.xp4Def.map((d, j) => d + v.getInt8(L.xp4 + LAYOUT.xp4Def.length * k + j)); // xp4 (FDRF: 0 there)
+    tracks.push({ p, steps, pre: v.getUint16(L.pre + 2 * k, true), preEd: b[L.pre_ed + k], arp });
   }
   let name = "";
   for (let i = 0; i < LAYOUT.nameLen && b[L.name + i]; i++) name += String.fromCharCode(b[L.name + i]);
@@ -624,6 +627,7 @@ export function encodeProject(p, format = "FDRG") {
     for (let j = 0; j < n2 && !f; j++) // .. xp2 (an FDRF record: 0 there)
       b[L.xp2 + n2 * k + j] = (Math.max(-128, Math.min(255, t.p[LAYOUT.pStored + nx + j] ?? LAYOUT.xp2Def[j])) - LAYOUT.xp2Def[j]) & 255;
     LAYOUT.xp3Def.forEach((d, j) => { if (!f) b[L.xp3 + LAYOUT.xp3Def.length * k + j] = (Math.max(-128, Math.min(255, t.p[LAYOUT.pStored + nx + n2 + j] ?? d)) - d) & 255; });
+    LAYOUT.xp4Def.forEach((d, j) => { if (!f) b[L.xp4 + LAYOUT.xp4Def.length * k + j] = (Math.max(-128, Math.min(255, t.arp?.[j] ?? d)) - d) & 255; });
     v.setUint16(L.pre + 2 * k, t.pre, true);
     b[L.pre_ed + k] = t.preEd ? 1 : 0;
   });

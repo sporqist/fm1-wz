@@ -51,6 +51,12 @@ static const char *const N_SLOOP[] = {"OFF", "FWD", "PING", "LOOPI", "ONE"};   /
                                                                      * (dm_sample.c; stored: append only) */
 static const char *const N_SPLAY[] = {"KEY", "CHOP"};                /* P_SPLAY: the SAMPLE model's PLAY (dm_sample.c) */
 static const char *const N_LSRC[] = {"LFO1", "LFO2"};                /* an LFO DEST slot's SRC */
+/* the arpeggiator's (seq.c arp_*; stored: append only) */
+static const char *const N_AMODE[] = {"OFF", "UP", "DOWN", "UP-DN", "PLAYD", "RND"};
+static const char *const N_ARATE[] = {"1/4", "1/8", "8T", "1/16", "16T", "1/32"};   /* seq.c ARP_DIV: the N_DIV ids */
+static const char *const N_AGATE[] = {"TRK", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
+static const char *const N_AACC[] = {"OFF", "1ST", "2ND", "3RD", "4TH", "RND"};
+static const char *const N_ASLIDE[] = {"OFF", "2ND", "3RD", "4TH", "ALL", "RND"};
 static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR"};   /* INSERT
                                                                      * TYPE (IT_; insert.c) */
 static const char *const N_IBITS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -62,7 +68,7 @@ static const char *const N_IRATE[] = {"689", "919", "1.1k", "1.4k", "1.8k", "2.2
     [b + LF_RATE] = PD("RATE", rf, 0, 127, 23), [b + LF_MORPH] = PD("MORPH", F_INT, 0, 127, 0),              \
     [b + LF_DEPTH] = PD("DEPTH", F_BIPCT, -64, 64, 0), [b + LF_DEST] = PD("DEST", F_LDEST, 0, 27, 0),        \
     [b + LF_TRIG] = PE("TRIG", N_LTRIG, 2), [b + LF_PHASE] = PD("PHASE", F_LPHASE, 0, 127, 0)
-static const param_desc_t TP[P_COUNT] = {
+static const param_desc_t TP[P_NPARAM] = {
     [P_MODEL] = PE("MODEL", N_MODEL, 0),
     [P_LEVEL] = PD("LVL", F_DB, 0, 127, 104),
     [P_PAN] = PD("PAN", F_BIPCT, -64, 63, 0),
@@ -122,7 +128,35 @@ static const param_desc_t TP[P_COUNT] = {
                                                     * never released); ONE (to END whatever the gate) */
     [P_SPLAY] = PE("PLAY", N_SPLAY, 0),            /* KEY as before; CHOP: a hit's note picks the sample (chop) */
     [P_SCUT] = PE("CUT", N_ONOFF, 0),              /* OFF as before (hits overlap); ON: a hit cuts the one sounding */
+    [P_AMODE] = PE("MODE", N_AMODE, 0),            /* the arpeggiator (seq.c arp_*): OFF as before */
+    [P_ARATE] = PE("RATE", N_ARATE, 3),            /* 1/16 */
+    [P_AOCT] = PD("OCT", F_INT, 1, 4, 1),
+    [P_AGATE] = PE("GATE", N_AGATE, 0),            /* TRK: ACID's own GATE knob */
+    [P_ALATCH] = PE("LATCH", N_ONOFF, 0),
+    [P_AACC] = PE("ACCNT", N_AACC, 0),
+    [P_ASLIDE] = PE("SLIDE", N_ASLIDE, 0),
 };
+/* the ARP page's GATE and SLIDE on a model without a note length (no gate): an empty column, no knob */
+static const param_desc_t TP_NONE = PD("-", F_INT, 0, 0, 0);
+
+/* the arpeggiator's settings in track_t.arp: a field each (MODE 3 bits, RATE 3, OCT 2, GATE 4, LATCH 1, ACCNT 3,
+ * SLIDE 3), each the offset from its default, so a track at 0 has the power-on settings (ARP OFF) */
+static const uint8_t ARP_SH[ARP_NP] = {0, 3, 6, 8, 12, 13, 16}, ARP_W[ARP_NP] = {3, 3, 2, 4, 1, 3, 3};
+static int32_t arp_wget(uint32_t w, uint32_t id)      /* setting id of the packed word w */
+{
+    uint32_t i = id - P_AMODE, m = (1u << ARP_W[i]) - 1u;
+    int32_t v = (int32_t)((w >> ARP_SH[i]) & m) + TP[id].def;
+    return v > TP[id].max ? v - (int32_t)m - 1 : v;
+}
+static uint32_t arp_wset(uint32_t w, uint32_t id, int32_t v)   /* .. w with it set to v (in its range) */
+{
+    uint32_t i = id - P_AMODE, m = (1u << ARP_W[i]) - 1u;
+    v = clamp(v, TP[id].min, TP[id].max);
+    return (w & ~(m << ARP_SH[i])) | ((uint32_t)(v - TP[id].def) & m) << ARP_SH[i];
+}
+static int32_t arp_get(const track_t *t, uint32_t id) { return arp_wget(t->arp, id); }
+static void arp_set(track_t *t, uint32_t id, int32_t v) { t->arp = arp_wset(t->arp, id, v); }   /* (the UI; the ISR
+                                                                                                  * reads it whole) */
 
 static const param_desc_t GP[G_COUNT] = {
     [G_BPM] = PD("BPM", F_BPM, 40, 240, 120),
@@ -205,6 +239,10 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
         return model_edit(&DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS], id - P_E0);
     if (id == P_RSTRCT && t->p[P_RMODEL] == RS_CHORD)
         return &RS_CHORD_DESC;
+    if ((id == P_AGATE || id == P_ASLIDE) && !DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS].gate &&
+        (id == P_ASLIDE || (uint32_t)t->p[P_MODEL] % NMODELS != DM_SMPL))
+        return &TP_NONE;                              /* the arp: GATE on a note with a length (ACID, SAMPLE), SLIDE
+                                                       * where the voice glides (ACID) */
     return &TP[id];
 }
 

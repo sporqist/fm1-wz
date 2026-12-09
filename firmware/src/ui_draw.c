@@ -2053,6 +2053,52 @@ static void graph_chorus(void)
     }
 }
 
+/* ARP 1/2 and 2/2 (seq.c arp_*): the note sounding in large, the chord's notes under it and what the keys do; at the
+ * right a pass of the pattern (MODE over OCT; RND: the notes it picks from), low notes low, the note sounding filled */
+static void graph_arp(void)
+{
+    const track_t *t = TSEL;
+    uint32_t n = arp.n, mine = arp.trk == song.sel && n, pass, len, i, cur;   /* (n: the ISR may change it meanwhile) */
+    int32_t lo, hi, x;
+    char b[40];
+    if (!arp_get(t, P_AMODE)) {
+        md_text(4, 4, &MD_F3, 4, "OFF", C_INK);
+        md_ink(4, 44, "MODE TURNS IT ON");
+        return;
+    }
+    md_text(4, 4, &MD_F3, 4, mine ? (note_text(b, 60 + arp.cur), b) : "--", C_INK);
+    b[0] = 0;
+    for (i = 0; mine && i < n && i < 6u; i++) {    /* the chord low to high (2 lines) */
+        note_text(b + str_len(b), 60 + arp.up[i]);
+        str_append(b, i == 2u ? "\n" : " ", sizeof b);
+    }
+    for (i = 0, x = 0; b[i]; i++)
+        if (b[i] == '\n') {
+            b[i] = 0;
+            x = (int32_t)i + 1;
+        }
+    md_ink(4, 44, mine ? b : !keys_mode() ? "SCL: KEYS ON" : "HOLD KEYS");
+    if (mine && x)
+        md_ink(4, 58, b + x);
+    md_ink(4, 76, !mine ? "" : arp_get(t, P_ALATCH) ? "LATCHED" : "HELD");
+    cv_hdot(100, 235, 88, C_INK);
+    if (!mine)
+        return;
+    arp_pick(t, 0, &pass);
+    len = pass < 32u ? pass : 32u;
+    lo = arp.up[0];
+    hi = arp.up[n - 1u] + 12 * (clamp(arp_get(t, P_AOCT), 1, 4) - 1);
+    cur = arp.idx ? (arp.idx - 1u) % pass : 0xFFFFFFFFu;
+    for (i = 0; i < len; i++) {
+        int32_t nt = arp_pick(t, i, &pass), x0 = 100 + (int32_t)(i * 136u / len), w = (int32_t)(136u / len) - 1;
+        int32_t y = 80 - (hi > lo ? (nt - lo) * 72 / (hi - lo) : 36);
+        if (arp_get(t, P_AMODE) != 5 && i == cur)
+            cv_ink(x0, y, w > 1 ? w : 1, 88 - y);     /* the note sounding: a bar to the floor */
+        else
+            cv_ink(x0, y, w > 1 ? w : 1, 4);
+    }
+}
+
 /* INSERT 1/2 and 2/2 (insert.c): the TYPE in large, MIX and SRR under it; at the right a sine's cycle as the track's
  * chain bends it (SRR's steps, then the drive's / CRUSH's curve at MIX, after Skiff's graph_insert), or for the swept
  * ones their sweep over two cycles (PHASR and FLANG a triangle, FLANG's squared, CHOR a sine, as deep as DEPTH). Both
@@ -2127,6 +2173,14 @@ static uint32_t graph_signature(void)
                 16777619u;
     if (pg->graph == GR_SLCR && t->p[P_SLCR])
         h ^= (sl[song.sel].idx + 1u) * 2654435761u;
+    if (pg->graph == GR_ARP) {                        /* the arp's chord and its note sounding (seq.c, the ISR's) */
+        h ^= (uint32_t)keys_mode() * 99991u;
+        if (arp.trk == song.sel && arp.n) {
+            for (i = 0; i < arp.n; i++)
+                h = (h ^ (uint32_t)(uint8_t)arp.up[i]) * 16777619u;
+            h ^= (arp.idx + 1u) * 2654435761u + (uint32_t)(uint8_t)arp.cur * 389u;
+        }
+    }
     if (pg->graph == GR_SLOTS) {
         char nb[NAME_LEN + 1u];
         for (i = 0; i < 4u; i++) {
@@ -2613,6 +2667,9 @@ static uint32_t graph_paint(int whole)
         break;
     case GR_CHO:
         graph_chorus();
+        break;
+    case GR_ARP:
+        graph_arp();
         break;
     case GR_SLOTS:
         cv_oy = 0;

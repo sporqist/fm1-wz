@@ -630,7 +630,9 @@ firmware through `tests/editor_ids.c` → `device_data.json` → `test_editor.mj
   variations' 8 + used bytes, | 1); var_len u16 @3256; xp 8 × 7 B @3258 (track k's P_RKEY + j as (value − its
   power-on value) mod 256 — RKEY 0, SRR 0, ITYPE 0, IA 64, IB 96, IC 96, IMIX 127); xp2 8 × 4 B @3314 (track k's P_SATK + j, the SAMPLE model's ATK SUS REL LOOP, the same encoding — ATK 0,
   SUS 0, REL 40, LOOP 0; 0 in every record before them); xp3 8 × 2 B @3346 (track k's P_SPLAY + j: PLAY KEY 0 / CHOP 1,
-  CUT OFF 0 / ON 1, the same encoding); rsv_mo 400 B @3362 (0); song 36 B @3762; name 12 B @3798
+  CUT OFF 0 / ON 1, the same encoding); xp4 8 × 7 B @3362 (track k's arpeggiator: MODE RATE OCT GATE LATCH ACCNT SLIDE, not
+  among the DUMP parameters, the same encoding — MODE 0 OFF, RATE 3 (1/16), OCT 1, the rest 0; 0 in every record before it:
+  ARP OFF); rsv_mo 344 B @3418 (0); song 36 B @3762; name 12 B @3798
   (characters of `" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/#+"`, 0-padded); pre 8 × u16 @3810 (a factory preset's uid,
   0x8000 | a user slot, 0xFFFF none); pre_ed 8 × u8 @3826; sum u32 @3836 = FNV-1a (32 bit, offset basis 2166136261,
   prime 16777619) of bytes 0..3835 (padding bytes 0). Variation 1 is the record's steps with its tracks' LEN DIV SWG

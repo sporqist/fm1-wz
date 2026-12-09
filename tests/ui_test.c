@@ -4396,6 +4396,8 @@ static void test_screens(void)
             } else if (pg->fam == FAM_LAY) {         /* the layer: OCT+ from EDIT, then EDIT steps */
                 press(ui.home || (cur_page()->fam != FAM_SND && cur_page()->fam != FAM_LAY) ? B_EDIT
                       : cur_page()->fam == FAM_SND ? B_OCTUP : B_EDIT);
+            } else if (pg->fam == FAM_ARP && !ui.keys) {   /* the arpeggiator: ARP with KEYS on (SCL first) */
+                press(B_SCL);
             } else {
                 press(FAM_BTN[pg->fam]);
             }
@@ -6682,6 +6684,57 @@ static void test_keys_release_anywhere(void)
     keys(0);
     ui_frame();
     check("KEYS: ... and its own release ends the new one", !(trk[0].v[0].x[2] & 1));
+}
+
+/* ARP (the arpeggiator, seq.c arp_*): KEYS off it opens GRIDS; KEYS on the ARP pages (again: 2/2, then 1/2), the
+ * selected track's MODE RATE OCT GATE / LATCH ACCNT SLIDE, ARP's LED lit; KEYS off there: GRIDS again. MODE on: a
+ * chord on the keys is the arp's (the page shows it), one note at a time, no KEYS note; GATE and SLIDE empty columns
+ * on a drum (no note length, no glide), shown on ACID */
+static void test_arp_page(void)
+{
+    uint32_t k, notes = 0, ok = 1;
+    int16_t prev = -128;
+    ui_host_init();
+    tap(B_ARP);
+    check("ARP, KEYS off: GRIDS", cur_page()->fam == FAM_GRIDS);
+    tap(B_SCL);
+    tap(B_ARP);
+    check("ARP, KEYS on: ARP 1/2 (MODE RATE OCT GATE), its LED lit", cur_page()->fam == FAM_ARP &&
+          cur_page()->id[0] == P_AMODE && cur_page()->id[3] == P_AGATE && led_on(panel.btn[B_ARP]));
+    tap(B_ARP);
+    k = cur_page()->id[0] == P_ALATCH && cur_page()->id[2] == P_ASLIDE;
+    tap(B_ARP);
+    check("ARP again: ARP 2/2 (LATCH ACCNT SLIDE), then 1/2", k && cur_page()->id[0] == P_AMODE);
+    old_set_model(&trk[0], DM_K909);
+    ui.force = 1;
+    ui_frame();
+    check("ARP on a drum: GATE and SLIDE are empty columns (no note length, no glide)",
+          track_desc(&trk[0], P_AGATE) == &TP_NONE && track_desc(&trk[0], P_ASLIDE) == &TP_NONE &&
+          track_desc(&trk[0], P_AMODE) == &TP[P_AMODE]);
+    old_set_model(&trk[0], DM_ACID);
+    turn(EN_K1, 1);                                  /* MODE: UP */
+    ui_frame();
+    check("ARP 1/2 KNOB 1: MODE UP on the selected track", arp_get(&trk[0], P_AMODE) == 1 && track_desc(&trk[0], P_AGATE) == &TP[P_AGATE]);
+    keys(1u << 14 | 1u << 7 | 1u << 11);             /* G4 C4 E4 */
+    for (k = 0; k < 3000u; k++) {                    /* ~2.2 s at 120 BPM, stopped: the arp on the tempo */
+        ui_frame();
+        if (trk[0].v[0].active && trk[0].nt != prev) {
+            ok &= trk[0].nt == (notes % 3u == 0u ? 0 : notes % 3u == 1u ? 4 : 7);
+            prev = trk[0].nt;
+            notes++;
+        }
+    }
+    check("ARP UP, stopped: C4 E4 G4 in turn, a note a 1/16 (8 a second at 120 BPM)", ok && arp.n == 3u && notes >= 17u &&
+          notes <= 18u);
+    snap_page("arp_chord");
+    check("ARP page: the chord drawn (the pattern's pass at the right)", fb_lit(80, 180) > 300);
+    keys(0);
+    for (k = 0; k < 10u; k++)
+        ui_frame();
+    check("ARP, LATCH off: the keys let go end the chord", arp.n == 0u);
+    tap(B_SCL);                                      /* KEYS off on the ARP page */
+    tap(B_ARP);
+    check("KEYS off on the ARP page: ARP opens GRIDS", cur_page()->fam == FAM_GRIDS);
 }
 
 /* Review Focus 3: with KEYS on, FX held (PERFORM), TRACKS, COMP, the menu and NAME keep their keys */
@@ -10657,6 +10710,7 @@ int main(void)
     test_keys_map_oct();
     test_keys_acid_mono();
     test_keys_release_anywhere();
+    test_arp_page();
     test_keys_owners();
     test_keys_oct_uboot();
     test_keys_live_rec();

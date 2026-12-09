@@ -3,10 +3,10 @@
  * Drum machine fork: 2026 DEADACTIVE */
 /* Drum UI pages: a family per page button (pressing it again steps through its pages), and what
  * the four knobs edit on each page. */
-enum { FAM_HOME, FAM_SND, FAM_LAY, FAM_FX, FAM_SEQ, FAM_GLO, FAM_SAVE, FAM_GRIDS, FAM_LFO, FAM_MIX, FAM_COUNT };
+enum { FAM_HOME, FAM_SND, FAM_LAY, FAM_FX, FAM_SEQ, FAM_GLO, FAM_SAVE, FAM_GRIDS, FAM_LFO, FAM_MIX, FAM_ARP, FAM_COUNT };
 enum { SC_TRACK, SC_GLOBAL, SC_GRID, SC_MIX };   /* knobs edit: the selected track, song.g, the STEP grid, the mixer */
 enum { GR_NONE, GR_MODEL, GR_FX, GR_SLCR, GR_GRID, GR_STEPS, GR_SLOTS, GR_MIX, GR_GRIDS, GR_COMP, GR_LFO, GR_RESON, GR_MOTION, GR_SONG, GR_FILTER,
-       GR_LDEST, GR_INSERT, GR_DLY, GR_REV, GR_CHO };
+       GR_LDEST, GR_INSERT, GR_DLY, GR_REV, GR_CHO, GR_ARP };
 
 #define SND_SLOT 0xC0u                            /* EDIT page ids: SND_SLOT + n = the track's n-th sound knob */
 #define SND_N 20u                                 /* .. at most: 5 SOUND pages (the fifth the SAMPLE model's only) */
@@ -64,12 +64,18 @@ static const page_t PAGES[] = {
     {"DEST", FAM_LFO, SC_TRACK, GR_LDEST, {0xFF, 0xFF, 0xFF, 0xFF}},
     /* HOME's TRACKS mode (spec §3: a HOME tap on HOME; no button of its own): TRACK LEVEL LEN PAN */
     {"TRACKS", FAM_MIX, SC_MIX, GR_MIX, {0xFF, 0xFF, 0xFF, 0xFF}},
+    /* ARP with KEYS on (ui_input.c; KEYS off: GRIDS): the selected track's arpeggiator (seq.c arp_*). Last, so the
+     * pages before keep their numbers (wz_panel.c's saved view) */
+    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_AMODE, P_ARATE, P_AOCT, P_AGATE}},
+    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_ALATCH, P_AACC, P_ASLIDE, 0xFF}},
 };
 #define NPAGES (sizeof(PAGES) / sizeof(PAGES[0]))
 
 /* the button (and LED) of each family; the LAYER pages are EDIT's (OCT+ from SOUND), the COMP pages (HOME 2/3, 3/3)
- * and TRACKS (HOME's TRACKS mode) HOME's; ENV and SCL are free */
-static const uint8_t FAM_BTN[FAM_COUNT] = {B_HOME, B_EDIT, B_EDIT, B_FX, B_SEQ, B_GLO, B_SAVE, B_ARP, B_LFO, B_HOME};
+ * and TRACKS (HOME's TRACKS mode) HOME's; GRIDS and the arpeggiator ARP's (KEYS picks which: ui_input.c); ENV and
+ * SCL are free */
+static const uint8_t FAM_BTN[FAM_COUNT] = {B_HOME, B_EDIT, B_EDIT, B_FX, B_SEQ, B_GLO, B_SAVE, B_ARP, B_LFO, B_HOME,
+                                           B_ARP};
 
 /* the EDIT list of track t: MODEL, its model's TUNE DECAY TONE and 4th knob, its extra knobs, then LVL PAN NOTE
  * CHOKE PRIO (at most 16: 14); the SAMPLE model's then PLAY CUT, and ATK SUS REL LOOP on a page of their own (the 5th:
@@ -116,6 +122,8 @@ static uint32_t page_id(const page_t *pg, uint32_t slot)
     return id;
 }
 
+static int16_t arp_ui;                                /* page_desc: the ARP page's setting as a knob value, its id */
+static uint8_t arp_ui_id;
 static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **valp)
 {
     uint32_t id = page_id(pg, slot);
@@ -132,6 +140,12 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
         *valp = &song.g[id];
         return &GP[id];
     }
-    *valp = &TSEL->p[id];
+    if (id >= P_AMODE && id < P_NPARAM) {             /* the arpeggiator: a copy the knob turns (ui_input: arp_set) */
+        arp_ui = (int16_t)arp_get(TSEL, id);
+        arp_ui_id = (uint8_t)id;
+        *valp = &arp_ui;
+    } else {
+        *valp = &TSEL->p[id];
+    }
     return track_desc(TSEL, id);
 }
