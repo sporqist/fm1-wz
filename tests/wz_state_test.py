@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
-from session_pair import HOME, OK, PLAY, LOCK, PRESET, SOUND, ROOT, device, take
+from session_pair import HOME, OK, PLAY, PRESET, ROOT, device, take
 from session_replica_test import choose
 
 
@@ -156,63 +156,6 @@ class Session:
         self.until(lambda: h.state_phase() == g.state_phase() == 4 and h.state_wait() <= 42)
         return answer
 
-    def fill_at_boundary(self):
-        h = self.h
-        def control(track, request, turn=0, token=0):
-            return struct.pack("<c4BIIBh", b"j", track, 2, 0, 0, request, token,
-                               2 if turn else 1, turn)
-        assert not h.state_queued()
-        for i in range(79):
-            assert h.state_set_local(i % 4, 16 + i)
-        assert h.state_queued() == 79
-        grant = self.exchange(control(4, 340))
-        assert grant[:1] == b"k" and grant[9] & 1, grant
-        before = h.mixer_level(4)
-        reply = self.exchange(control(4, 341, 3, int.from_bytes(grant[5:9], "little")))
-        assert reply[9] >> 4 == 0 and h.state_queued() == 80
-        expected = h.live_level(4)
-        assert expected != before
-        busy = self.exchange(control(5, 342))
-        refused = self.exchange(control(5, 343, 1, int.from_bytes(busy[5:9], "little")))
-        assert refused[9] >> 4 == 2 and h.state_queued() == 80
-        last = self.exchange(control(4, 344))
-        stale = control(4, 345, 7, int.from_bytes(last[5:9], "little"))
-        return expected, stale
-
-    def saturated(self, stop=False):
-        h, g = self.pair
-        rev = h.state_rev()
-        ack = self.delay_acceptance()
-        accepted, stale = self.fill_at_boundary()
-        self.until(lambda: h.state_mask() == g.state_mask() == 31)
-        assert 16 < h.state_queued() < 80
-        assert h.state_rev() == g.state_rev() == rev + 1
-        assert h.live_level(4) == accepted and h.mixer_level(4) != accepted
-        h.device_rx(ack, len(ack))
-        assert self.exchange(stale)[9] >> 4 == 3
-        if stop:
-            assert h.state_capture() == 1 and h.state_hit() == 1
-            old_pan, locks = h.state_pan(), h.state_locks()
-            h.replica_test_stop()
-            self.until(lambda: not h.playing() and not g.playing())
-        age = h.state_age()
-        assert h.state_set_local(4, 89)
-        assert h.live_level(4) == 89
-        self.until(lambda: not h.state_queued())
-        assert h.mixer_level(4) == 89, (stop, accepted, h.mixer_level(4))
-        self.until(lambda: g.mixer_level(4) == 89)
-        if stop:
-            for _ in range(600):
-                self.tick()
-            assert h.state_pan() == old_pan and h.state_locks() == locks and h.state_age() == age
-        assert self.ready() and h.state_rev() == g.state_rev() == rev + 1
-        for i in range(75, 79):
-            assert h.mixer_level(i % 4) == i + 16
-        print("PASS saturated handover, stopped" if stop else "PASS saturated handover, playing")
-
-    def stopped(self):
-        self.saturated(True)
-
     def cue(self):
         h, g = self.pair
         assert h.state_offer()
@@ -272,23 +215,16 @@ class Session:
 
         # Reload the very same named slot, with unchanged values and mask.
         # Grants remain within their one second lifetime in both cases.
-        read = struct.pack("<cBBI", b"g", 4, 0, 801)
-        result = self.exchange(read)
-        assert result[0:1] == b"v" and result[11]
-        edit = b"e" + read[1:] + result[7:11] + b"\x01\x00"
-        before = h.gate(4, 0)
         scope = h.state_scope()
-        assert h.device_load_saved_slot(0)
-        assert self.exchange(edit)[:1] == b"v"
-        assert h.gate(4, 0) == before and h.state_scope() >> 8 != scope >> 8
-        query = struct.pack("<c4BIIBh", b"j", 4, 2, 0, 0, 802, 0, 1, 1)
+        query = struct.pack("<c4BIIBh", b"j", 4, PRESET, 2, 1, 802, 0, 1, 0x4001)   # (a sound load: wz_sounds.c)
         result = self.exchange(query)
-        assert result[:1] == b"k" and result[9] & 1
-        edit = query[:9] + result[5:9] + b"\x02\x01\x00"
-        level = h.mixer_level(4)
+        assert result[:1] == b"k" and result[9] & 128, result
+        edit = query[:9] + result[5:9] + struct.pack("<Bh", 2, 0x4000 + 1)
+        preset = h.preset(4)
         assert h.device_load_saved_slot(0)
-        assert self.exchange(edit)[9] >> 4 == 1
-        assert h.mixer_level(4) == level and not h.state_queued()
+        assert self.exchange(edit)[9] >> 4 & 7 == 1
+        assert h.state_scope() >> 8 != scope >> 8
+        assert h.preset(4) == preset and not h.state_queued()
         self.until(lambda: g.state_scope() == h.state_scope())
         # Current-scope control remains available after the refusals.
         assert g.state_turn(1)
@@ -309,47 +245,8 @@ class Session:
         assert ages == (h.state_age(), g.state_age())
         print("PASS scoped STATE, hit, transport, tempo, menu and grid across STOP and identical slot reload")
 
-    def assets(self):
-        h, g = self.pair
-        original = g.replica_test_sample(0)
-        assert original != h.replica_test_sample(0)
-        self.until(lambda: not h.state_queued())
-        request = 0
-
-        def edit(track, section, field, target=0, turn=1):
-            nonlocal request
-            token = 0
-            for op in (1, 2 if turn else 3):  # VALUE, then TURN or APPLY
-                request += 1
-                packet = struct.pack("<c4BIIBh", b"j", track, section, field, target,
-                                     request, token, op, turn)
-                reply = self.exchange(packet)
-                assert reply[:5] == b"k" + struct.pack("<I", request), reply
-                token = int.from_bytes(reply[5:9], "little")
-                assert token and (op != 1 or reply[9] & (1 if turn else 2)), reply
-            return reply[9] >> 4 & 7
-
-        before = h.state_locks()
-        assert edit(4, SOUND, 5) == 3  # sampler SET
-        assert edit(4, LOCK, h.state_set_id()) == 3
-        assert edit(4, SOUND, 9) == 3  # layer SET
-        assert edit(5, SOUND, 11) == 3  # activate a latent user layer
-        assert edit(4, PRESET, 0, h.state_user(), 0) == 3
-        assert h.state_local_bank() < 0
-        assert not h.state_queued() and h.state_locks() == before and not h.state_bank()
-        assert edit(4, SOUND, 11) == 0  # layer on a factory set
-        assert h.state_queued()
-        h.replica_test_stop()
-        self.until(lambda: not h.playing() and not g.playing() and not h.state_queued())
-        assert edit(4, SOUND, 5) == 0
-        self.until(lambda: h.state_bank() == g.state_bank() == 1)
-        self.until(lambda: g.state_mapped() == h.replica_test_sample(0))
-        assert original == g.replica_test_sample(0)
-        print("PASS guest SET, layer, step lock and legacy preset obey the asset gate")
-
-
 def run(folder, lib):
-    for name in ("repair", "replay", "disconnect", "assets", "scope", "saturated", "stopped", "cue"):
+    for name in ("repair", "replay", "disconnect", "scope", "cue"):
         getattr(Session(folder, lib, name), name)()
 
 

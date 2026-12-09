@@ -21,7 +21,7 @@ The Wi-Fi edition supports eight tracks, one FM-1 peer, one local A2DP headset, 
 
 ## Read the colour display
 
-The full 96-pixel Wanderzirkus seal appears at startup and beside the animated ABOUT meter. HOME, PROJECTS, MENU, the empty Bluetooth scan and the session editor use it as a background. It is drawn in violet. Waveforms and selection bars draw over the seal. The small Bluetooth and session headers use two Palapa Linear glyphs for **WZ**. The Bluetooth header gives long messages the full width, and the step grid keeps its space for the pads. [View the firmware screens](docs/wanderzirkus-preview.png)
+The full 96-pixel Wanderzirkus seal appears at startup and beside the animated ABOUT meter. HOME, PROJECTS, MENU, the empty Bluetooth scan and the session project page use it as a background. It is drawn in violet. Waveforms and selection bars draw over the seal. The small Bluetooth and session headers use two Palapa Linear glyphs for **WZ**. The Bluetooth header gives long messages the full width, and the step grid keeps its space for the pads. [View the firmware screens](docs/wanderzirkus-preview.png)
 
 NEON is the only colour scheme, so there is no COLOR row in the menu. A unit that saved another scheme with an earlier firmware (RED, RED INV, BLUE, BLUE INV, GREEN, GREEN INV or WANDERZIRKUS) starts in NEON after the update, with its other settings unchanged.
 
@@ -34,7 +34,7 @@ The track number, mixer level and active steps share a colour for each of the ei
 1. For the **first FM-1 to join the second unit’s slot A**, stop both transports. On the second FM-1, load slot **A** from Projects if needed. If it is already loaded, leave it open to share the current working pattern.
 2. On each FM-1, hold **HOME**, open **BLUETOOTH** and turn Bluetooth on. On the second unit set **ROLE → HOST** with **K1** left. On the first set **ROLE → JOIN** with **K1** right. **OCT+** on ROLE also toggles the choice. Choosing a role sets the local clock and saves the choice on that unit.
 3. For first-time pairing, use **+ ADD A DEVICE** on the **first** FM-1, pick the second unit (`Felucca FM-1`) and press **OCT+**. A saved peer can reconnect automatically. Keep the units powered as you move the USB cable.
-4. Open **SESSION** on the second FM-1. The first accepts the offer and opens the **TRACKS** view. On either unit, the shared editor shows **LOCAL MIX** when local rendering is ready. Press **PLAY** on the host’s normal HOME view to start. With SESSION off, the same FM-Link connection can synchronize two separate projects.
+4. Open **SESSION** on the second FM-1. The first accepts the offer and opens the **TRACKS** view. On either unit, the session project page shows **LOCAL MIX** when local rendering is ready. Press **PLAY** on the host’s normal HOME view to start. With SESSION off, the same FM-Link connection can synchronize two separate projects.
 5. To exchange roles, stop playback, turn **K1** left on the active Bluetooth **SESSION** row to leave, then do the same on the host if it is still sharing. Change both **ROLE** rows. On its first turn as Join, use **+ ADD A DEVICE** to save the new host. Open **SESSION** on the new host and guest. Each headset stays paired to its own FM-1.
 
 ## Recover after an FM-Link timeout
@@ -78,15 +78,15 @@ The Bluetooth symbol on the normal top bar pulses about once per second when a s
 ## Open a session
 
 1. On the host, open **MENU → BLUETOOTH → SESSION** with **OCT+** to share the working project. The joined FM-1 opens the normal **HOME → TRACKS** view. Both units render all eight tracks locally when the transfer finishes.
-2. On either FM-1, tap **HOME** in the shared editor to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. Turn **SELECT** for BPM or press **PLAY** to start or stop both units. Turn **PRESETS** to load sounds on the selected row. Each turn uses the host’s bank in a shared project. The guest displays the sound name after the host accepts the change. For individual samples within a sampler sound, use **EDIT → SOUND** and adjust the set and sample slot.
-3. Hold **HOME** for the usual device menu. Once the guest shows the host's tracks, both panels work the same way: every page, as on a single FM-1 (see **Edit from either unit**). Before that, the guest shows the shared editor; choose **BLUETOOTH → SESSION** and press **OCT+** to open it while connected.
-4. To save from either panel, stop playback. On the guest, tap **SAVE** for the shared project page; on the host, open the shared editor and press **SAVE**. Turn **SELECT** to **SAVE HOST** or **SAVE GUEST**, and choose **A–D** with **K2**. Check the destination and press **OCT+** twice. Wait for **SAVED** before leaving. **OCT−** cancels the confirmation.
+2. On either FM-1, tap **HOME** on the session project page to return to **TRACKS**. Tap **HOME** again to switch between TRACKS and the waveform. Each player can select a different track and bank. On TRACKS, turn **K1** to select a row, **K2** for level, **K3** for pattern length, and **K4** for pan. Turn **SELECT** for BPM or press **PLAY** to start or stop both units. Turn **PRESETS** to load sounds on the selected row. Each turn uses the host’s bank in a shared project. The guest displays the sound name after the host accepts the change. For individual samples within a sampler sound, use **EDIT → SOUND** and adjust the set and sample slot.
+3. Hold **HOME** for the usual device menu. Once the guest shows the host's tracks, both panels work the same way: every page, as on a single FM-1 (see **Edit from either unit**). Before that, the guest shows **SYNCING** and does not edit; it follows the host's tracks and transport. Older hosts are not supported.
+4. To save from either panel, stop playback. On the guest, tap **SAVE** for the shared project page; on the host, open **SESSION → SHARING**, press **OCT+** and then **SAVE**. Turn **SELECT** to **SAVE HOST** or **SAVE GUEST**, and choose **A–D** with **K2**. Check the destination and press **OCT+** twice. Wait for **SAVED** before leaving. **OCT−** cancels the confirmation.
 
 ### Edit from either unit
 
-The guest uses the normal pages on its copy of the shared project: FX, SOUND, LFO, the mixer, the MUTE screen (mute and solo), FILL, PERFORM, the STEP grid and step details, parameter locks, MOTION and the SONG rows. REC arms the selected track, so knob turns record motion, and step record works while stopped. Each change goes to the host, which checks it and plays it on both units at the same moment, as it does with its own edits. The guest's page shows the new value at once. A step or song row changes on the guest's screen immediately; the host confirms it. During playback both units start playing a changed step at the same moment. A host with older firmware does not take these changes: the guest then keeps the shared editor.
+The guest uses the normal pages on its copy of the shared project: FX, SOUND, LFO, the mixer, the MUTE screen (mute and solo), FILL, PERFORM, the STEP grid and step details, parameter locks, MOTION and the SONG rows. REC arms the selected track, so knob turns record motion, and step record works while stopped. Each change goes to the host, which checks it and plays it on both units at the same moment, as it does with its own edits. The guest's page shows the new value at once. A step or song row changes on the guest's screen immediately; the host confirms it. During playback both units start playing a changed step at the same moment. Until the guest has synchronized with the host it shows **SYNCING** and takes no edits.
 
-If both players turn the same knob at once, both units end with the value the host received last. If both change the same step or song row, the later change is refused with **CHANGED ON HOST**, and the guest's grid shows the host's step. In SPLIT, each player edits their own tracks; the shared settings (tempo, global effects, the song) stay open to both.
+If both players turn the same knob at once, both units end with the value the host received last. If both change the same step or song row, the later change is refused with **CHANGED ON HOST**, and the guest's step page shows the host's step. In SPLIT, each player edits their own tracks; the shared settings (tempo, global effects, the song) stay open to both.
 
 Some functions remain on the host panel, and the guest shows why:
 
@@ -164,7 +164,7 @@ For the headset's own volume, choose **MENU → BLUETOOTH → BT VOL** while str
 1. Before opening the shared session, turn on **HOME → BLUETOOTH** on each unit. Put the first headset in pairing mode. On its FM-1, select **HEADPHONES → SCAN** and press **OCT+**. Turn **K1** to choose its name or Bluetooth address, then press **OCT+** to connect.
 2. Repeat on the other FM-1 with the second headset. Each **HEADPHONES** row shows **START AUDIO** while opening the stream and **STREAMING** once the radio has requested consecutive SBC audio packets. If packets pause on an established connection, **AUDIO PAUSED** appears. The connection stays available to resume. Each unit’s **MASTER** controls its headset level. Pairing one at a time helps identify two sets of the same model.
 3. Stop both units. Choose **ROLE → HOST** on the project owner and **ROLE → JOIN** on the other unit. Link the FM-1s and open **SESSION** on the leader. The linked follower accepts the offer. Wait for **LOCAL MIX** and press **PLAY** on either unit. **SYNCING** covers the initial project and sample transfer. **SYNCING CLOCK** means the follower is measuring its clock offset. To test automatic re-entry, leave the host playing and power-cycle the guest. After **NEXT BAR**, check that playback resumes on the guest while the host continues.
-4. Either player can listen alone. To return from the shared editor to the eight tracks, tap **HOME**. To disconnect a headset, press **OCT+** on that unit’s **HEADPHONES** row. With Bluetooth on, each FM-1 automatically retries its own last successfully streaming headset after startup or a lost connection. Attempts start after two seconds and back off to 32 seconds. Enable **BLUETOOTH → AUTOSTART** to start the radio at power-on. Choosing Disconnect or Scan pauses automatic retries. Choose **RECONNECT** or cycle Bluetooth off and on to enable them again. Pairing changes save when playback stops. After upgrading from a build that shared one Classic Bluetooth address across units, put the previously paired headset in pairing mode and choose **RE-PAIR LAST**. The FM-1 refreshes the selected bond when it finds that headset.
+4. Either player can listen alone. To return from the session project page to the eight tracks, tap **HOME**. To disconnect a headset, press **OCT+** on that unit’s **HEADPHONES** row. With Bluetooth on, each FM-1 automatically retries its own last successfully streaming headset after startup or a lost connection. Attempts start after two seconds and back off to 32 seconds. Enable **BLUETOOTH → AUTOSTART** to start the radio at power-on. Choosing Disconnect or Scan pauses automatic retries. Choose **RECONNECT** or cycle Bluetooth off and on to enable them again. Pairing changes save when playback stops. After upgrading from a build that shared one Classic Bluetooth address across units, put the previously paired headset in pairing mode and choose **RE-PAIR LAST**. The FM-1 refreshes the selected bond when it finds that headset.
 
 FM-Link carries track parameters, steps, locks, motion, song row sources, queued pattern data, missing user samples and performance messages. Both wired outputs and local Bluetooth encoders use the FM-1’s stereo engine at 44.1 kHz. Each headset negotiates its own SBC format and adds its own buffering delay. Ordinary live hits, steps and knob changes use a 48 ms scheduling window. PLAY and busy event queues keep 80 ms of lead time. The guest previews a step as soon as you tap it, then reconciles the grid with the host. A missing edit reply triggers a retry after 45 ms. Stopped step taps and track knob changes also use the live link. The background project check still repairs missed updates and transfers complete presets and samples.
 
@@ -181,31 +181,26 @@ With the regular firmware on both units, the following monitoring options are av
 
 Wireless playback adds a delay that depends on the headphones and transmitter. FM-Link continues to synchronize the two sequencers independently of what you hear.
 
-## Shared editor controls
+## Session project page
 
-| Control | In a session |
+Both units reach one small page for the shared project's own actions; everything else is edited on the normal pages (see **Edit from either unit**). On the host, open **SESSION → SHARING** and press **OCT+**. On the guest, tap **SAVE**. The page shows **PROJECTS** and **VARIATIONS**.
+
+| Control | In the project page |
 |---|---|
-| K3 | Browse all 16 pages, from Step Grid through Transport. |
-| ALGO | Choose track 1–8. |
-| SELECT | Browse fields within the current page. |
-| K1 | Turn the selected value. On the grid, choose a track. |
-| K2 | Choose a step, bank, preset, variation, project slot or song row, depending on the page. |
-| White keys | Toggle steps on the grid. In Step Detail and Parameter Lock, select a step within the current bank. |
-| EDIT / FX / LFO | Jump to Sound, Effects or LFO. Sound includes the model, layer and sample envelope. LFO includes both oscillators and their destination routing. |
-| ARP / GLO | Tap to open Grids or Master FX. Select Mix with **K3**. Master FX includes tempo and swing. |
-| SEQ / SAVE | Jump to Step Grid or Projects. |
-| PLAY | Start or stop both units without leaving the page. For Play Song, turn **K3** to Transport and confirm the action. |
-| OCT+ | Press once to arm the displayed action, then again to confirm. OCT− cancels the prompt. |
-| OCT− | Return to the grid. From the grid, return to the Bluetooth page. |
+| K3 | Switch between PROJECTS and VARIATIONS. |
+| SELECT | Browse the fields: SAVE HOST, LOAD, CUE and SAVE GUEST on PROJECTS. |
+| K2 | Choose the project slot A–D, or the variation. |
+| SAVE | Jump to PROJECTS. |
+| PLAY | Start or stop both units without leaving the page. |
+| OCT+ | Press once to arm the displayed action, then again to confirm. OCT- cancels the prompt. |
+| OCT- | Leave the page and return to the eight tracks. |
 | HOME | Tap for the eight-track HOME view. Hold for the device menu. Both keep the session active. |
 
-Pattern changes track length, division, swing and source. Step Detail changes gates, accents, notes, ratchets, conditions, microtiming, slides and ties. Parameter Lock edits a single parameter on a single step. Presets recalls a factory or user sound and stores user sounds on the leader. Song edits arrangement rows, repeats and looping. Motion enables automation playback or clears a track’s recorded motion.
+Use VARIATIONS to cue one of eight variations or PROJECTS to cue a slot. During playback the page shows **QUEUED** for a pending variation and **CURRENT** once it takes over. The switch normally happens at the end of the longest track's pattern. Stopped, it happens immediately. Saving needs the transport stopped. Loading a project on the guest can discard edits on the host, so the guest asks for confirmation on its own screen.
 
-Use Variations to cue one of eight variations or Projects to cue a slot. During playback the follower shows **QUEUED** for a pending variation and **CURRENT** once it takes over. The switch normally happens at the end of the longest track’s pattern. Stopped, it happens immediately.
+The host resolves each action against the value the guest saw. If that field changed first, the guest displays **CHANGED** and fetches the new value. Protected operations and a host confirmation can display **READ ONLY**.
 
-The leader resolves edits against the value the follower saw. If that field changes first, the follower displays **CHANGED** and fetches its new value. Turn the knob again to edit from there. Generated Grids steps, protected song operations and a leader confirmation can display **READ ONLY**. Loading a project on the follower can discard edits on the leader. The follower asks for confirmation on its own screen.
-
-To end sharing or leave as a guest, turn **K1** left on the active Bluetooth **SESSION** row. USB sample uploads, firmware installation and hardware calibration use each unit’s local controls. The leader owns project storage. The firmware renders audio independently on both devices.
+To end sharing or leave as a guest, turn **K1** left on the active **SESSION → SHARING** row. USB sample uploads, firmware installation and hardware calibration use each unit's local controls. The host owns project storage. The firmware renders audio independently on both devices.
 
 ## Verification
 

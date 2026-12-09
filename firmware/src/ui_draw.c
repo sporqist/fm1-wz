@@ -279,8 +279,6 @@ static void draw_bt_icon(int32_t cx, uint32_t k)       /* the rune in BG lines, 
 #endif
 #if FELUCCA_HEADPHONE_AUDIO
 #include "ble/headphone_radio.h"
-static int ws_native_grid(unsigned track, unsigned bank, unsigned *count, unsigned *mask);
-static unsigned ws_native_slot(void);
 #endif
 /* the top bar (spec 2026-10-19-md-ui Â§5): an ink bar; in BG the state glyph (stop, play, REC armed elsewhere: an
  * outlined circle, the selected track armed: solid), BPM, FX (a PERFORM knob effect on), the mode or the song's row,
@@ -1552,13 +1550,6 @@ static void draw_mix_group(int group)
             bank = ui.bank;
 #endif
         unsigned count = (unsigned)clamp((int)len - (int)bank * 16, 0, 16), gates = UINT32_MAX;
-#if FELUCCA_HEADPHONE_AUDIO
-        unsigned peer_count, peer_gates;
-        if (sel && ws_native_grid(c, bank, &peer_count, &peer_gates) && peer_count) {
-            count = peer_count;
-            gates = peer_gates;
-        }
-#endif
         ph = song.playing && vi >= bank * 16u && vi < bank * 16u + count ? vi - bank * 16u + 1u : 0u;
         lv = mute ? 0u : lvl + 1u;
         mk = mute || !mx.meter[c] ? 0u : (uint32_t)(mx.meter[c] * (MX_LW - 2) / MX_LW) + 1u;
@@ -2878,14 +2869,6 @@ static void draw_foot(void)
         acc |= (uint32_t)(sv.on && sv.acc) << i;
         n++;
     }
-#if FELUCCA_HEADPHONE_AUDIO
-    unsigned peer_count, peer_gates;
-    if (ws_native_grid(song.sel, ui.bank, &peer_count, &peer_gates) && peer_count) {
-        acc &= peer_gates;
-        on = peer_gates;
-        n = peer_count;
-    }
-#endif
     if (song.playing && view_idx(t) / 16u == ui.bank)
         ph = view_idx(t) % 16u;
     {                                                 /* STEPS: the bank's locked steps marked (a song's row: its
@@ -3182,11 +3165,7 @@ static void draw_home_strip(void)
     md_fit(nm, chain.name[0] ? chain.name : "NEW", sizeof nm, 54);
 #if FELUCCA_HEADPHONE_AUDIO
     if (ws_guest_active()) {
-        unsigned slot = ws_native_slot();
-        if (slot && slot <= 4u)
-            pj[5] = (char)('A' + slot - 1u);
-        else
-            str_cpy(pj, "PROJ", sizeof pj);
+        str_cpy(pj, "PROJ", sizeof pj);
         str_cpy(nm, "SESSION", sizeof nm);
     }
 #endif

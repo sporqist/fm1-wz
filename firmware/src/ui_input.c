@@ -303,18 +303,10 @@ static void ui_leds(void)
 #endif
     ) {                                               /* the bank's steps; the playhead inverted */
         const track_t *t = TSEL;
-#if FELUCCA_HEADPHONE_AUDIO
-        unsigned peer_count, peer_gates;
-        int peer = ws_native_grid(song.sel, ui.bank, &peer_count, &peer_gates) && peer_count;
-#endif
         for (k = 0; k < 16u; k++) {
             uint32_t si = ui.bank * 16u + k;
             int on = si < view_len(t) && view_step(t, si).on && (!acc_oct || view_step(t, si).acc);   /* OCT+ held:
                                                        * the accents */
-#if FELUCCA_HEADPHONE_AUDIO
-            if (peer)
-                on = k < peer_count && ((peer_gates >> k) & 1u);
-#endif
             if (song.playing && si == view_idx(t))
                 on = !on;
             led_put(nl, 14u + STEP_KEY[k], on);
@@ -1122,7 +1114,7 @@ static void cue_input(uint32_t now, uint32_t notes)
         if (!(*t0 & (CUE_OPEN | CUE_DEAD)) && !cue_dead())
 #if WZ_WIFI_SESSION
             if (ws_guest_active())
-                (void)ws_native_open(B_SAVE);           /* (a session guest: the session's PROJECT page) */
+                (void)ws_project_open();                /* (a session guest: the session's PROJECT page) */
             else
 #endif
             open_family(FAM_SAVE);                      /* a tap: the projects page (then TOOLS, COPY) */
@@ -1371,7 +1363,7 @@ static void keys_chop_say(void)
 }
 
 #if FELUCCA_HEADPHONE_AUDIO
-static void ws_native_enter(void)
+static void ws_guest_reset(void)
 {
     ui.menu = ui.confirm = ui.cue_map = ui.mute = ui.tools = ui.layer = ui.pg_open = 0;
     ui.env = ui.keys = ui.pr.pop = ui.pr.e_st = ui.msg_t = ui.bpm_t = ui.arm_t = 0;
@@ -1383,74 +1375,6 @@ static void ws_native_enter(void)
     ml_off();
     ui.bank = 0;
     home_tracks();
-}
-
-static void ws_native_knob(unsigned knob, int delta);
-
-static void ws_native_input(uint32_t pressed, uint32_t notes, uint32_t home, uint32_t now)
-{
-    if (ui.rec_t0)
-        ui.rec_t0 |= 2u;
-    if (home == BT_HOLD) {
-        if (ui.menu)
-            menu_close();
-        else {
-            ui.menu = 1;
-            ui.menu_sel = 0;
-            ui.env_t0 = 0;
-            ui.force = 1;
-        }
-        return;
-    }
-    if (ui.menu) {
-        if (!ui.home_t0)
-            menu_input(pressed);
-        return;
-    }
-    if (home == BT_TAP)
-        home_tap();
-    for (unsigned i = 0; i < NB; ++i)
-        if ((pressed & (1u << panel.btn[i])) && ws_native_open(i)) {
-            enc_drop();
-            return;
-        }
-
-    env_poll(now, pressed);
-    int presets = panel_enc(EN_PRESET);
-#if WZ_WIFI_SESSION
-    if (presets) { wz_sound_open(presets); enc_drop(); return; }
-#else
-    if (presets) ws_native_knob(0, presets);
-#endif
-    int tempo = panel_enc(EN_SELECT);
-    if (tempo && mix_mode()) link_control(accel(EN_SELECT, tempo, 200));
-    int rows = panel_enc(EN_ALGO);
-    if (mix_mode())
-        rows += panel_enc(EN_K1);
-    if (rows)
-        track_select(track_turn(rows));
-
-    int banks = (int)((pressed >> panel.btn[B_OCTUP]) & 1u) - (int)((pressed >> panel.btn[B_OCTDN]) & 1u);
-    if (banks) {
-        bank_set((int32_t)ui.bank + banks);
-        if (ui.env_t0)
-            ui.env_t0 |= 2u;
-    }
-    if (mix_mode()) {
-        for (unsigned k = 1; k < 4; ++k) {
-            int steps = panel_enc(EN_K1 + k);
-            unsigned id = k == 1 ? P_LEVEL : k == 2 ? P_SLEN : P_PAN;
-            if (steps) ws_native_knob(k, accel(EN_K1 + k, steps, TP[id].max - TP[id].min));
-        }
-    }
-    int steps = mix_mode() || env_steps();
-    if (!steps)
-        for (unsigned i = 0; i < NTRK; ++i)
-            if (notes & (1u << KEY_TRK_KEY[i]))
-                track_select(i);
-    if (ws_native_address(song.sel, ui.bank) && steps)
-        ws_native_keys(notes);
-    enc_drop();
 }
 #endif
 
@@ -1496,7 +1420,7 @@ __attribute__((always_inline)) static inline void ui_input_pass(void)
 #if FELUCCA_BLE
     if (ui.menu == 4u) {
         cue_poll();                                     /* file any switch from the follower's own transport */
-        ws_panel_input(pressed, notes, home);
+        ws_panel_input(pressed, home);
         enc_drop();
         return;
     }
@@ -1520,13 +1444,6 @@ __attribute__((always_inline)) static inline void ui_input_pass(void)
             song.seq_mode = seq_mode_now();
         }
         enc_drop();
-        return;
-    }
-    if (ws_guest_active() && !ws_full_control()) {   /* (not synced yet: the remote panel) */
-        song.seq_mode = seq_mode_now();
-        cue_poll();
-        settings_poll();
-        ws_native_input(pressed, notes, home, now);
         return;
     }
     if (ws_guest_active())

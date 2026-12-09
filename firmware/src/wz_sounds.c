@@ -58,7 +58,7 @@ typedef struct {
 _Static_assert(sizeof(so_list_t) <= WZ_FILE_BYTES && PRE_NID < SO_SAMPLE, "sound catalogue");
 static struct {
     so_list_t list;
-    uint32_t epoch, sent, since, original, confirm, touched, hold;
+    uint32_t epoch, sent, since, original, confirm, touched;
     uint16_t wanted, seq, cursor, active, submitted;
     uint8_t track, role, open, preview, filter, known, applying, edited, action, manage, listen, committing;
     int16_t first;
@@ -274,7 +274,6 @@ static void wz_sound_rx(const uint8_t *p, unsigned n)
 
 static int wz_sound_grant(const uint8_t *p)
 {
-    if (ws_knobs.queue[0].delta < WZ_SOUND_ID) return 1;
     if (p[19] != 0x57 || fml_rd32(p + 10) != so.list.stamp) {
         so_fail("PATCH CHANGED - RETRY");
         return 0;
@@ -284,7 +283,54 @@ static int wz_sound_grant(const uint8_t *p)
 
 static void wz_sound_result(const uint8_t *p)
 {
-    if (p[19] != 0x57 || !ws_knobs.grant || (p[9] & 0x70)) so_fail("CHECK SOUND / RETRY");
+    if (p[19] != 0x57 || !ws_load.grant || (p[9] & 0x70)) so_fail("CHECK SOUND / RETRY");
+}
+
+/* The guest's one outstanding load (ws_load): a native query for a grant on the host's current sound, then the turn
+ * carrying the sound id. The reply carries the host's patch stamp and is correlated by the request number. A load the
+ * host may have applied is never replayed with a new grant. */
+static void ws_load_finish(void) { ws_load.count = ws_load.active = 0; }
+
+static void ws_load_result(const uint8_t *p)
+{
+    if (!ws_load.active || fml_rd32(p + 1) != ws_load.request) return;
+    if (!ws_load.grant && (p[9] & WS_CAN_TURN)) {
+        if (!wz_sound_grant(p)) { ws_load_finish(); return; }
+        ws_load.grant = fml_rd32(p + 5);
+        ++ws_load.request;
+        ws_load.sent = fm1_ms - 150u;
+    } else {
+        wz_sound_result(p);
+        ws_load_finish();
+    }
+}
+
+static int ws_load_frame(void)
+{
+    if (!ws_load.count) return 0;
+    if (!ws_load.active) {
+        if (ws.menu.op >= WS_TURN) return 0;
+        ++ws_load.request;
+        ws_load.active = 1;
+        ws_load.grant = 0;
+        ws_load.started = fm1_ms;
+        ws_load.sent = fm1_ms - 150u;
+    }
+    if (fm1_ms - ws_load.started >= 1800u) {
+        ui_message("CHECK SOUND / RETRY");
+        ws_load_finish();
+        return 0;
+    }
+    if (fm1_ms - ws_load.sent >= (replica.valid == RP_BULK_FORMAT ? 24u : 45u)) {
+        uint8_t p[16] = {WS_QUERY, ws_load.track, WS_PRESET, 2, 1};
+        fml_wr32(p + 5, ws_load.request);
+        fml_wr32(p + 9, ws_load.grant);
+        p[13] = ws_load.grant ? WS_TURN : WS_VALUE;
+        p[14] = (uint8_t)ws_load.delta;
+        p[15] = (uint8_t)((uint16_t)ws_load.delta >> 8);
+        if (ble_fml_send(p, sizeof p)) ws_load.sent = fm1_ms;
+    }
+    return 1;
 }
 
 static void wz_sound_frame(void)
@@ -324,7 +370,7 @@ static void wz_sound_frame(void)
         if (fm1_ms - so.touched > 1500u && !so.notice) { so.first = 0; so_fail("UPDATE BOTH DEVICES"); }
         return;
     }
-    if (!so.action || staging.state || ws_knobs.count) return;
+    if (!so.action || staging.state || ws_load.count) return;
     if (so.committing && so.original != (so.role == WS_EDIT ? so.list.source : wz_sound_stamp(so.track, PRE_NONE))) {
         so_fail("PATCH CHANGED - RETRY");
         return;
@@ -334,9 +380,9 @@ static void wz_sound_frame(void)
     so.since = fm1_ms;
     so.action = 0;
     if (so.role == WS_EDIT) {
-        ws_knobs.repeat = 0;
-        ws_knobs.queue[0] = (ws_knob_t){so.track, 0, (int16_t)(WZ_SOUND_ID + so.submitted)};
-        ws_knobs.count = 1;
+        ws_load.track = so.track;
+        ws_load.delta = (int16_t)(WZ_SOUND_ID + so.submitted);
+        ws_load.count = 1;
     } else if (!wz_sound_load(so.track, so.submitted, 0)) so_fail("SOUND UNAVAILABLE");
 }
 
@@ -473,19 +519,7 @@ static void wz_sound_invalidate(unsigned k)
 static int wz_sound_input(uint32_t pressed, uint32_t notes, uint32_t home, uint32_t now)
 {
     int edit = (pressed >> panel.btn[B_EDIT]) & 1u;
-    if (!so.open) {
-        if (!ws_guest_active() || ws_full_control() || ui.menu || ui.confirm || ws_peek) { so.hold = 0; return 0; }
-        if (edit) so.hold = now | 1u;
-        if (!so.hold) return 0;
-        if (!(fm1_in.buttons & (1u << panel.btn[B_EDIT]))) {
-            so.hold = 0;
-            ws_native_open(B_EDIT);
-        } else if (now - (so.hold & ~1u) >= PP_T(PP_HOLD_MS)) {
-            so.hold = 0;
-            wz_sound_open(0);
-        }
-        return 1;
-    }
+    if (!so.open) return 0;
     cue_poll();
     if (home || ui.menu || ui.confirm || song.sel != so.track || !ws_local_track(so.track)) {
         so_close();

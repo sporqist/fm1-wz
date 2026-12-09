@@ -5,6 +5,13 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **The session editor is only the PROJECT page**: the old remote editor (sixteen pages: grid, sound, mix, effects,
+  modulation, pattern, step, locks, presets, song and the rest) is removed from both units, with the native fallback
+  that served a guest before it had synchronized or when the host was older. A guest now shows SYNCING until full
+  control is ready and then edits on the normal pages; older hosts are not supported. What stays is the page reached
+  by the guest's SAVE tap, SESSION → RECOVERY, the PROJECTS browser's "USE SESSION EDITOR" note and the host's
+  SESSION → SHARING row: PROJECTS (SAVE HOST, LOAD, CUE, SAVE GUEST) and VARIATIONS (the variation cue). The grid
+  poll that kept the guest's step overlay current is gone with it. The PROJECT wire protocol is unchanged.
 - **No WIRELESS page, fewer duplicate rows**: SESSION → WIRELESS is gone. Its BLUETOOTH and AUTOSTART rows are the last
   two rows of MENU → HEADPHONES (the page now always opens on its main list); the headphone, volume, route and sync
   rows already exist under HEADPHONES and AUDIO OUTPUT. SESSION no longer lists SESSION EDITOR (SHARING, OCT+, opens it)

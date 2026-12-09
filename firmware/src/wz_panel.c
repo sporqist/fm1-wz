@@ -199,7 +199,7 @@ static void wz_guest_enter(void)
                                    wz_route == WZ_DISPLAY || wz_route == WZ_CONTROLS);
     int scope = !ui.menu && ui.home;
     if (wz_route && !personal) wz_close();
-    ws_native_enter();
+    ws_guest_reset();
     if (personal) ui.menu = 3;
     else if (scope) home_screen();
 }
@@ -316,7 +316,7 @@ static void wz_mode(int s)
 }
 
 /* SHARING: K1 left stops sharing or editing (the pending host request and join wait too) and keeps the link, as the
- * radio page's SESSION row did; OCT+ opens the session editor, or shares again over a live link. */
+ * radio page's SESSION row did; OCT+ opens the session's PROJECT page, or shares again over a live link. */
 static void wz_share(int s, int ok)
 {
     if (s < 0) {
@@ -383,7 +383,7 @@ static void wz_session_action(unsigned a, int s, int ok)
         ui_message("PEER VIEW");
         break;
     case WA_RECOVER:
-        if (!ws.pending && ws.menu.op < WS_TURN && !ws.menu.queued) {
+        if (ws.menu.op < WS_TURN) {
             ws.recovery_local = !ws.mode;
             ws.menu.cursor = (ws_cursor_t){song.sel, WS_PROJECT, WS_RECOVER_HOST, 0};
             ws.moving = 0;
@@ -764,7 +764,7 @@ static void wz_restore_view(int guest)
     unsigned t = wz_pref.track;
     if (t >= NTRK || !ws_local_track(t)) { home_tracks(); return; }
     track_select(t);
-    /* The guest uses the native TRACKS view and session editor. Do not
+    /* The guest uses the normal pages and the session's PROJECT page. Do not
      * reopen a host-only editing page or any saved transient dialog. */
     if (guest) home_tracks();
     else if (wz_pref.home) home_screen();

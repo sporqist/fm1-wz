@@ -17,7 +17,7 @@ Presence is best effort. Changes coalesce for up to one hint per 120 ms, behind 
 - `ws_handover_ready()` gates proposals. `ws_handover_start(track)` takes a zero-based track. Label it Offer or Request according to the current owner, or Return for a borrowed track. `wh.mask` marks host ownership, `wh_group()` the initial layout and `wh.rev` the applied assignment revision.
 - `WH_IN` identifies an incoming proposal for `wh.track`. Call `ws_handover_answer(1)` to accept or `ws_handover_answer(0)` to decline. Show pending while negotiating. Keep browsing independent.
 - `ws_track_turn(from, delta)` skips other players' tracks. `ws_first_track()` repairs selection. Custom masks require eight explicit HOME rows. Use `ws_owned(track, 0)` for host labels, with separate Shared and Time Sync labels.
-- Call `ws_presence_note(track, param)` from local gestures. Session editor gestures already use it. `ws_partner_track()` returns −1 when absent. `ws_partner_param()` returns 255 when no specific parameter is active.
+- Call `ws_presence_note(track, param)` from local gestures. The guest's full-control gestures already use it. `ws_partner_track()` returns −1 when absent. `ws_partner_param()` returns 255 when no specific parameter is active.
 
 ## Simulated checks
 

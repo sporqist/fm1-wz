@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from session_pair import ALGO, HOME, K1, K2, OK, PLAY, PRESETS, ROOT, device
+from session_pair import HOME, K1, OK, PLAY, ROOT, device
 from session_replica_test import choose, select_row
 
 IDLE, OUT, IN, ACCEPT, COMMIT, ACK, SYNC, CANCEL = range(8)
@@ -66,8 +66,7 @@ def paired(folder, lib, reverse=False):
                     if key in blocked:
                         continue
                 if i and p[:1] == b"\xb8":
-                    continue        # (an older host: the guest keeps the native grants this test retires; the
-                                    # full-control edits across a handover: wz_fullctl_test.py)
+                    continue        # (the guest's full-control edits across a handover: wz_fullctl_test.py)
                 if i and p[:1] == b"e" and "grid" in blocked:
                     latest["grid"] = p
                     continue
@@ -174,65 +173,6 @@ def paired(folder, lib, reverse=False):
     blocked.clear()
     until(ready, 21000)
     assert host.wh_revision() == rev
-    # The guest's old grant must not apply, including after a return to them.
-    guest.wh_local(6)
-    blocked.add("turn")
-    level = host.mixer_level(6)
-    guest.device_turn(K2, -1)
-    until(lambda: "turn" in latest)
-    old_turn = latest["turn"]
-    assert guest.wh_knobs()
-    assert host.wh_start(6)
-    until(lambda: guest.wh_state() == IN)
-    assert guest.wh_answer(1)
-    agreement(79)
-    blocked.clear()
-    assert not guest.wh_knobs() and guest.track() != 6
-    assert host.wh_turn(3, 1) == 6 and guest.wh_turn(5, 1) == 7
-    assert guest.wh_turn(7, -1) == 5
-    host.device_rx(old_turn, len(old_turn))
-    pump(100)
-    assert host.mixer_level(6) == level
-    assert guest.wh_start(6)
-    until(lambda: host.wh_state() == IN)
-    assert host.wh_answer(1)
-    agreement(15)
-    host.device_rx(old_turn, len(old_turn))
-    pump(100)
-    assert host.mixer_level(6) == level
-    # Hold a valid grid write while the track moves twice, then deliver it.
-    guest.wh_local(4)
-    guest.device_panel()
-    pump(430)
-    gate = host.gate(4, 7)
-    blocked.add("grid")
-    guest.device_step(7)
-    until(lambda: "grid" in latest)
-    assert host.wh_start(4)
-    until(lambda: guest.wh_state() == IN)
-    assert guest.wh_answer(1)
-    agreement(31)
-    blocked.clear()
-    assert host.wh_start(4)
-    until(lambda: guest.wh_state() == IN)
-    assert guest.wh_answer(1)
-    agreement(15)
-    host.device_rx(latest["grid"], len(latest["grid"]))
-    pump(200)
-    assert host.gate(4, 7) == gate
-    # A PRESETS turn waiting for its grant cannot mutate a reassigned sound.
-    guest.wh_local(4)
-    blocked.add("turn")
-    latest.pop("turn")
-    before_preset = host.preset(4)
-    guest.device_turn(PRESETS, 1)
-    until(lambda: "turn" in latest)
-    assert host.wh_start(4)
-    until(lambda: guest.wh_state() == IN)
-    assert guest.wh_answer(1)
-    agreement(31)
-    blocked.clear()
-    assert not guest.wh_knobs() and host.preset(4) == before_preset
     # Layout changes invalidate old offers, even across a round trip.
     assert guest.wh_start(2)
     until(lambda: host.wh_state() == IN)
@@ -249,7 +189,7 @@ def paired(folder, lib, reverse=False):
     assert all(d.wh_owner(t) for d in (host, guest) for t in range(8))
     layout(1)
     agreement(15)
-    print(lib.stem, "presence expiry, conflict, timeout, delayed knob, preset, swap and Shared")
+    print(lib.stem, "presence expiry, conflict, timeout, swap and Shared")
 
     # Restore only confirmed assignments after a physical link loss. Forget
     # partner activity and reject a pending offer from the prior epoch.
@@ -301,22 +241,11 @@ def paired(folder, lib, reverse=False):
     host.wh_open()
     guest.wh_open()
     agreement(15)
-    # Crossing orders must not affect unrelated knob grants.
-    guest.wh_local(5)
-    blocked.add("turn")
-    latest.pop("turn")
-    if guest.panel_menu() == 4:
-        guest.device_button(HOME)
-    old_level = host.mixer_level(5)
-    guest.device_turn(K2, -1)
-    until(lambda: "turn" in latest)
+    # The host takes a track, so the next transfer is a return.
     assert host.wh_start(4)
     until(lambda: guest.wh_state() == IN)
     assert guest.wh_answer(1)
     agreement(31)
-    assert guest.wh_knobs()
-    blocked.clear()
-    until(lambda: host.mixer_level(5) == old_level - 1)
     # An accepted transfer hidden for longer than the offer expiry must
     # recover from the host snapshot, never from an abandoned local intent.
     blocked.add((0, ASSIGN))

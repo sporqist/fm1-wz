@@ -176,11 +176,8 @@ class Pair:
             step = (3 + 5*i) % 16
             target = 1 - h.gate(track, step)
             full = hasattr(g, "device_full_control") and g.device_full_control()   # (bt_edit.c: writes at once)
-            if user is g and not full and not g.pair_grid_writable():
-                user.device_step(step)
-                assert g.detail() == b"WAIT FOR GRID"
-                self.wait(f"grid{track}", g.pair_grid_writable, 4000)
-                assert h.gate(track, step) == g.gate(track, step) != target
+            if user is g and not full:
+                continue                        # (an unsynced guest, or the edition without guest edits, writes nothing)
             peer = g if user is h else h
             start = self.block
             user.device_step(step)
@@ -188,20 +185,20 @@ class Pair:
             self.wait(f"after_queue{track}", lambda: h.gate(track, step) == g.gate(track, step) == target, 4000)
             self.trace[f"step{track}"] = ms(self.block - start)
         before = h.preset(6)
-        g.device_turn(K1, -1)
-        if not (hasattr(g, "device_full_control") and g.device_full_control()):
-            self.wait("preset_grid", g.pair_grid_writable, 4000)
-        g.device_turn(PRESETS, 1)
         if hasattr(g, "core_wifi_code"):
+            g.device_turn(K1, -1)
+            g.device_turn(PRESETS, 1)
             g.device_button(HOME)  # Close the browser before K1 navigates tracks.
-        g.device_turn(K1, 1)
-        if hasattr(g, "core_wifi_code") and not hasattr(h, "core_wifi_code"):
-            self.wait("preset_unsupported", lambda: g.detail() == b"UPDATE BOTH DEVICES", 8000)
-            assert h.preset(6) == before
+            g.device_turn(K1, 1)
+            if not hasattr(h, "core_wifi_code"):
+                self.wait("preset_unsupported", lambda: g.detail() == b"UPDATE BOTH DEVICES", 8000)
+                assert h.preset(6) == before
+            else:
+                self.wait("preset_host", lambda: h.preset(6) != before, 8000)
+            self.wait("preset_return", self.tracks, 8000)
         else:
-            self.wait("preset_host", lambda: h.preset(6) != before, 8000)
-        self.wait("preset_return", self.tracks, 8000)
-        assert g.track() == 7 and h.track() == 3
+            assert h.preset(6) == before    # (no guest edit without full control: the old remote panel is gone)
+        assert h.track() == 3
         h.replica_test_stop()
         self.wait("stop", lambda: not h.playing() and not g.playing())
         for _ in range(500):

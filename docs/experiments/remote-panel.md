@@ -36,7 +36,7 @@ K=LIST|MENU   T=<title>   S=<status line>   H=<hint>   N=<rows> TOP=<first row s
 R<i> > <label> | <value>      ">" marks the selected row
 ```
 
-The text is what the pages hand their draw functions: `wz_list()` (every Wi-Fi panel page: SESSION, the pairing page, HEADPHONES, AUDIO OUTPUT, ...) and `draw_menu()` (the MENU). `fresh=0` means the page on screen has not drawn since the last route change; ask again. Pages that are not lists (the main screens, the session editor, ABOUT) answer the state lines only, with `K=NONE`.
+The text is what the pages hand their draw functions: `wz_list()` (every Wi-Fi panel page: SESSION, the pairing page, HEADPHONES, AUDIO OUTPUT, ...) and `draw_menu()` (the MENU). `fresh=0` means the page on screen has not drawn since the last route change; ask again. Pages that are not lists (the main screens, the session project page, ABOUT) answer the state lines only, with `K=NONE`.
 
 ## Script
 
@@ -60,7 +60,7 @@ python tools/fm1_remote.py phonestest "Hortator 0" --seconds 180 --log phones.js
 
 A diagnostics build on both units. A hosts, B joins; every step is a script command and a `screen` of both units. The simulated equivalents are in [`tests/wz_fullctl_test.py`](../../tests/wz_fullctl_test.py) and [`live.md`](live.md#guest-edits-full-control).
 
-1. Pair: on A `nav SESSION HOST`, on B `nav SESSION JOIN` and pick A's name, compare the digits and `tap OK` on both (as `pairtest` does), until B's screen shows TRACKS. Expect: B shows the normal pages, not the shared editor, within a second of READY (the probe answer, 250 ms repeat).
+1. Pair: on A `nav SESSION HOST`, on B `nav SESSION JOIN` and pick A's name, compare the digits and `tap OK` on both (as `pairtest` does), until B's screen shows TRACKS. Expect: B shows the normal pages (SYNCING until the probe answer arrives), within a second of READY (the probe answer, 250 ms repeat).
 2. Layout: on A `nav SESSION`, turn SELECT to LAYOUT. Expect SHARED on new settings, SPLIT 1-4 on a unit whose settings predate LAYOUT (turn K1 to SHARED once).
 3. FX, stopped: B `tap FX`, `turn K1 5`. Expect the value on B at once and on A's FX page of the same track; `screen` both.
 4. FX, playing: A `tap PLAY`; repeat 3 with `turn K1 -5` and listen: both outputs change together.

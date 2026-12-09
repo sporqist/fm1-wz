@@ -58,16 +58,14 @@ Since 9 December 2026 the guest uses the normal pages ([player guide](../../WAND
 | FX, SPLIT own track, stopped | 0.7 ms | 1.5 ms |
 | Step, stopped or playing (host's project) | 0.7 ms | |
 
-The same test turns one knob on both units three times, loses an EDIT and an ACK, refuses a partner track and a stale revision in SPLIT, takes a track by handover, relinks and loads a project with edits unanswered, and compares project digests (tracks, globals, locks) after each case. `tests/wz_live.py` above now runs in SPLIT with full control, plus once against a simulated older host (the guest's EDIT dropped) that repeats the native grant checks:
+The same test turns one knob on both units three times, loses an EDIT and an ACK, refuses a partner track and a stale revision in SPLIT, takes a track by handover, relinks and loads a project with edits unanswered, and compares project digests (tracks, globals, locks) after each case. `tests/wz_live.py` above runs in SPLIT with full control (the older native grant and grid path, and the simulated older host that exercised it, are gone: a guest that is not yet synced shows SYNCING and does not edit):
 
 | Guest, SPLIT, simulated | Acceptance median / p95 / worst | Misses ≥ 20 ms | Both engines median / p95 / worst | Skew |
 | --- | ---: | ---: | ---: | ---: |
 | Step, full control | 10.88 / 11.61 / 34.82 | 1/32 | 39.89 / 40.62 / 63.83 | 0.73 |
 | Level, full control | 8.70 / 32.64 / 33.37 | 2/32 (3/32 with loss) | 37.72 / 61.65 / 62.38 | 0.73 |
-| Step, older host (native grid) | 10.88 / 11.61 / 11.61 | 0/32 | 39.89 / 40.62 / 40.62 | 0.73 |
-| Level, older host (native grant) | 8.70 / 26.11 / 26.84 | 10/32 | 37.72 / 55.13 / 55.85 | 0.73 |
 
-With full control the guest's level turns need no grid reads (0 instead of 10 per 32 turns) and miss the 20 ms mark less often; their tail is longer, most likely (not measured separately) because a turn made while the previous one is unanswered waits for that answer before it leaves. Host-side rows are unchanged.
+The guest's level turns need no grid reads. Their tail is longer than the step's, most likely (not measured separately) because a turn made while the previous one is unanswered waits for that answer before it leaves. Host-side rows are unchanged.
 
 These are software peers: radio timing, real scan rates and listening are the [desk checklist](remote-panel.md#guest-full-control-on-the-desk).
 

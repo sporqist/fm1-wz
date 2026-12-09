@@ -461,7 +461,7 @@ MASTER volume, on the speaker, the headphones and USB audio. A device setting: s
 ### Screen colours
 
 The screen uses one colour scheme, **NEON**; the menu has no COLOR row. Track colours match across the mixer, step
-strip and session grid on both units. Filled and outlined pads show gates, and an amber underline marks an edit awaiting
+strip on both units. Filled and outlined pads show gates, and an amber underline marks an edit awaiting
 the leader. A device that saved another scheme (RED, BLUE, GREEN or their inverses, WANDERZIRKUS) with an earlier
 firmware starts in NEON after the update; its other settings stay.
 
