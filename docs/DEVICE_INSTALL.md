@@ -35,8 +35,8 @@ Both directions now work on your FM-1, with firmware many people run.
 1. In this repo: `git rev-parse --short HEAD` and `shasum -a 256 build/felucca-UNTESTED.fwsc` — note both.
    The build must come from `DRUM_PACKAGE=1 ./build.sh` with `tests/run_tests.sh` ending in
    `ALL HOST TESTS PASSED` (no `SKIPPED`).
-2. The installer needs `mido` and `python-rtmidi` in your own Python environment
-   (`python3 -m venv ~/fm1-venv && ~/fm1-venv/bin/pip install mido python-rtmidi`).
+2. The installer needs `python-rtmidi` in your own Python environment (Windows: not even that)
+   (`python3 -m venv ~/fm1-venv && ~/fm1-venv/bin/pip install python-rtmidi`).
 3. Connect the FM-1 (powered on, stock or Felucca) and run:
    `~/fm1-venv/bin/python tools/fm1_install.py build/felucca-UNTESTED.fwsc`
    Expected: it finds the FM-1, asks to confirm, writes, and the FM-1 restarts.

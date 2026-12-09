@@ -22,7 +22,7 @@ The installer offers both with the plain one selected. Releases are on [GitHub](
 
 ### Installing from a terminal
 
-`tools/fm1_install.py` installs a package without a browser. It needs `mido` and `python-rtmidi` (use a virtual environment).
+`tools/fm1_install.py` installs a package without a browser. It needs `python-rtmidi` (use a virtual environment). With two FM-1s connected it asks which one (`--unit A|B`, `--flash-id HEX`): units are told apart by the id in their handshake reply (`tools/fm1_ident.py`), never by port name.
 
 ```
 fm1_install.py PACKAGE.fwsc [--port NAME] [--yes] [--force]

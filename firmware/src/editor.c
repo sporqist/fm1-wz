@@ -791,6 +791,11 @@ static void ed_service(void)
             ;                              /* the link diagnostics query: answered, freed */
         else
 #endif
+#ifdef ED_HAS_IDENT
+        if (ed_ident(p, n))
+            ;                              /* the update handshake: answered with the unit id (ed_ident.c), freed */
+        else
+#endif
         if (p[0] != ED_H0) {
             if (ed_ota_frame(p, n))
                 ed_hush(now);              /* update traffic: left for ota_take() */

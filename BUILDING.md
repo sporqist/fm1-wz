@@ -135,7 +135,7 @@ does the same for the cost files.
 Use the web installer in Chrome or Edge:
 <https://hugelton.github.io/Felucca/webapp/installer/>. It installs the released package.
 
-From the command line (needs `pip3 install mido python-rtmidi`):
+From the command line (needs `pip3 install python-rtmidi`; with two FM-1s connected say which one, `--unit A|B` or `--flash-id HEX`: units are told apart by the id in their handshake reply, see `tools/fm1_ident.py`):
 
 ```
 python3 tools/fm1_install.py build/felucca.fwsc
