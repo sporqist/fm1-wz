@@ -238,9 +238,9 @@ def home_navigation(folder, libraries):
     assert guest.device_native_page() == b"TRACKS"
     host.device_button(SEQ)
     host.device_turn(ALGO, 5)  # Multiple detents can accumulate while the LCD is painting.
-    host.device_turn(SELECT, 3)
+    host.device_turn(SELECT, 5)   # STEP PATTERN GRIDS GRIDS MOTION SONG (Grids moved under SEQ)
     assert host.device_native_page() == b"SONG"
-    host.device_turn(SELECT, -3)
+    host.device_turn(SELECT, -5)
     guest.device_turn(ALGO, 3)
     assert host.device_native_page() == b"STEP" and host.track() == 5
     assert guest.device_native_page() == b"TRACKS" and guest.track() == 3
