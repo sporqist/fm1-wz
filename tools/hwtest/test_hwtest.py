@@ -7,11 +7,13 @@ radio down, two linked, 2026-12-09).
     python tools/hwtest/test_hwtest.py          (or: python -m unittest discover -s tools/hwtest -p "test_*.py")"""
 import io
 import json
+import os
 import struct
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -1784,6 +1786,74 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(res[-1]["outcome"], "aborted")
         finally:
             linkdiag.backend = orig
+
+
+
+class CrashCheck(unittest.TestCase):
+    """harness.crash_check: after the run, a unit whose boot counter went up or that stopped answering is a FAIL whose
+    line carries its reset record through tools/fm1_crash.py (a fake reader here: no MIDI)"""
+    REC = {"rst_p33": 0x40, "rst_src": 1, "boots": 3, "prev_stage": 9, "prev_page": 37, "prev_home": 0,
+           "prev_frames": 76189, "wdt_boot": 0, "bt_fault": 0, "cpu_count": 1, "cpu_vec": 1, "cpu_pc": 0x2400470,
+           "cpu_rets": 0x20392A2, "cpu_emu": 0, "cpu_dbg": 0x1000, "cpu_sp": 0x1C7BFFC, "cpu_uptime_ms": 57309,
+           "cpu_etm0": 0x240046F, "cpu_etm1": 0x2025504, "cpu_etm2": 0x20254F2, "cpu_etm3": 0x203927E}
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get("WZ_PKG_DIR")
+        os.environ["WZ_PKG_DIR"] = self.tmp.name             # an empty packages folder: raw addresses
+        self.checks, self.logged = [], []
+        mk = lambda role, port, fid, boots: types.SimpleNamespace(                       # noqa: E731
+            role=role, name=f"{role}:{port}", pp=types.SimpleNamespace(out_name=port),
+            ident={"flash_id": fid, "boots": boots})
+        self.units = [mk("A", "3 - WZ FM-1 1", "856014", 7), mk("B", "4 - WZ FM-1 2", "B36014", 2)]
+        self.ctx = types.SimpleNamespace(
+            units=self.units, check=lambda name, ok, **kw: self.checks.append((name, ok, kw)),
+            log=types.SimpleNamespace(write=lambda kind, **kw: self.logged.append((kind, kw))))
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("WZ_PKG_DIR", None)
+        else:
+            os.environ["WZ_PKG_DIR"] = self.old
+        self.tmp.cleanup()
+
+    def reader(self, recs):
+        import fm1_crash
+        return lambda fid: [(fm1_crash.Unit("FM-1_914", fid, "1.4.0-pre-WZ1.0-RC1"), recs.get(fid))] if fid in recs else []
+
+    def test_a_restart_is_a_fail_with_the_record(self):
+        harness.crash_check(self.ctx, {"units": {}}, "", self.reader({"856014": dict(self.REC, boots=7, cpu_count=0),
+                                                                    "B36014": self.REC}), wait=0)
+        self.assertEqual([(n, ok) for n, ok, _ in self.checks], [("B: no restart during the run", False)])
+        line = self.checks[0][2]["crash"]
+        self.assertIn("reset: soft", line)
+        self.assertIn("stage 9 page 37", line)
+        self.assertIn("rets 0x020392a2", line)
+        self.assertEqual([k for k, _ in self.logged], ["crash"])
+        self.assertTrue(any("PC limit" in t for t in self.logged[0][1]["text"]))
+
+    def test_no_restart_no_check(self):
+        harness.crash_check(self.ctx, {"units": {}}, "", self.reader({"856014": dict(self.REC, boots=7),
+                                                                    "B36014": dict(self.REC, boots=2)}), wait=0)
+        self.assertEqual(self.checks, [])
+
+    def test_a_silent_unit_that_never_comes_back(self):
+        harness.crash_check(self.ctx, {"units": {"B": {"final_error": "SystemError: MidiOutWinMM"}}}, "",
+                            self.reader({"856014": dict(self.REC, boots=7)}), wait=0)
+        self.assertEqual([(n, ok) for n, ok, _ in self.checks], [("B: answers after the run", False)])
+
+    def test_a_silent_unit_named_in_the_error_is_read_even_without_a_restart(self):
+        harness.crash_check(self.ctx, {"units": {}}, "TimeoutError: B:4 - WZ FM-1 2: no editor answer",
+                            self.reader({"856014": dict(self.REC, boots=7), "B36014": dict(self.REC, boots=2)}), wait=0)
+        self.assertEqual([(n, ok) for n, ok, _ in self.checks], [("B: kept answering", False)])
+
+    def test_a_reader_that_raises_is_logged_not_raised(self):
+        def boom(fid):
+            raise OSError("port busy")
+        harness.crash_check(self.ctx, {"units": {}}, "", boom, wait=0)
+        self.assertEqual(self.checks, [])
+        self.assertEqual({k for k, _ in self.logged}, {"crash_error"})
 
 
 if __name__ == "__main__":

@@ -198,3 +198,50 @@ def cleanup(ctx):
     if bad:
         ctx.log.say(f"CLEANUP: a unit may still be playing: {bad}")
     return rec
+
+
+def crashed_units(ctx, cleanup_rec, error=""):
+    """the units to read the crash record of after a run: those that stopped answering (a cleanup step on them raised,
+    or the test's error names their port) and, as the boot counter is checked for every unit, the rest too"""
+    out = []
+    for u in ctx.units:
+        r = (cleanup_rec or {}).get("units", {}).get(u.role, {})
+        silent = any(k in r for k in ("stop_error", "final_error", "leave_error")) or (u.name in error) or \
+            (u.pp.out_name in error)
+        out.append((u, silent))
+    return out
+
+
+def crash_check(ctx, cleanup_rec, error="", reader=None, wait=30.0):
+    """after the rig is closed: each unit's reset record through tools/fm1_crash.py. A unit that stopped answering, or whose
+    boot counter is above the one read when the run began, is a FAIL whose line carries the symbolized record (cause,
+    breadcrumbs, pc and rets as function+offset file:line); the whole record goes into the log ("crash"). reader(flash_id)
+    -> [(fm1_crash.Unit, record)] (tests pass a fake). Never raises."""
+    import fm1_crash
+    reader = reader or (lambda fid: fm1_crash.read_units(fid))
+    for u, silent in crashed_units(ctx, cleanup_rec, error):
+        fid, boots0 = u.ident.get("flash_id"), u.ident.get("boots")
+        if not fid:
+            continue
+        try:
+            got, end = [], time.time() + (wait if silent else 0.0)
+            while True:
+                got = [x for x in reader(fid) if x[1] is not None]
+                if got or time.time() >= end:
+                    break
+                time.sleep(2.0)                     # a restarting unit comes back on USB after a few seconds
+            if not got:
+                if silent:
+                    ctx.check(f"{u.role}: answers after the run", False, limit="the unit answers the diagnostics query",
+                              crash="no answer within %d s (still restarting, or no diagnostics build)" % wait)
+                continue
+            unit, rec = got[0]
+            restarted = boots0 is not None and rec.get("boots") is not None and rec["boots"] > boots0
+            if not (restarted or silent):
+                continue
+            text = fm1_crash.crash_text(unit, rec)
+            ctx.log.write("crash", unit=u.role, flash_id=fid, boots_before=boots0, record=rec, text=text)
+            ctx.check(f"{u.role}: no restart during the run" if restarted else f"{u.role}: kept answering", False,
+                      limit=f"boot counter stays {boots0}", crash=fm1_crash.crash_line(unit, rec))
+        except Exception as e:                      # the record is extra evidence: never let it end the run
+            ctx.log.write("crash_error", unit=u.role, error=f"{type(e).__name__}: {e}")

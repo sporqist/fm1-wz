@@ -270,14 +270,19 @@ def run_test(spec, args):
         else:
             log.write("error", error=detail)
     finally:
+        cleanup_rec = None
         try:
             if ctx:
-                harness.cleanup(ctx)
+                cleanup_rec = harness.cleanup(ctx)
         except BaseException as e:                         # a second Ctrl+C during the cleanup must not leave it half done
             log.write("cleanup_error", error=f"{type(e).__name__}: {e}")
         final_rig = ctx.rig if ctx else rig
         if final_rig:
             final_rig.close()
+        if ctx and outcome != "interrupted":               # ports closed: a unit that restarted or went silent gets its
+            harness.crash_check(ctx, cleanup_rec, detail)  # symbolized crash record in its FAIL line (tools/fm1_crash.py)
+            if ctx.failed and outcome == "pass":
+                outcome = "fail"
         res = harness.summarize(ctx, outcome) if ctx else {"pass": None, "outcome": outcome, "checks": 0, "failed": [],
                                                             "seconds": 0}
         res["detail"] = detail
