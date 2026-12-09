@@ -5,6 +5,15 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Headphone reconnects no longer break session pairing or a linked session**: with a remembered headset switched
+  off, each unit tried it again every 32 s, and each try held the shared 2.4 GHz radio for about 8 s. A try during
+  pairing kept the two units from exchanging keys until it ended, and once the pairing ran out of time (TIMED OUT on
+  both units); during a linked session each try was a burst of lost messages in which the guest could stop for a
+  moment. While the session pairs, is linked or reconnects, the headphones now wait: a try in progress is cancelled
+  and the next one follows when the session is left. Headphones that reconnect by themselves are still taken, and
+  CONNECT on the HEADPHONES page still connects at once. The headphones' own listening for a reconnect (new in this
+  release) now runs for 2 minutes after power-on or after the headphones are lost, then 12 seconds a minute, and stops
+  while the units exchange keys.
 - **The session editor is only the PROJECT page**: the old remote editor (sixteen pages: grid, sound, mix, effects,
   modulation, pattern, step, locks, presets, song and the rest) is removed from both units, with the native fallback
   that served a guest before it had synchronized or when the host was older. A guest now shows SYNCING until full

@@ -208,9 +208,12 @@ void wz_sas_open(const char *name)
     sas.state = WZ_SAS_SEARCH;
     pairing = sas_reset = 1;
 }
+/* When an approved exchange handed over its bond (wz_sas_close): its first link is under way (wz_wifi_busy). */
+static uint32_t sas_bonded_at;
 void wz_sas_close(void)
 {
     if (!pairing) return;
+    sas_bonded_at = sas.state == WZ_SAS_DONE ? core_ms() | 1u : 0;
     sas_fail(WZ_SAS_CANCELLED);
     memset(&sas, 0, sizeof sas);
     /* The public link must never look ready to FM-Link, even until the

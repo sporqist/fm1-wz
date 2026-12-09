@@ -9,6 +9,10 @@ int wz_wifi_link_role(void);
 /* The coexistence table while the Wi-Fi side is on: 5 while the A2DP source (the headphone stream) runs, else 0,
  * as the vendor's Wi-Fi + emitter application selects them (wz_wifi.c). Main loop only. */
 void wz_wifi_coex(unsigned table);
+/* While the session needs the air (wz_wifi.c): 2 pairing with a partner, 1 linked or relinking for up to 10 s, else 0.
+ * The headphone radio holds its automatic pages meanwhile, and its page scan while pairing (headphone_radio.c
+ * session_busy, page_scan). Main loop only. */
+int wz_wifi_busy(void);
 int wz_wifi_peer(uint8_t id[7]);
 int wz_wifi_send(const uint8_t *p, uint32_t len);
 /* Extended file and replica replies share the same bounded 8-byte envelope.

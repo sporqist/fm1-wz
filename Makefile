@@ -42,6 +42,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/pair.py
 	$(PYTHON) tests/wifi/save.py
 	$(PYTHON) tests/wifi/guided.py
+	$(PYTHON) tests/wifi/hp_pairing.py
 	$(PYTHON) tests/wifi/rawlink.py
 	$(PYTHON) tests/wifi/txpath.py
 	$(PYTHON) tests/wifi/relink.py

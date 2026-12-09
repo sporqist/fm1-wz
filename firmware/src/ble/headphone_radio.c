@@ -8,6 +8,9 @@
 #include "btstack/btstack_error.h"
 #include "event/bt_event.h"
 #include <string.h>
+#if WZ_WIFI_SESSION
+#include "../wifi/wz_wifi.h"
+#endif
 
 extern void bredr_bulk_change(u8 receiver);
 extern void __set_simple_pair_flag(bool enable);
@@ -95,6 +98,8 @@ static struct {
     /* Page scan on (page_scan); the last 0x0b was the headset's own refusal (hold_ms); since boot: links the
      * remembered headset opened to us while the retry wanted it. */
     uint8_t connectable, refused, inbound;
+    uint8_t automatic; /* the attempt in progress is the retry's, not the player's (session_busy) */
+    uint32_t scan_from; /* page scan's full window starts: boot, the headset gone, the retry switched on (page_scan) */
 } phones;
 
 static int8_t remote_volume;
@@ -161,6 +166,8 @@ unsigned headphone_radio_has_media(void)
 
 static void transition(unsigned state)
 {
+    if ((phones.state == OPENING || phones.state == STREAMING) && state != OPENING && state != STREAMING)
+        phones.scan_from = core_ms();              /* the headset gone: page scan's full window again */
     phones.state = state;
     phones.since = core_ms();
 }
@@ -299,11 +306,20 @@ static int wanted_peer(const u8 *addr)
  * 0x0b, ACL already exists: the buds still count a link to us. Inference: they are paging us to restore it,
  * which cannot land while page scan is off (off since INIT_OK), and refuse ours meanwhile. With page scan on their
  * link arrives as an inbound ACL, adopted like any listed one (wanted_peer, or the 0x0b wait in the service).
- * Inbound ACLs from anyone else are disconnected. Off again while opening and streaming. */
-static void page_scan(void)
+ * Inbound ACLs from anyone else are disconnected. Off again while opening and streaming.
+ * Bounded: on throughout SCAN_FULL_MS after boot, after the headset went (OPENING or STREAMING left) and after the
+ * retry was switched on, then for SCAN_ON_MS of every SCAN_PERIOD_MS, so a headset left switched off for hours does
+ * not keep it on (hpfix4 did). Off while a session pairing exchanges keys (busy 2: session_busy). */
+enum { SCAN_FULL_MS = 120000, SCAN_PERIOD_MS = 60000, SCAN_ON_MS = 12000 };
+static int scan_window(void)
+{
+    uint32_t t = core_ms() - phones.scan_from;
+    return t < SCAN_FULL_MS || (t - SCAN_FULL_MS) % SCAN_PERIOD_MS < SCAN_ON_MS;
+}
+static void page_scan(int busy)
 {
     unsigned state = phones.state;
-    uint8_t want = phones.retry_ms && phones.remembered && !phones.no_key &&
+    uint8_t want = phones.retry_ms && phones.remembered && !phones.no_key && busy < 2 && scan_window() &&
                    (state == IDLE || state == FAILED || (state == CONNECTING && !memcmp(phones.target, phones.last, 6)));
     if (want != phones.connectable &&
         !user_send_cmd_prepare(want ? USER_CTRL_WRITE_CONN_ENABLE : USER_CTRL_WRITE_CONN_DISABLE, 0, NULL))
@@ -403,6 +419,7 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         user_send_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
         user_send_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
         phones.connectable = 0;                    /* page_scan turns it on for the remembered headset */
+        phones.scan_from = core_ms();
         __set_emitter_enable_flag(1);
         phones.remembered = core_headphone_last(phones.last, 0);
         phones.no_key = phones.remembered && !key_stored(phones.last);
@@ -496,6 +513,7 @@ void headphone_radio_stop(void)
 
 void headphone_radio_enable(void)
 {
+    phones.scan_from = core_ms();
     phones.retry_ms = 2000;
     phones.scan = RECALL;
     if (phones.state == IDLE || phones.state == FAILED)
@@ -514,7 +532,7 @@ static int connect_peer(const uint8_t addr[6])
     phones.hci = 0;
     phones.page_retried = phones.restored_media = 0;
     phones.reuse_acl = !phones.stale_acl && connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
-    phones.stale_acl = phones.refused = 0;
+    phones.stale_acl = phones.refused = phones.automatic = 0;
     phones.duplicate_at = core_ms();
     phones.had_key = (uint8_t)key_stored(phones.target);
     transition(CONNECTING);
@@ -714,10 +732,40 @@ static int resume_profile(unsigned state, u16 handle)
     return conn && !memcmp(conn, phones.target, 6) && !start_connection(conn, 0);
 }
 
+#if WZ_WIFI_SESSION
+/* The Wi-Fi session shares the one 2.4 GHz radio with our pages, and a page to an absent headset holds it for about
+ * 8 s (then a page timeout). Hardware, 2026-12-09, hpfix4, both remembered headsets switched off:
+ * - pair test: a page overlapped the key exchange in 3 of 6 pairings, on the host or on the guest. The keys went
+ *   through only as that page ended (after 4.0 s, after 7.7 s against the 8 s limit) or not at all (TIMED OUT on
+ *   both). The 3 without a page, page scan on, took 0.3 to 0.6 s.
+ * - 15-minute linked soak: on each unit the received frames fell from about 40/s to 3-6/s for one 5 s sample every
+ *   40.0 s (the retry's 32 s plus the page), 97-99 % of all failed transmissions fell in those bursts (none between
+ *   them, page scan on), and so did every one of the guest's 25 stops (a follower stops after 2 s without its host).
+ * So while the session needs the air (wz_wifi_busy: pairing with a partner, linked, relinking) the automatic retry
+ * holds its pages: one in flight is cancelled (stop_link; not counted as a failure, no key check) and none starts.
+ * Page scan, which cost nothing measurable in the soak, keeps its windows in a linked session (page_scan; off only
+ * while keys are exchanged), so a headset that reconnects by itself is adopted as before (wanted_peer); a CONNECT or
+ * a new headset the player chose pages anyway. The held retry pages once the session is left or its partner stays
+ * gone. */
+static int session_busy(void)
+{
+    int busy = wz_wifi_busy();
+    if (busy && phones.state == CONNECTING && phones.automatic && !phones.reuse_acl &&
+        !connection_handler_for_address(phones.target, ACL_LINK_TYPE))
+        stop_link();
+    return busy;
+}
+#endif
+
 void headphone_radio_service(void)
 {
     bound_detach();
-    page_scan();
+#if WZ_WIFI_SESSION
+    int busy = session_busy();
+#else
+    enum { busy = 0 };
+#endif
+    page_scan(busy);
     unsigned state = phones.state;
 #if WZ_WIFI_SESSION
     if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u) {
@@ -761,7 +809,7 @@ void headphone_radio_service(void)
                 stop_link();
                 return;
             }
-        } else if (state == CONNECTING && core_ms() - phones.duplicate_at >= hold_ms()) {
+        } else if (state == CONNECTING && !(busy && phones.automatic) && core_ms() - phones.duplicate_at >= hold_ms()) {
             /* "ACL already exists" with no link listed to adopt. After a reboot (2026-12-09, unit A, Pixel Buds Pro)
              * that held for 4 minutes: 13 attempts failed this way (one page again, then FAILED), each doubling the
              * wait to 32 s. Each page answers at once while the controller holds the link, so page again every 2 s
@@ -800,12 +848,13 @@ void headphone_radio_service(void)
     }
     uint32_t elapsed = core_ms() - phones.since;
     if ((state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && !phones.no_key &&
-        elapsed >= phones.retry_ms) {
+        elapsed >= phones.retry_ms && !busy) {
         if (phones.fail == FAIL_DUPLICATE)
             phones.retry_ms = 2000u;  /* the headset is there, the link is not cleared yet: no backoff */
         else if (phones.retry_ms < 32000u)
             phones.retry_ms *= 2u;
         connect_peer(phones.last);
+        phones.automatic = 1;
     } else if (state == PAIR_FOUND || state == PAIR_DRAINING) {
         int handle = connection_handler_for_address(phones.last, ACL_LINK_TYPE);
         if (!handle) {

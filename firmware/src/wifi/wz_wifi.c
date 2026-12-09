@@ -272,6 +272,26 @@ int wz_wifi_file_send(const uint8_t header[8], const uint8_t *data, unsigned siz
     if (!wz_wifi_ready() || !size || size > WZ_FILE_BYTES || tx_full()) return 0;
     return link_send(3, header, 8, data, size);
 }
+/* The session needs the air: 2 a pairing with a partner picked (keys, comparison, approvals); 1 the link up, and for
+ * BUSY_GRACE_MS after an approval or a drop the link on its way (back) up. 0 while a host waits for a guest, and once a
+ * unit has waited that long for a partner (JOIN AT BOOT with the partner off). Called every main-loop pass. */
+enum { BUSY_GRACE_MS = 10000 };
+static uint32_t busy_at;
+int wz_wifi_busy(void)
+{
+    uint32_t now = core_ms();
+    if (pairing) {
+        busy_at = 0;
+        return sas.state >= WZ_SAS_LINK && sas.state <= WZ_SAS_DONE ? 2 : 0;
+    }
+    if (sas_bonded_at) {
+        busy_at = sas_bonded_at;
+        sas_bonded_at = 0;
+    }
+    if (connected) busy_at = now | 1u;
+    else if (!role || (busy_at && now - busy_at >= BUSY_GRACE_MS)) busy_at = 0;
+    return busy_at != 0;
+}
 int wz_wifi_peer(uint8_t id[7])
 {
     if (!wz_wifi_ready()) return 0;
