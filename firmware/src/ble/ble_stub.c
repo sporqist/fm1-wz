@@ -42,6 +42,7 @@ unsigned hp_starts(void) { return 0; }
 #endif
 void headphone_audio_tap(const int32_t *p, unsigned n) { (void)p; (void)n; }
 void ble_headphone_render_yield(void) {}
+void ble_headphone_encode_yield(void) {}
 void headphone_radio_stop(void) {}
 unsigned headphone_radio_has_media(void) { return 0; }
 void headphone_radio_enable(void) {}

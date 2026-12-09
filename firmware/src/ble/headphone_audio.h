@@ -43,6 +43,8 @@ unsigned hp_radio_peak(void);
 unsigned hp_starts(void);
 #endif
 void ble_headphone_render_yield(void);
+/* The encoder alone (no radio), from main-loop work inside ble_service: the Wi-Fi link's receive loop. */
+void ble_headphone_encode_yield(void);
 
 #if defined(__PI32V2__) && FELUCCA_BLE
 /* Latest watchdog event. boot identifies the reboot that captured it.

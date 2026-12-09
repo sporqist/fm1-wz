@@ -383,6 +383,15 @@ static void receive(uint8_t *p, unsigned len)
     } else if (b[0] >= HELLO1 && b[0] <= HELLO3 && (to_us || b[0] == HELLO1))
         hello(p + 10, b, n);
 }
+/* Each received frame can cost milliseconds (unsealing, a session message through core_fml_rx), and a burst is up to
+ * RX_BURST of them: let the headphone encoder (ble.c) catch up between frames, so its 46 ms PCM ring does not overflow
+ * while the burst runs. A no-op unless 5 ms passed since its last service. */
+#if FELUCCA_HEADPHONE_AUDIO && !defined(WZ_WIFI_TEST)
+void ble_headphone_encode_yield(void);
+#define HP_ENCODE_YIELD() ble_headphone_encode_yield()
+#else
+#define HP_ENCODE_YIELD() ((void)0)
+#endif
 void wz_wifi_service(int enabled, int host)
 {
     uint32_t now = core_ms();
@@ -407,6 +416,7 @@ void wz_wifi_service(int enabled, int host)
 #endif
             receive(p, len);
         } else DIAG(DG_RX_SHORT);
+        HP_ENCODE_YIELD();
     }
 #if WZ_LINK_DIAG
     diag_pass(k);

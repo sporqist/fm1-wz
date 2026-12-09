@@ -29,6 +29,27 @@ RAM: the SBC ring adds 6,144 pool bytes and leaves 2,300 bytes of the pool spare
 
 **Volume.** The K1 VOLUME row showed only the volume the headset last notified. An unanswered SetAbsoluteVolume was reverted after 1.8 s. With sinks that send no CHANGED after a command, the row stayed still and the next turn started from the stale value. The row now shows a request in flight, and an unanswered request becomes the volume. A later notification still replaces it. The SDK re-registers EVENT_VOLUME_CHANGED after each CHANGED: avrcp.c `avrcp_handle_event` sets pending bit 13, and avctp.c sends `avrcp_register_notification(conn, 13)` when `more_avctp_cmd_support` is 1. bt_profile_config.c sets it to 1 for `TCFG_BD_NUM` 1. The SetAbsoluteVolume response never reaches `emitter_rx_vol_change`.
 
+## Clicks and whistles in a Wi-Fi session (hp-audio, 2026-12-09)
+
+Unit B was a guest in a live session and streamed to Pixel Buds Pro at TX level 4. Its H record showed about 3 `drop_events` a second, all of them tap splices. `full` stayed at 0. The SBC queue held 2 to 17 ms, and about 136 polls a second found less than a packet queued. Encoder gaps reached 57 to 81 ms, the radio slice 58 ms, and the bitpool fell from the negotiated 37 to 23. Out of the session, with a lighter project, the same unit had no drops, a steady bitpool of 37/37, a 2 to 3 ms radio slice and a 42 ms encoder gap.
+
+- **Clicks.** Each drop event is one 32-frame block that the DAC tap rejected because the 2,048-frame PCM ring was full. That is 0.73 ms missing from the stream, a step in the waveform at that point. The ring holds 46 ms, and the encoder runs only from the main loop, so any foreground gap longer than that rejects blocks. The headset was waiting for audio, not the other way round. A rejected block is now faded into the newest queued block over 32 frames with a raised cosine, so the ring ends exactly where the rejected block ended. The same frames are lost, but the step is gone.
+- **Whistles.** A bitpool well below the negotiated value is the likely cause. The rate controller lowered the bitpool whenever the queue grew past 60 ms. It now lowers it only when no poll in the window found the queue short, because a short queue means the sink was waiting for the encoder and smaller packets would not help. A queue that is shrinking is a radio catching up after a gap, so the controller keeps the bitpool and accepts the delay. When the queue is under 30 ms and the sink has been waiting, the bitpool rises halfway back to the negotiated value in one window, instead of one step.
+- **Encoder gaps.** The encoder now also runs after the headset's state machine, between the Wi-Fi link's received frames, and after the coexistence update. These are the main-loop pieces that ran between two encoder services inside `ble_service`. The radio slice is not affected. Its 1.5 ms budget is checked only between SDK task runs, so a single long task run still holds the encoder.
+
+The link replay in the queue test now models a main loop that holds both the encoder and the SDK's pulls (`held`), and a BT slice that holds only the encoder while the SDK keeps pulling (`buds`, at bitpool 37). It counts clicks as decoded samples whose second difference exceeds 1,500. The two test tones stay under 175.
+
+| Replayed link | Before: clicks, max second difference | After | Bitpool min, frames lowered (before, after) |
+|---|---:|---:|---|
+| held: 64 ms once a second | 29, 11,917 | 0, 1,301 | 53, 0 % (both) |
+| held3: 64 ms three times a second | 86, 11,933 | 0, 1,291 | 53, 0 % (both) |
+| buds: 58 ms slice 3/s, 270 ms pull gap per 10 s | 81, 13,407 | 0, 1,055 | 37, 0 % (both) |
+| buds-slow: the same at 80 % link, 270 ms per 5 s | 81, 13,407 | 0, 1,055 | 30 at 8 %, 30 at 5 % |
+| marginal: 104 %, 150 ms gaps | 0 | 0 | 26 at 83 %, 39 at 58 %; queue max 174 then 162 ms |
+| good: 200 %, 150 ms gaps | 0 | 0 | 39 at 9 %, 39 at 2 % |
+
+The starved and clean links are unchanged. All of these are host models, and no headset has heard the change.
+
 ## How to diagnose
 
 On the Wi-Fi candidate, **Can you hear it?** and **No sound?** show BT Input separately from packet movement. OFF means the encoder is closed. SIGNAL means the input recently crossed the probe threshold. QUIET includes normal rests, zero volume, a muted guest and signals the small sampler missed. The probe inspects two rotating stereo positions per 32-frame render block for values outside −32…31 and holds activity for 500 ms. It samples the actual headset tap after monitor gain, including local auditions, even when a full PCM queue rejects the block. It never changes the sound. No device counter confirms that the user heard it.
