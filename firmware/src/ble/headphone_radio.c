@@ -92,6 +92,9 @@ static struct {
     uint32_t detach_at, detach_next;
     uint8_t detach_step, kick_ends, forced, dup_reason;
     uint16_t stall;
+    /* Page scan on (page_scan); the last 0x0b was the headset's own refusal (hold_ms); since boot: links the
+     * remembered headset opened to us while the retry wanted it. */
+    uint8_t connectable, refused, inbound;
 } phones;
 
 static int8_t remote_volume;
@@ -236,12 +239,13 @@ static uint16_t stall_view(const uint8_t *conn)
     return (uint16_t)v;
 }
 
-/* After a reboot (2026-12-09, unit A, Pixel Buds Pro) the controller held the target's link at detach step 1 for 5
- * minutes: every page answered 0x0b. The controller moves a detach on only when its task gets a message for it, and a
- * message it cannot queue is dropped (bredr_link_event from an interrupt or the core). A detach takes under a second
- * here (200 ms, then at most 400 ms). From 1 s, once a second: what the host sends after an ACL packet, for the
- * link's handle, re-runs the check. From 3 s: the controller's own supervision timeout for that link, which ends the
- * detach whatever it waits for; the re-checks go on until the record is gone. */
+/* A detach of the target's controller link that does not end. The controller moves a detach on only when its task
+ * gets a message for it, and a message it cannot queue is dropped (bredr_link_event from an interrupt or the core).
+ * A detach takes under a second here (200 ms, then at most 400 ms). From 1 s, once a second: what the host sends
+ * after an ACL packet, for the link's handle, re-runs the check. From 3 s: the controller's own supervision timeout
+ * for that link, which ends the detach whatever it waits for; the re-checks go on until the record is gone.
+ * (Unit A, 2026-12-09, hpfix3: 7 refused pages after a reboot and no detach that lasted 1 s. The link at each 0x0b
+ * was the new one, detached because the buds refused it with reason 0x0b: see hold_ms.) */
 static void bound_detach(void)
 {
     uint8_t *conn = lmp_conn_for_address(phones.target);
@@ -288,6 +292,29 @@ static int wanted_peer(const u8 *addr)
     return addr && (state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && !phones.no_key &&
            !memcmp(addr, phones.last, 6);
 }
+
+/* Page scan (connectable; never discoverable: inquiry scan stays off) while the automatic retry wants the remembered
+ * headset: idle or failed with the retry armed, or connecting to it. After a reboot (unit A, 2026-12-09, Pixel Buds
+ * Pro: 13 failed attempts with hpfix2, 7 over 3 minutes with hpfix3) each of our pages was refused with reason
+ * 0x0b, ACL already exists: the buds still count a link to us. Inference: they are paging us to restore it,
+ * which cannot land while page scan is off (off since INIT_OK), and refuse ours meanwhile. With page scan on their
+ * link arrives as an inbound ACL, adopted like any listed one (wanted_peer, or the 0x0b wait in the service).
+ * Inbound ACLs from anyone else are disconnected. Off again while opening and streaming. */
+static void page_scan(void)
+{
+    unsigned state = phones.state;
+    uint8_t want = phones.retry_ms && phones.remembered && !phones.no_key &&
+                   (state == IDLE || state == FAILED || (state == CONNECTING && !memcmp(phones.target, phones.last, 6)));
+    if (want != phones.connectable &&
+        !user_send_cmd_prepare(want ? USER_CTRL_WRITE_CONN_ENABLE : USER_CTRL_WRITE_CONN_DISABLE, 0, NULL))
+        phones.connectable = want;
+}
+
+/* How long a 0x0b answer waits before the next page. 2 s while our controller still holds the link (it lists it, or
+ * the page goes through once it is gone). 10 s when the headset itself refused (the reason at the 0x0b is 0x0b): a
+ * page of ours keeps the radio off page scan for its duration and meets another refusal, so leave the headset two
+ * of its 5 s page attempts (inference: the usual page timeout) to reach us. */
+static uint32_t hold_ms(void) { return phones.refused ? 10000u : 2000u; }
 
 static void disconnect_peer(const u8 *addr)
 {
@@ -375,6 +402,7 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         bredr_bulk_change(0);
         user_send_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
         user_send_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
+        phones.connectable = 0;                    /* page_scan turns it on for the remembered headset */
         __set_emitter_enable_flag(1);
         phones.remembered = core_headphone_last(phones.last, 0);
         phones.no_key = phones.remembered && !key_stored(phones.last);
@@ -407,10 +435,17 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
 #endif
         user_send_cmd_prepare(USER_CTRL_PAIR, 1, &accept);
     } else if (event == HCI_EVENT_CONNECTION_COMPLETE && !value && !selected) {
-        if (wanted_peer(addr))
+        if (wanted_peer(addr)) {
+            if (phones.inbound < 255u)
+                phones.inbound++;
             connect_peer(addr);                    /* its ACL is listed now: reused, no page of ours */
-        else
+        } else {
             disconnect_peer(addr);
+        }
+    } else if (selected && event == HCI_EVENT_CONNECTION_COMPLETE && !value) {
+        /* Ours, or (waiting after a 0x0b, no page in flight) the headset's: the service adopts that once listed. */
+        if (phones.state == CONNECTING && phones.reuse_acl && phones.inbound < 255u)
+            phones.inbound++;
     } else if (selected && event == HCI_EVENT_CONNECTION_COMPLETE &&
                value == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS) {
         /* btstack_main frees the user connection record on a failed page,
@@ -420,6 +455,7 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         phones.dup_link = (uint16_t)(0x8000u | dup_view(phones.target));
         const uint8_t *link = lmp_conn_for_address(phones.target);
         phones.dup_reason = link ? link[LMP_REASON] : 0;
+        phones.refused = phones.dup_reason == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS;
     } else if ((selected || stopping_peer) && (terminal ||
                          (event == HCI_EVENT_CONNECTION_COMPLETE && value))) {
         a2dp_sbc_encoder_init(NULL);
@@ -478,7 +514,7 @@ static int connect_peer(const uint8_t addr[6])
     phones.hci = 0;
     phones.page_retried = phones.restored_media = 0;
     phones.reuse_acl = !phones.stale_acl && connection_handler_for_address(phones.target, ACL_LINK_TYPE) != 0;
-    phones.stale_acl = 0;
+    phones.stale_acl = phones.refused = 0;
     phones.duplicate_at = core_ms();
     phones.had_key = (uint8_t)key_stored(phones.target);
     transition(CONNECTING);
@@ -524,7 +560,9 @@ void hp_diag(uint32_t w[HP_DIAG_N])
     w[1] = phones.fails | (uint32_t)phones.forced << 8 | (uint32_t)phones.fail_total << 16;
     w[2] = phones.disc | (uint32_t)phones.stall << 16;
     w[3] = phones.remembered | (uint32_t)(phones.remembered && key_stored(phones.last)) << 1 |
-           (uint32_t)phones.no_key << 2 | (uint32_t)phones.key_lost << 8 | (uint32_t)phones.dup_reason << 16 |
+           (uint32_t)phones.no_key << 2 | (uint32_t)phones.connectable << 3 |
+           (uint32_t)(phones.inbound < 15u ? phones.inbound : 15u) << 4 |
+           (uint32_t)phones.key_lost << 8 | (uint32_t)phones.dup_reason << 16 |
            (uint32_t)phones.kick_ends << 24;
     w[4] = phones.retry_ms;
     w[5] = !armed ? 0xFFFFFFFFu : elapsed >= phones.retry_ms ? 0 : phones.retry_ms - elapsed;
@@ -679,6 +717,7 @@ static int resume_profile(unsigned state, u16 handle)
 void headphone_radio_service(void)
 {
     bound_detach();
+    page_scan();
     unsigned state = phones.state;
 #if WZ_WIFI_SESSION
     if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u) {
@@ -722,11 +761,12 @@ void headphone_radio_service(void)
                 stop_link();
                 return;
             }
-        } else if (state == CONNECTING && core_ms() - phones.duplicate_at >= 2000u) {
+        } else if (state == CONNECTING && core_ms() - phones.duplicate_at >= hold_ms()) {
             /* "ACL already exists" with no link listed to adopt. After a reboot (2026-12-09, unit A, Pixel Buds Pro)
              * that held for 4 minutes: 13 attempts failed this way (one page again, then FAILED), each doubling the
              * wait to 32 s. Each page answers at once while the controller holds the link, so page again every 2 s
-             * for the attempt's 20 s: the first one after the link is listed (adopted above) or gone (paged) wins. */
+             * for the attempt's 20 s: the first one after the link is listed (adopted above) or gone (paged) wins.
+             * Every 10 s instead when the headset refused (hold_ms): page scan is on meanwhile (page_scan). */
             phones.reuse_acl = 0;
             phones.page_retried = 1;
             if (user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, 6, phones.target)) {

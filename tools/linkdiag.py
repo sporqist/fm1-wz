@@ -156,10 +156,9 @@ def hp_dup(v, key):
 
 
 def hp_stall(p):
-    """hp-reconnect2: stuck detaches of the target's controller link (headphone_radio.c bound_detach)"""
+    """hp-reconnect2: stuck detaches of the target's controller link (headphone_radio.c bound_detach), zeros included
+    (always 0 in builds before hpfix3)"""
     forced, ended, v = (p["hp_fails"] >> 8) & 255, p["hp_key"] >> 24, p["hp_disc"] >> 16
-    if not (forced or ended or v):
-        return []
     rows = [("phones stuck detach", f"{ended} ended by a re-check, {forced} forced (supervision timeout)")]
     if v & 0x8000:
         what = [f"reason {v & 255:#04x} {HCI_STATUS.get(v & 255, '')}".rstrip(), f"detach step {(v >> 8) & 3}"]
@@ -182,6 +181,8 @@ def hp_rows(p):
                                 f"{p['hp_fails'] >> 16} since boot)"),
         *hp_dup(p["hp_fail"], k),
         *hp_stall(p),
+        ("phones page scan", ("on" if k & 8 else "off") + f"; links the headset opened to us {(k >> 4) & 15}"
+                             " (hpfix4; up to 15; off and 0 in older builds)"),
         ("phones last disconnect", hp_code(p["hp_disc"])),
         ("phones key", ("remembered " if k & 1 else "nothing remembered ") +
                        ("key stored" if k & 2 else "NO KEY") + (" -> PAIR AGAIN" if k & 4 else "") +

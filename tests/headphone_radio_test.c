@@ -200,9 +200,25 @@ u32 user_emitter_cmd_prepare(USER_CMD_TYPE cmd, u16 len, u8 *p)
     return 0;
 }
 void __emitter_send_media_toggle(u8 *addr, u8 play) { assert(!memcmp(addr, phones.target, 6)); media = play; }
+/* Page scan (connectable) and inquiry scan (discoverable) as the controller has them; refuse_conn: the next
+ * connectable write fails. Kept apart from the last command: page_scan writes on any service call. */
+static int connectable, discoverable, refuse_conn;
+static unsigned conn_writes;
 u32 user_send_cmd_prepare(USER_CMD_TYPE cmd, u16 len, u8 *p)
 {
     assert(len <= sizeof arg);
+    if (cmd == USER_CTRL_WRITE_CONN_ENABLE || cmd == USER_CTRL_WRITE_CONN_DISABLE) {
+        assert(!len);
+        if (refuse_conn) {
+            refuse_conn = 0;
+            return 1;
+        }
+        conn_writes++;
+        connectable = cmd == USER_CTRL_WRITE_CONN_ENABLE;
+        return 0;
+    }
+    if (cmd == USER_CTRL_WRITE_SCAN_ENABLE || cmd == USER_CTRL_WRITE_SCAN_DISABLE)
+        discoverable = cmd == USER_CTRL_WRITE_SCAN_ENABLE;
     if (len) memcpy(arg, p, len);
     if (cmd == USER_CTRL_START_CONNEC_VIA_ADDR)
         pages++;
@@ -253,6 +269,7 @@ static void test_existing_acl(unsigned channels)
 static void boot_radio(const u8 *saved, int enable);
 static void expect_scheduled_page(const u8 *addr, u32 delay);
 static void connect_b_media(void);
+static void finish_media(void);
 
 /* One 0x0b answer to a page, then the next page 2 s later. */
 static void duplicate_then_page(unsigned *expected_pages)
@@ -364,8 +381,9 @@ static void test_inbound_adopt(void)
     media = 0;
 }
 
-/* After a reboot the controller held b's link at detach step 1 for 5 minutes (2026-12-09, unit A, Pixel Buds Pro):
- * each page answered 0x0b. A detach that ends within a second is left alone. One still there after 1 s gets the
+/* A detach of b's controller link that does not end (suspected after a reboot, 2026-12-09, unit A: each page answered
+ * 0x0b with the link at detach step 1; hpfix3 showed those detaches end). A detach that ends within a second is left
+ * alone. One still there after 1 s gets the
  * host's after-a-packet command once a second (it re-runs the controller's check); one still there after 3 s gets the
  * controller's supervision timeout, retried while the controller's queue is full, then re-checks until it is gone. */
 static void test_stuck_detach(void)
@@ -417,7 +435,7 @@ static void test_stuck_detach(void)
         headphone_radio_service();
         assert(kicks == k + 1 + s && link_events == e);
     }
-    assert(pages == pages_before + 1);             /* the 0x0b attempt paged again at 2 s */
+    assert(pages == pages_before);                 /* the buds refused (reason 0x0b): no page for 10 s */
     link_event_refusals = 1;
     now += 1000;
     headphone_radio_service();                     /* 3 s: the supervision timeout, refused (queue full) */
@@ -444,8 +462,12 @@ static void test_stuck_detach(void)
     hp_diag(w);
     assert(w[3] >> 24 == 1 && (w[1] >> 8 & 255) == 1);
 
-    /* The next page is answered: the stream starts. */
+    /* The buds' own page lands (page scan is on): their link is adopted, the stream starts. */
+    assert(connectable && pages == pages_before);
     connect_b_media();
+    assert(pages == pages_before && !connectable);
+    hp_diag(w);
+    assert((w[3] >> 4 & 15) == 1 && !(w[3] & 8));
     acl_b = sdk_conn_b = channel = media = 0;
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
 
@@ -465,6 +487,100 @@ static void test_stuck_detach(void)
     assert(stall_view(lmp_b) == (0x8000u | ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION | 1u << 8 | 1u << 10));
     lmp_b_present = 0;
     headphone_radio_stop();
+}
+
+/* Page scan while the retry wants the remembered headset (idle, failed, connecting to it), never inquiry scan; off
+ * while opening, streaming, stopped, scanning, or with nothing remembered. After a 0x0b the buds gave themselves
+ * (unit A, 2026-12-09, hpfix3: reason 0x0b at each of 7 refused pages) the attempt holds its next page for 10 s, so
+ * their page reaches us, and adopts their link; a 0x0b of our controller's own still pages again after 2 s. */
+static void test_page_scan(void)
+{
+    uint32_t w[HP_DIAG_N];
+    boot_radio(NULL, 1);
+    headphone_radio_service();
+    assert(!connectable);
+    boot_radio(b, 0);
+    headphone_radio_service();
+    assert(!connectable);
+    boot_radio(b, 1);
+    assert(!connectable);
+    unsigned writes = conn_writes;
+    refuse_conn = 1;
+    headphone_radio_service();                     /* refused: tried again on the next call */
+    assert(!connectable && conn_writes == writes);
+    headphone_radio_service();
+    assert(connectable && conn_writes == writes + 1 && !discoverable);
+    headphone_radio_service();
+    assert(conn_writes == writes + 1);
+    hp_diag(w);
+    assert(w[3] & 8);
+    expect_scheduled_page(b, 2000);
+    assert(connectable && !strcmp(headphone_radio_label(), "PAIRING"));
+
+    /* Refused by the buds: no page for 10 s, page scan on throughout. */
+    unsigned expected = pages;
+    detaching_b(1, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    headphone_radio_service();
+    lmp_b_present = 0;                             /* the controller's detach of the refused link ends */
+    for (unsigned t = 0; t < 9; t++) {
+        now += 1000;
+        headphone_radio_service();
+        assert(pages == expected && connectable);
+    }
+    now += 999;
+    headphone_radio_service();
+    assert(pages == expected);
+    now++;
+    headphone_radio_service();
+    assert(pages == ++expected && last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, b, 6));
+
+    /* A 0x0b of our controller's own (another reason): the next page after 2 s, as before. */
+    detaching_b(1, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    lmp_b_present = 0;
+    now += 1999;
+    headphone_radio_service();
+    assert(pages == expected);
+    now++;
+    headphone_radio_service();
+    assert(pages == ++expected);
+
+    /* Refused again; 3 s later the buds' link arrives: adopted, no page, no disconnect, page scan off once open. */
+    detaching_b(1, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    lmp_b_present = 0;
+    now += 3000;
+    headphone_radio_service();
+    unsigned stops = disconnects, before = phones.inbound;
+    connect_b_media();
+    assert(pages == expected && disconnects == stops && phones.inbound == before + 1 && !connectable);
+    hp_diag(w);
+    assert(!(w[3] & 8));
+
+    /* The link drops: the retry wants the buds again, page scan with it; a deliberate stop ends both. */
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+    headphone_radio_service();
+    assert(connectable && !strcmp(headphone_radio_label(), "RECONNECT"));
+    headphone_radio_stop();
+    headphone_radio_service();
+    assert(!connectable && !discoverable);
+
+    /* Waiting in the idle state: the buds' page lands there too. */
+    headphone_radio_enable();
+    headphone_radio_service();
+    assert(connectable);
+    acl_b = PEER_B_HANDLE;
+    channel = A2DP_SRC_CH | A2DP_CH;
+    expected = pages;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 0);
+    finish_media();
+    assert(pages == expected && phones.inbound == before + 2 && !connectable);
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+    headphone_radio_stop();
+    headphone_radio_service();
 }
 
 static void test_repair_with_existing_acl(int cancel)
@@ -613,7 +729,9 @@ static void test_key_erased(void)
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
                           ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
     headphone_radio_service();
-    assert(!strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    assert(!strcmp(headphone_radio_label(), "PAIR AGAIN") && connectable);
+    headphone_radio_service();                     /* no key: page scan off on the next call */
+    assert(!connectable);
     hp_diag(w);
     assert(w[0] == (HCI_EVENT_DISCONNECTION_COMPLETE << 8 | ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST));
     assert(w[1] == (1u | 1u << 16) && w[2] == w[0] && w[3] == (1u | 4u | 1u << 8) && w[5] == 0xFFFFFFFFu);
@@ -647,6 +765,7 @@ static void test_key_erased(void)
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_AUTHENTICATION_FAILURE);
     headphone_radio_service();
     assert(!strcmp(headphone_radio_label(), "PAIR AGAIN"));
+    headphone_radio_service();                     /* page scan off */
     hp_diag(w);
     assert(w[3] == (1u | 2u | 4u) && w[5] == 0xFFFFFFFFu);
     headphone_radio_stop();
@@ -721,7 +840,7 @@ int main(void)
     headphone_radio_event(BT_EVENT_FROM_CON, BT_STATUS_INIT_OK, NULL, 0);
     assert(!strcmp(headphone_radio_label(), "SCAN"));
     assert(headphone_radio_rssi() == HEADPHONE_RSSI_UNAVAILABLE);
-    assert(!headphone_radio_reconnect() && last == USER_CTRL_WRITE_CONN_DISABLE);
+    assert(!headphone_radio_reconnect() && last == USER_CTRL_WRITE_SCAN_DISABLE && !connectable && conn_writes == 1);
     assert(!headphone_radio_pair_last() && !headphone_radio_hci());
     headphone_radio_select(0, 1);
     assert(last == USER_CTRL_SEARCH_DEVICE);
@@ -942,6 +1061,7 @@ int main(void)
     test_explicit_headset_selection();
     test_inbound_adopt();
     test_stuck_detach();
+    test_page_scan();
     puts("Headphone pairing, ACL recovery, media pause and automatic reconnect passed");
     return 0;
 }

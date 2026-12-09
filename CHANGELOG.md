@@ -44,11 +44,12 @@ released yet are listed under Unreleased.
   as soon as it is listed, and the retry after it waits 2 s. A remembered headset that connects by itself while the
   retry waits is taken as the start of the stream instead of being disconnected. The diagnostics readout shows what
   the radio held for the headset at that answer, and where the longest Bluetooth run spent its time.
-- **No 5-minute wait for the radio to let go of the headset**: after a reboot the radio held a connection to the buds
-  half-closed for minutes (about 5 on one unit), and every attempt was answered "connection already exists".
-  It finishes closing a connection only when something else wakes it. A connection still closing after 1 s now gets
-  that wake-up once a second, and after 3 s the radio's own lost-connection timeout, so the next attempt can connect.
-  The diagnostics readout counts both, and shows why the radio was closing and what it was still waiting for.
+- **Headphones come back sooner after a reboot**: after a reboot the buds refused every connection attempt with
+  "connection already exists" for 3 to 5 minutes (one unit, Pixel Buds Pro), because they still counted their link to
+  the FM-1. While it waits for the remembered headset, the FM-1 now lets that headset connect to it (it stays hidden
+  from everything else), and after such a refusal it waits 10 s before asking again, so the buds' own reconnect can get
+  through. A connection the radio never finishes closing is now also ended after 3 s. The diagnostics readout shows
+  whether the FM-1 is listening, how often the headset connected to it, and any connection the radio failed to close.
 
 - **Pairing no longer fails with TIMED OUT**: right after the two units exchanged their keys, the pairing could give up
   within a second (seen on two units, in both directions), and a host could drop out of the JOIN list. Times measured

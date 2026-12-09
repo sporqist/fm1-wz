@@ -26,8 +26,9 @@ const char *headphone_radio_label(void);
  * forced << 8 | total failures << 16, last disconnect (event << 8 | reason) | the last forced detach's view << 16
  * (headphone_radio.c stall_view: bits 0-7 reason, 8-9 step, 10 supervision disarmed, 11 an ACL-U packet the host
  * never freed, 12 one never handed over, 13 receive queue busy, 14 transmit queues busy, 15 set), key (bit 0
- * remembered, 1 key stored, 2 PAIR AGAIN, 8-15 keys erased during an attempt, 16-23 the controller's detach reason at
- * the last "ACL already exists", 24-31 stuck detaches a re-check ended), retry_ms, ms to the next automatic attempt
+ * remembered, 1 key stored, 2 PAIR AGAIN, 3 page scan on, 4-7 links the remembered headset opened to us while the
+ * retry wanted it (up to 15), 8-15 keys erased during an attempt, 16-23 the controller's detach reason at the last
+ * "ACL already exists", 24-31 stuck detaches a re-check ended), retry_ms, ms to the next automatic attempt
  * (0xFFFFFFFF none), state | scan << 8 | queued << 16 | pairing << 24, ms in that state. */
 enum { HP_DIAG_N = 8 };
 void hp_diag(uint32_t w[HP_DIAG_N]);
