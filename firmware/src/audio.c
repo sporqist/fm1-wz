@@ -187,6 +187,22 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
  * sounding drum voice first, else the oldest (drum_shed, the declick tail); song.sheds counts them (the top bar's CPU
  * icon, the console). */
 static volatile uint8_t shed_req;
+#if FELUCCA_HEADPHONE_AUDIO
+#ifndef HP_SHED_PCT
+/* While the headphone encoder streams, the overload sheds above this share of a half instead. The encoder's interrupt
+ * takes about 12 % of a half (two 128-sample SBC frames at about 350 us: 16 frames ran 5.7 ms on unit A), and the BT
+ * tasks only get what the render, the encoder and TIMER5 leave. With a heavy project rendering 72 % on average and
+ * 6.3-6.6 ms peaks (over 100 % of the 5.8 ms half), single SDK task runs stretched to 200-450 ms and the headset's
+ * pulls stopped for 0.4-0.6 s (2026-12-09, unit A, Pixel Buds Pro). WZ_HP_SHED_PCT builds another value. */
+#define HP_SHED_PCT 70u
+#endif
+#ifndef HP_SHED_STREAMING
+#define HP_SHED_STREAMING() headphone_audio_active()
+#endif
+#define SHED_PCT (HP_SHED_STREAMING() ? (uint32_t)(HP_SHED_PCT) : 85u)
+#else
+#define SHED_PCT 85u
+#endif
 
 static void shed_voice(void)
 {
@@ -274,7 +290,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         if (BENCH_RUNNING) {                               /* BENCH: timed, never shed */
             if (!rest)
                 bench_time(us, fm1_audio_free_half() != half);
-        } else if (us * 100u > (HALF_FRAMES * 1000000u / FS) * 85u) {
+        } else if (us * 100u > (HALF_FRAMES * 1000000u / FS) * SHED_PCT) {
             shed_req = 1;
         }
         {                                             /* (upstream 1.0) the IIR keeps its remainder: no low bias */

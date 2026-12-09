@@ -15,13 +15,19 @@
 #include "ble/headphone_radio.h"
 static uint32_t ble_media_checkpoint(uint32_t now);
 #define BLE_OS_CHECKPOINT(now) ble_media_checkpoint(now)
+/* While streaming, a BT task hands back before its next queued message once it has run 2 ms (ble_os.c). */
+#define BLE_OS_SLICE_TICKS() (headphone_audio_active() ? 2000u * FM1_TICKS_PER_US : 0u)
 #if WZ_WIFI_SESSION
-static void ble_media_ran(uint32_t t0, uint32_t seen, uint32_t what, uint32_t arg);
+/* One run's start: the clock, the encoder's PC samples, the audio ISR's and the encoder's ticks, messages taken. */
+typedef struct { uint32_t t0, seen, isr, swi, msgs; } media_mark_t;
+static void ble_media_mark(media_mark_t *m);
+static void ble_media_ran(const media_mark_t *m, uint32_t what, uint32_t arg);
 #define BLE_OS_TIMED(task, what, arg, call)                                                         \
     do {                                                                                            \
-        uint32_t t0_ = fm1_ticks(), seen_ = headphone_audio_sample(0);                              \
+        media_mark_t m_;                                                                            \
+        ble_media_mark(&m_);                                                                        \
         call;                                                                                       \
-        ble_media_ran(t0_, seen_, (uint32_t)(task) | (what), (arg));                               \
+        ble_media_ran(&m_, (uint32_t)(task) | (what), (arg));                                      \
     } while (0)
 #endif
 #endif
@@ -109,23 +115,42 @@ static volatile uint32_t media_radio_max_ms __attribute__((section(".pool")));
 unsigned hp_radio_peak(void) { return media_radio_max_ms; }
 /* The longest single SDK task run or inline timer while streaming (hp_run_diag; BLE_OS_TIMED in ble_os.c): the radio
  * slice's budget is checked only between runs, so one run holds the main loop, and the SDK's sends with it. */
-static struct { uint32_t ticks, what, arg, pc; } media_run __attribute__((section(".pool")));
-static void ble_media_ran(uint32_t t0, uint32_t seen, uint32_t what, uint32_t arg)
+static struct { uint32_t ticks, what, arg, pc, share; } media_run __attribute__((section(".pool")));
+extern volatile uint32_t core_audio_isr_ticks;  /* audio.c: the audio ISR's ticks since power-on */
+/* The interrupts' totals grow when one ends: the start reads the clock first and the end reads it last, so an
+ * interrupt between the reads stays in the wall time, never only in the share (headphone_audio_swi). */
+static void ble_media_mark(media_mark_t *m)
 {
-    uint32_t ticks = fm1_ticks() - t0, pc;
+    m->t0 = fm1_ticks();
+    m->seen = headphone_audio_sample(0);
+    m->isr = core_audio_isr_ticks;
+    m->swi = headphone_audio_swi_ticks();
+    m->msgs = ble_os_msgs;
+}
+static uint32_t ms_field(uint32_t ticks, uint32_t max)
+{
+    uint32_t ms = ticks / (1000u * FM1_TICKS_PER_US);
+    return ms < max ? ms : max;
+}
+static void ble_media_ran(const media_mark_t *m, uint32_t what, uint32_t arg)
+{
+    uint32_t isr = core_audio_isr_ticks - m->isr, enc = headphone_audio_swi_ticks() - m->swi;
+    uint32_t msgs = ble_os_msgs - m->msgs, ticks = fm1_ticks() - m->t0, pc;
     if (ticks <= media_run.ticks || !headphone_audio_active())
         return;
     media_run.ticks = ticks;
     media_run.what = what;
     media_run.arg = arg;
-    media_run.pc = headphone_audio_sample(&pc) != seen ? pc : 0;   /* a sample inside this run, or none */
+    media_run.pc = headphone_audio_sample(&pc) != m->seen ? pc : 0;   /* a sample inside this run, or none */
+    media_run.share = ms_field(isr, 4095u) | ms_field(enc, 1023u) << 12 | (msgs < 1023u ? msgs : 1023u) << 22;
 }
 void hp_run_diag(uint32_t w[HP_RUN_N])
 {
-    w[0] = media_run.ticks / 24u;
+    w[0] = media_run.ticks / FM1_TICKS_PER_US;
     w[1] = media_run.what;
     w[2] = media_run.arg;
     w[3] = media_run.pc;
+    w[4] = media_run.share;
     media_run.ticks = 0;
 }
 #endif

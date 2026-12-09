@@ -20,7 +20,9 @@ int headphone_radio_rssi(void); /* Selected Classic ACL's RSSI, or HEADPHONE_RSS
 const char *headphone_radio_label(void);
 /* Diagnostics (ed_diag.c 'H'): last failure (HCI event << 8 | status, or 0xF001 page refused by the SDK,
  * 0xF002 page timed out, 0xF003 audio did not start, 0xF004 profiles closed while opening, 0xF005 a queued
- * request dropped after a cancel timed out, 0xF006 a link the SDK still lists answered no disconnect), consecutive | total << 16 failures, last disconnect
+ * request dropped after a cancel timed out, 0xF006 a link the SDK still lists answered no disconnect; bits 16-31: the
+ * controller's record of the target at the last "ACL already exists", bit 15 set once one came: bit 8 a record,
+ * bits 0-7 its flags (bit 3 detaching), bits 9-10 its detach step, bit 11 a handle), consecutive | total << 16 failures, last disconnect
  * (event << 8 | reason), key (bit 0 remembered, 1 key stored, 2 PAIR AGAIN, 8.. keys erased during an attempt),
  * retry_ms, ms to the next automatic attempt (0xFFFFFFFF none), state | scan << 8 | queued << 16 | pairing << 24,
  * ms in that state. */

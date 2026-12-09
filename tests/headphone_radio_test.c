@@ -96,6 +96,13 @@ int connection_handler_for_address(const u8 *addr, u8 type)
     assert(!memcmp(addr, b, 6));
     return acl_b;
 }
+/* The controller's link record for b (btctrler lmp.c): flags at +192, detach step at +8, handle at +228. */
+static u8 lmp_b[240];
+static int lmp_b_present;
+void *lmp_conn_for_address(const u8 *addr)
+{
+    return lmp_b_present && !memcmp(addr, b, 6) ? lmp_b : NULL;
+}
 int8_t bredr_get_rssi_for_address(const u8 *addr)
 {
     assert(!memcmp(addr, b, 6) && acl_b);
@@ -195,31 +202,117 @@ static void test_existing_acl(unsigned channels)
     media = 0;
 }
 
+static void boot_radio(const u8 *saved, int enable);
+static void expect_scheduled_page(const u8 *addr, u32 delay);
+
+/* One 0x0b answer to a page, then the next page 2 s later. */
+static void duplicate_then_page(unsigned *expected_pages)
+{
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                          ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    now += 1999;
+    headphone_radio_service();
+    assert(pages == *expected_pages && !strcmp(headphone_radio_label(), "PAIRING"));
+    now++;
+    headphone_radio_service();
+    assert(pages == ++*expected_pages && last == USER_CTRL_START_CONNEC_VIA_ADDR && !memcmp(arg, b, 6));
+}
+
+/* "ACL already exists" with no link listed (2026-12-09, unit A: 13 attempts over 4 minutes after a reboot, each
+ * one page again then FAILED, the wait doubling to 32 s): the attempt pages again every 2 s, adopts the link as soon
+ * as it is listed, and a 0x0b failure retries after 2 s with no backoff. */
 static void test_duplicate_without_acl(void)
 {
+    uint32_t w[HP_DIAG_N];
     assert(headphone_radio_reconnect());
-    unsigned initial_pages = pages;
+    unsigned expected = pages, sent = discoveries;
+    /* The controller still detaching the old link: flags bit 3, detach step 1, a handle. */
+    memset(lmp_b, 0, sizeof lmp_b);
+    lmp_b[192] = 0x08;
+    lmp_b[8] = 1;
+    lmp_b[228] = 0x30;
+    lmp_b_present = 1;
+    for (unsigned i = 0; i < 3; i++)
+        duplicate_then_page(&expected);
+    hp_diag(w);
+    assert(w[0] >> 16 == (0x8000u | 0x100u | 0x08u | 1u << 9 | 0x800u));
+    lmp_b_present = 0;
+    /* The link is listed now: the next duplicate is adopted without another page. */
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
                           ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
-    now += 1999;
+    hp_diag(w);
+    assert(w[0] >> 16 == 0x8000u);                 /* no controller record at this one */
+    acl_b = PEER_B_HANDLE;
+    channel = A2DP_SRC_CH | A2DP_CH;
     headphone_radio_service();
-    assert(pages == initial_pages && !strcmp(headphone_radio_label(), "PAIRING"));
-    now++;
+    assert(pages == expected && sdk_conn_b && discoveries == sent);
+    wait_media();
+    assert(!strcmp(headphone_radio_label(), "START AUDIO") && media);
+    acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b,
+                          ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION);
+    media = 0;
+
+    /* Never listed: 0x0b until the attempt's 20 s are up, then a retry 2 s later, and again 2 s after the next. */
     headphone_radio_service();
-    assert(pages == initial_pages + 1 && !memcmp(arg, b, 6));
+    assert(headphone_radio_reconnect());
+    expected = pages;
+    u32 start = now;
+    while (now - start < 20000u)
+        duplicate_then_page(&expected);
     headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
                           ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
-    now += 1999;
+    now += 1;
     headphone_radio_service();
-    assert(pages == initial_pages + 1 && !strcmp(headphone_radio_label(), "PAIRING"));
-    now++;
-    headphone_radio_service();
-    assert(!strcmp(headphone_radio_label(), "AUTO RETRY"));   /* reconnect() armed the retry */
+    assert(pages == expected);
+    hp_diag(w);
+    assert((w[0] & 0xFFFF) == (HCI_EVENT_CONNECTION_COMPLETE << 8 | ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS));
+    for (unsigned round = 0; round < 2; round++) {
+        assert(!strcmp(headphone_radio_label(), "AUTO RETRY"));
+        expect_scheduled_page(b, 2000);
+        hp_diag(w);
+        assert(w[4] == 2000);
+        expected = pages;
+        start = now;
+        while (now - start < 20000u)
+            duplicate_then_page(&expected);
+        headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b,
+                              ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+        now += 1;
+        headphone_radio_service();
+    }
     headphone_radio_stop();
     assert(!strcmp(headphone_radio_label(), "RECONNECT"));
-    now += 21000;
+    expected = pages;
+    now += 60000;
     headphone_radio_service();
-    assert(pages == initial_pages + 1 && !media);
+    assert(pages == expected && !media);
+}
+
+/* The remembered headset connects to us while the retry waits (its own page, or a page of ours the stack reported
+ * as failed): its ACL starts the stream instead of being disconnected. Another device's still is. */
+static void test_inbound_adopt(void)
+{
+    boot_radio(b, 1);
+    unsigned initial_pages = pages, stops = disconnects;
+    now += 500;
+    headphone_radio_service();
+    acl_b = PEER_B_HANDLE;
+    channel = A2DP_SRC_CH | A2DP_CH;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, 0);
+    headphone_radio_service();
+    assert(pages == initial_pages && disconnects == stops && sdk_conn_b);
+    wait_media();
+    assert(!strcmp(headphone_radio_label(), "START AUDIO") && media);
+    acl_a = PEER_A_HANDLE;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, a, 0);
+    assert(disconnects == stops + 1 && disconnected_handle == PEER_A_HANDLE);
+    acl_a = acl_b = 0;
+    sdk_conn_b = 0;
+    channel = 0;
+    media = 0;
 }
 
 static void test_repair_with_existing_acl(int cancel)
@@ -695,6 +788,7 @@ int main(void)
     test_autoreconnect();
     test_key_erased();
     test_explicit_headset_selection();
+    test_inbound_adopt();
     puts("Headphone pairing, ACL recovery, media pause and automatic reconnect passed");
     return 0;
 }

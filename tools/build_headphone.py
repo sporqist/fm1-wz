@@ -193,6 +193,11 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
         flags.append("-DWZ_FORCE_LDO13=1")
     if os.environ.get("WZ_HP_SBC"):             # encoded ring bytes, a power of two (headphone_audio.c HP_SBC_BYTES)
         flags.append(f"-DHP_SBC_BYTES={int(os.environ['WZ_HP_SBC'])}")
+    if os.environ.get("WZ_HP_SHED_PCT"):        # the overload's share of a half while streaming (audio.c HP_SHED_PCT)
+        pct = int(os.environ["WZ_HP_SHED_PCT"])
+        if not 50 <= pct <= 85:
+            raise SystemExit("WZ_HP_SHED_PCT must be 50..85")
+        flags.append(f"-DHP_SHED_PCT={pct}u")
     commands = []
     flags.append("-DWZ_WIFI_SESSION=1")
     if os.environ.get("WZ_LINK_DIAG") == "1":   # the raw link's USB-MIDI diagnostics (tools/linkdiag.py)

@@ -34,6 +34,16 @@ released yet are listed under Unreleased.
   LOST: PAIR AGAIN instead of retrying for ever, and a headset that refuses because it is busy with other devices
   shows BUDS BUSY. A link the library still listed after the buds went away without a goodbye is no longer reused.
   The diagnostics readout carries the last failure, the last disconnect, whether the key is stored, and the retry.
+- **Fewer headphone dropouts with heavy projects**: while the headphones stream, the Bluetooth stack hands the
+  processor back between its messages after 2 ms instead of working through its whole queue (one run took up to
+  0.45 s and stopped the audio to the headset for that long), and the overload sheds a voice above 70 % of the audio
+  time instead of 85 %, leaving the encoder and the radio their share. Without headphones nothing changes.
+- **Headphones reconnect after a reboot without the long wait**: when the radio answered "connection already exists"
+  with no connection to take over, each attempt gave up after one more try and the next waited twice as long, up to
+  32 s (about 4 minutes and 13 failures on one unit). The attempt now asks again every 2 s, takes the connection over
+  as soon as it is listed, and the retry after it waits 2 s. A remembered headset that connects by itself while the
+  retry waits is taken as the start of the stream instead of being disconnected. The diagnostics readout shows what
+  the radio held for the headset at that answer, and where the longest Bluetooth run spent its time.
 
 - **Pairing no longer fails with TIMED OUT**: right after the two units exchanged their keys, the pairing could give up
   within a second (seen on two units, in both directions), and a host could drop out of the JOIN list. Times measured

@@ -10,6 +10,8 @@ static uint32_t test_ms;
 #if FELUCCA_HEADPHONE_AUDIO
 #define FM1_TICKS_PER_US 24u
 static uint32_t fm1_ticks(void) { return test_ms * 1000u * FM1_TICKS_PER_US; }
+static uint32_t slice_ticks;                    /* ble.c: 2 ms while streaming, 0 otherwise */
+#define BLE_OS_SLICE_TICKS() slice_ticks
 #endif
 uint32_t ble_os_now_ms(void) { return test_ms; }
 static unsigned irq_enabled = 1;
@@ -88,6 +90,58 @@ static void slow_task(void *p)
         test_ms += 2;
         os_time_dly(0);
     }
+}
+#endif
+#if FELUCCA_HEADPHONE_AUDIO
+/* The stack's queue fed faster than it drains (its run-loop handlers post to it): each message takes 1 ms. */
+static void chain_task(void *p)
+{
+    int argv[4];
+    (void)p;
+    for (;;) {
+        if (os_taskq_pend("taskq", argv, 4) == BLE_SDK_OS_TASKQ && nlog < 32)
+            log_[nlog++] = argv[1];
+        test_ms += 1;
+    }
+}
+static void marker_task(void *p)                /* the controller: logs -1 each turn it gets */
+{
+    (void)p;
+    for (;;) {
+        if (nlog < 32)
+            log_[nlog++] = -1;
+        os_time_dly(0);
+    }
+}
+/* 8 queued messages with the given slice: how many the pends took; log_ holds their order and the turns between. */
+static int chain_run(uint32_t slice, int *longest, int *gaps)
+{
+    int a[1], last = 0, run_len = 0, order = 1;
+    ble_os_init(heap, sizeof heap);
+    slice_ticks = slice;
+    task_create(chain_task, 0, "btstack");
+    task_create(marker_task, 0, "btctrler");
+    ble_os_service(1000);                       /* both started: the stack pends, the controller marks */
+    nlog = 0;
+    for (int k = 1; k <= 8; ++k) {
+        a[0] = k;
+        os_taskq_post_type("btstack", BLE_SDK_Q_MSG, 1, a);
+    }
+    uint32_t m0 = ble_os_msgs;
+    for (int n = 0; n < 20; ++n)
+        ble_os_service(100000);
+    *longest = *gaps = 0;
+    for (int k = 0; k < nlog; ++k)
+        if (log_[k] > 0) {
+            order &= log_[k] == last + 1;
+            last = log_[k];
+            if (++run_len > *longest) *longest = run_len;
+        } else {
+            *gaps += run_len > 0;
+            run_len = 0;
+        }
+    slice_ticks = 0;
+    return order && last == 8 ? (int)(ble_os_msgs - m0) : -1;
 }
 #endif
 static uint8_t mtx[BLE_SDK_OS_SEM_SIZE], core_sem[BLE_SDK_OS_SEM_SIZE];
@@ -369,6 +423,14 @@ int main(void)
             CHECK(ble_os_service(1500) == 1, "streaming slice stops after a slow dispatch");
         CHECK(b.checkpoints && calls[0] == 2 && calls[1] == 2 && calls[2] == 2,
               "timer and all three ready tasks progress across short slices");
+    }
+    {
+        /* 2026-12-09: the stack kept the core for 200-450 ms in one run while its queue never ran empty. */
+        int longest, gaps, got = chain_run(0, &longest, &gaps);
+        CHECK(got == 8 && longest == 8, "no slice: the stack takes all 8 queued messages in one run");
+        got = chain_run(2000u * FM1_TICKS_PER_US, &longest, &gaps);
+        CHECK(got == 8 && longest == 2 && gaps >= 3,
+              "2 ms slice: the stack hands back after 2 messages, in order, the controller runs between");
     }
 #endif
     printf(fails ? "ble_os: %d FAILED\n" : "ble_os: all checks passed\n", fails);

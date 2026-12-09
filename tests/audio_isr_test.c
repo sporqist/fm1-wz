@@ -25,6 +25,10 @@ static void bt_st_load(void) { play_speaker = saved_speaker; }
 static unsigned speaker_mode(void) { return play_speaker; }
 unsigned headphone_radio_has_media(void) { return headset_open; }
 #endif
+#if FELUCCA_HEADPHONE_AUDIO
+static int test_streaming;                       /* the encoder streaming, for the overload's threshold */
+#define HP_SHED_STREAMING() test_streaming
+#endif
 static uint8_t fm1_audio_pending(void)
 {
     in_audio_at_pending = *in_audio_p;
@@ -175,6 +179,33 @@ static int shed_threshold(void)
     }
     if (!fail)
         printf("audio ISR: sheds above 85 %% of a half (4934 us), not at 80 %% or 85 %%; counted ok\n");
+#if FELUCCA_HEADPHONE_AUDIO
+    /* While the headphones stream: above 70 % (4062.8 us), so the encoder and the BT tasks keep their share
+     * (2026-12-09: 6.3-6.6 ms renders, SDK runs of 200-450 ms, pulls stopped for 0.6 s). */
+    static const uint32_t HP_US[3] = {4062, 4063, 4643};
+    static const uint8_t HP_WANT[3] = {0, 1, 1};
+    int hp_fail = 0;
+    test_streaming = 1;
+    for (i = 0; i < 3u; i++) {
+        render_us = HP_US[i];
+        shed_req = 0;
+        ticks_calls = 0;
+        fm1_alnk0_irq();
+        if (shed_req != HP_WANT[i]) {
+            printf("audio ISR: streaming, a %u us half: shed %u, want %u (70 %% of 5804 us)\n", HP_US[i], shed_req,
+                   HP_WANT[i]);
+            hp_fail = 1;
+        }
+    }
+    test_streaming = 0;
+    render_us = 1000;
+    ticks_calls = 0;
+    fm1_alnk0_irq();                                 /* the pending shed runs */
+    shed_req = 0;
+    if (!hp_fail)
+        printf("audio ISR: while streaming, sheds above 70 %% of a half (4063 us), not at 4062 us ok\n");
+    fail |= hp_fail;
+#endif
     return fail;
 }
 

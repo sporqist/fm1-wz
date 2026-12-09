@@ -113,7 +113,9 @@ PHONES = ("hp_now", "hz", "frame_b", "pcm_f", "sbc_b", "pcm_max", "sbc_max", "dr
           # appended (hp-swi, headphone_audio.h hp_swi_diag): the encoder in its software interrupt
           "swi_runs", "swi_us_max", "swi_main", "swi_deferred", "send_gap_ms",
           # the longest single SDK task run or inline timer since the previous query (ble.c hp_run_diag)
-          "run_us", "run_what", "run_fn", "run_pc")
+          "run_us", "run_what", "run_fn", "run_pc",
+          # hp-dropout: where that run's time went (audio ISR ms | encoder interrupt ms << 12 | messages << 22)
+          "run_share")
 HP_STATES = ("STARTING", "IDLE", "INQUIRY", "CHOOSING", "CONNECTING", "OPENING", "STREAMING", "STOPPING", "FAILED",
              "UNAVAILABLE", "PAIR_FOUND", "PAIR_DRAINING")
 HP_FAILS = {0xF001: "page refused by the SDK", 0xF002: "page timed out (no HCI answer in 20 s)",
@@ -129,12 +131,26 @@ HCI_EVENT = {0x03: "connect", 0x05: "disconnect", 0x6D: "conn delete"}
 
 def hp_code(v):
     """hp_fail / hp_disc: HCI event << 8 | status, or one of HP_FAILS"""
+    v &= 0xFFFF
     if not v:
         return "-"
     if v in HP_FAILS:
         return f"{v:#x} {HP_FAILS[v]}"
     ev, st = v >> 8, v & 255
     return f"{HCI_EVENT.get(ev, hex(ev))} {st:#04x} {HCI_STATUS.get(st, '')}".rstrip()
+
+
+def hp_dup(v):
+    """hp_fail bits 16-31: the controller's record of the target at the last "ACL already exists" (hp-dropout)"""
+    d = v >> 16
+    if not d & 0x8000:
+        return []
+    if not d & 0x100:
+        what = "no controller link (the duplicate is the host's)"
+    else:
+        what = (f"controller link, flags {d & 255:#04x}" + (" DETACHING" if d & 8 else "") +
+                f", detach step {(d >> 9) & 3}, " + ("a handle" if d & 0x800 else "no handle"))
+    return [("phones 0x0b link", what)]
 
 
 def hp_rows(p):
@@ -147,6 +163,7 @@ def hp_rows(p):
     return [
         ("phones last failure", f"{hp_code(p['hp_fail'])}  ({p['hp_fails'] & 0xFFFF} since last stream, "
                                 f"{p['hp_fails'] >> 16} since boot)"),
+        *hp_dup(p["hp_fail"]),
         ("phones last disconnect", hp_code(p["hp_disc"])),
         ("phones key", ("remembered " if k & 1 else "nothing remembered ") +
                        ("key stored" if k & 2 else "NO KEY") + (" -> PAIR AGAIN" if k & 4 else "") +
@@ -275,6 +292,14 @@ def phones_rows(d, prev):
         out.append(("longest SDK run", f"{p['run_us']} us, {who}" +
                     (f" message {(w >> 8) & 0xFFFF} argc {w >> 24}" if w & 255 else "") +
                     f" fn {p['run_fn']:#x} pc {p['run_pc']:#x}   send gap {p['send_gap_ms']} ms (this poll)"))
+    if "run_share" in p:
+        s = p["run_share"]
+        isr, enc, msgs = s & 0xFFF, (s >> 12) & 0x3FF, s >> 22
+        rest = p["run_us"] // 1000 - isr - enc
+        out.append(("  its time", f"audio ISR {isr} ms, encoder {enc} ms, the rest {max(rest, 0)} ms "
+                                  f"(task, BT and TIMER5 interrupts); {msgs} messages taken"
+                                  + ("  -> starved by the interrupts" if p["run_us"] >= 20000 and rest * 4 < p["run_us"] // 1000
+                                     else "  -> a message chain" if msgs >= 8 else "")))
     hints = []
     if p["active"]:
         if p["pull_ms"] > 100 or p["pull_max_ms"] > 200 or (delta("full") or 0) > 0:

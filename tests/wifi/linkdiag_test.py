@@ -115,6 +115,20 @@ def main():
         verdict = dict(linkdiag.phones_rows(p1, p0))
         assert "+86/s" in verdict["packets pulled"] and "SINK/RADIO" in verdict["phones hint"], verdict
         assert "CPU: audio render" in verdict["phones hint"], verdict
+        # hp-dropout: the longest run's time split, and the controller's view at an "ACL already exists"
+        p2 = linkdiag.decode(raw(h) + phones(hp_now=3000, active=1, hz=44100, run_us=450000, run_what=3,
+                                              run_share=200 | 40 << 12 | 600 << 22,
+                                              hp_fail=0x30B | (0x8000 | 0x100 | 0x08 | 1 << 9 | 0x800) << 16))
+        rows2 = dict(linkdiag.phones_rows(p2, p1))
+        assert rows2["  its time"].startswith("audio ISR 200 ms, encoder 40 ms, the rest 210 ms") and \
+            "600 messages taken  -> a message chain" in rows2["  its time"], rows2
+        assert rows2["phones last failure"].startswith("connect 0x0b"), rows2
+        assert rows2["phones 0x0b link"] == "controller link, flags 0x08 DETACHING, detach step 1, a handle", rows2
+        p3 = linkdiag.decode(raw(h) + phones(hp_now=3000, active=1, hz=44100, run_us=400000, run_what=3,
+                                              run_share=330 | 40 << 12 | 3 << 22, hp_fail=0x30B | 0x8000 << 16))
+        rows3 = dict(linkdiag.phones_rows(p3, p1))
+        assert rows3["  its time"].endswith("-> starved by the interrupts"), rows3
+        assert rows3["phones 0x0b link"].startswith("no controller link"), rows3
         # the reset section editor.c appends after it (ed_diag_reset): a watchdog restart and its record
         words = [4, 0, 9, 7, 3, 1, 5000, 9, 2, 0, 0x2012345, 4990, 0x4D, 1 | 5 << 8 | 3 << 16 | 4 << 24, 0x2034567,
                  19400 | 2 << 16, 12000]

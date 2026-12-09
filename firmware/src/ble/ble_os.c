@@ -26,6 +26,16 @@
 #define NTIMER 16
 #if FELUCCA_HEADPHONE_AUDIO
 static uint8_t next_timer, next_task;
+/* The running task's start (ticks) and every message a pend has taken (ble.c counts them per run). A queued message
+ * never made a pend block, so a task fed by its own posts (the stack's run-loop handlers resume it after each one)
+ * kept the core, the controller task and the SDK's sends for up to 450 ms in one run (2026-12-09, unit A). While
+ * BLE_OS_SLICE_TICKS() is nonzero, a task that has run that long hands back before its next message and stays
+ * ready for it: the scheduler's next turn resumes it, in order. */
+static uint32_t run_t0;
+uint32_t ble_os_msgs;
+#ifndef BLE_OS_SLICE_TICKS
+#define BLE_OS_SLICE_TICKS() 0u
+#endif
 #endif
 #define STACK_WORDS BLE_STACK_WORDS
 
@@ -243,6 +253,9 @@ static void run(int i)                             /* from the scheduler into ta
     if (ble_os_trace)
         *ble_os_trace = (uint32_t)i + 1u;
     t->ready = 0;
+#if FELUCCA_HEADPHONE_AUDIO
+    run_t0 = fm1_ticks();
+#endif
 #ifdef BLE_OS_HOST
     if (!t->started) {
         t->started = 1;
@@ -362,6 +375,14 @@ int os_taskq_pend(const char *fmt, int *argv, int argc)
             t->waiting_q = 1;
             yield();
         }
+#if FELUCCA_HEADPHONE_AUDIO
+        if (BLE_OS_SLICE_TICKS() && fm1_ticks() - run_t0 >= BLE_OS_SLICE_TICKS()) {
+            t->waiting_q = 1;                      /* the message stays queued: runnable at the next turn */
+            yield();
+            continue;
+        }
+        ++ble_os_msgs;
+#endif
         t->waiting_q = 0;
         read = t->qh;
         n = t->q[read++ % QWORDS];

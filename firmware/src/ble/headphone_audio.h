@@ -19,8 +19,12 @@ void headphone_audio_service(void);
 #endif
 #endif
 void headphone_audio_swi(uint32_t pc); /* the interrupt's body (hal/fm1_ctx.S isr_hp_swi): pc, where it came in */
-/* Samples of the main-loop PC the interrupt came in at: the count, and *pc (if given) the latest. */
+/* Samples of the main-loop PC the interrupt came in at: the count, and *pc (if given) the latest. A pull pends the
+ * interrupt itself, which then came in right after that pend every time (0x204b90c in e3b97da, the only PC the
+ * 2026-12-09 readings showed): those runs are not samples. */
 uint32_t headphone_audio_sample(uint32_t *pc);
+/* The encoder interrupt's TIMER4 ticks since power-on, less the audio ISR's inside it (ble.c: a run's share). */
+uint32_t headphone_audio_swi_ticks(void);
 void headphone_audio_tick(void); /* TIMER5 (felucca.c): pend it if PCM waits and it has not run for 2 ms */
 void fm1_swi_pend(void);         /* hal/fm1_ctx.S */
 void headphone_audio_retry_wake(uint32_t now);
@@ -58,8 +62,11 @@ enum { HP_SWI_N = 5 };
 void hp_swi_diag(uint32_t w[HP_SWI_N]);
 /* The longest single SDK task run or inline timer while streaming, since the previous call (ble.c; it resets): us,
  * what (task + 1, 0 a timer | the task queue's head message type << 8 | its argument count << 24), the timer or the
- * message's first argument (a callback's address), and the main-loop PC the encoder interrupt last sampled in it. */
-enum { HP_RUN_N = 4 };
+ * message's first argument (a callback's address), the main-loop PC the encoder interrupt last sampled in it (pulls'
+ * own pends left out), then where its time went: the audio ISR's ms inside it (bits 0-11), the encoder interrupt's
+ * ms (12-21) and the messages the task's pends took in it (22-31), each saturating. A run whose wall time is mostly
+ * the first two was starved; one with many messages was a chain the slice (ble_os.c) now cuts. */
+enum { HP_RUN_N = 5 };
 void hp_run_diag(uint32_t w[HP_RUN_N]);
 unsigned hp_audio_stuck(void);
 unsigned hp_audio_input(void);

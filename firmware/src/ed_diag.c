@@ -20,15 +20,16 @@
  * next attempt, state, ms in state), the Bluetooth store (dirty | copy in charge << 8 | failed writes << 16: a key
  * not yet in flash shows dirty 1), the encoder's software interrupt (headphone_audio.h hp_swi_diag: runs, the longest
  * run in us, main-loop fallback pends, runs put off by a pull, the longest gap between pulls since the previous query),
- * the longest SDK run since the previous query (hp_run_diag: us, what, its timer or callback, a PC inside it), then the state label (16 bytes, NUL padded). Older
- * readers take the words they know and the label at the end. */
+ * the longest SDK run since the previous query (hp_run_diag: us, what, its timer or callback, a PC inside it, where
+ * its time went), then the state label (16 bytes, NUL padded). Older readers take the words they know and the label
+ * at the end. 59 words is the most the one-byte length allows. */
 #ifndef ED_DIAG_STORE
 #define ED_DIAG_STORE() ((uint32_t)bt_st.dirty | (uint32_t)bt_st.cur << 8 | (uint32_t)bt_st.fails << 16)
 #endif
 enum { ED_PHONES_N = 1 + HP_COUNT + 13 + HP_DIAG_N + 1 + HP_SWI_N + HP_RUN_N };
 _Static_assert(4u * ED_PHONES_N + 16u <= 255u, "one-byte section length");
-_Static_assert(HP_DIAG_N == 8 && HP_SWI_N == 5 && HP_RUN_N == 4 && ED_PHONES_N <= 59,
-               "tools/linkdiag.py PHONES: the reconnect record's 9 words, the software interrupt's 5, the run's 4");
+_Static_assert(HP_DIAG_N == 8 && HP_SWI_N == 5 && HP_RUN_N == 5 && ED_PHONES_N <= 59,
+               "tools/linkdiag.py PHONES: the reconnect record's 9 words, the software interrupt's 5, the run's 5");
 static uint32_t ed_diag_phones(uint8_t *o)
 {
     unsigned v[HP_COUNT];

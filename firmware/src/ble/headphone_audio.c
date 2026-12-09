@@ -78,6 +78,8 @@ static volatile struct {
     uint32_t runs, ticks, main, deferred;         /* hp_swi_diag */
     uint32_t send_gap;                            /* the longest time between two pulls since the last query */
     uint32_t pc, samples;                         /* where the interrupt came in: the latest, how many */
+    uint32_t busy;                                /* its ticks since power-on, the audio ISR's left out */
+    unsigned pulled;                              /* a pull pended this run: its PC is the pull's, no sample */
 } swi __attribute__((section(".pool")));
 extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
@@ -207,6 +209,8 @@ uint32_t headphone_audio_sample(uint32_t *pc)
     if (pc) *pc = swi.pc;
     return n;
 }
+
+uint32_t headphone_audio_swi_ticks(void) { return swi.busy; }
 #endif
 
 int a2dp_sbc_encoder_init(void *setup)
@@ -524,8 +528,12 @@ extern volatile uint32_t core_audio_isr_ticks; /* audio.c: the audio ISR's ticks
  * only end the run early. The time kept leaves out the audio ISR's renders inside it. */
 void headphone_audio_swi(uint32_t pc)
 {
-    swi.pc = pc;
-    ++swi.samples;
+    if (swi.pulled) {
+        swi.pulled = 0; /* pended by a pull: pc is that pull's return, not a sample of the interrupted run */
+    } else {
+        swi.pc = pc;
+        ++swi.samples;
+    }
     if (!active)
         return;
     if (swi.pulling) {
@@ -534,12 +542,14 @@ void headphone_audio_swi(uint32_t pc)
     }
     swi.at = core_ms();
     uint32_t t0 = HP_TEST_TICKS(), isr0 = core_audio_isr_ticks;
-    if (encode_run(~0u)) {
-        /* The audio ISR adds its ticks when it ends. Read its total before the clock: an ISR that runs between the two
-         * reads then stays in the wall time, never in the part taken out (the other order gave a negative run, which
-         * the unsigned sum reported as about 179 s). The start reads the clock first for the same reason. */
-        uint32_t isr1 = core_audio_isr_ticks, wall = HP_TEST_TICKS() - t0, isr = isr1 - isr0;
-        uint32_t t = wall > isr ? wall - isr : 0;
+    unsigned produced = encode_run(~0u);
+    /* The audio ISR adds its ticks when it ends. Read its total before the clock: an ISR that runs between the two
+     * reads then stays in the wall time, never in the part taken out (the other order gave a negative run, which
+     * the unsigned sum reported as about 179 s). The start reads the clock first for the same reason. */
+    uint32_t isr1 = core_audio_isr_ticks, wall = HP_TEST_TICKS() - t0, isr = isr1 - isr0;
+    uint32_t t = wall > isr ? wall - isr : 0;
+    swi.busy += t;
+    if (produced) {
         ++swi.runs;
         if (t > swi.ticks) swi.ticks = t;
     }
@@ -665,6 +675,7 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
     __asm__ volatile("" ::: "memory");
     swi.pulling = 0;
 #if HP_SWI
+    swi.pulled = 1;
     fm1_swi_pend(); /* room for the encoder, or a run this pull put off */
 #endif
     return n;
