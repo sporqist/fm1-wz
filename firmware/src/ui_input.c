@@ -1681,10 +1681,10 @@ __attribute__((always_inline)) static inline void ui_input_pass(void)
         default: {
             uint32_t f;
             for (f = FAM_HOME + 1u; f < FAM_COUNT; f++)
-                if (FAM_BTN[f] == b && f != FAM_LAY && f != FAM_ARP && b != B_FX && b != B_GLO && b != B_SAVE &&
+                if (FAM_BTN[f] == b && f != FAM_LAY && b != B_FX && b != B_GLO && b != B_SAVE &&
                     b != B_SEQ)                         /* (FX, GLO, SAVE, SEQ: on the release) */
-                    open_family(f == FAM_SND && cur_fam() == FAM_LAY ? FAM_LAY   /* in the layer: its pages */
-                                : f == FAM_GRIDS && keys_mode() ? FAM_ARP : f);   /* ARP: KEYS on, the arpeggiator */
+                    open_family(f == FAM_SND && cur_fam() == FAM_LAY ? FAM_LAY : f);   /* in the layer: its pages; ARP
+                                                         * the arpeggiator, KEYS on or off (Grids: SEQ's pages) */
             break;
         }
         }

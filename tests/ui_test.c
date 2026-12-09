@@ -60,7 +60,7 @@ static void test_families(void)
 {
     static const struct { uint32_t btn; uint32_t fam; } MAP[] = {
         {B_EDIT, FAM_SND}, {B_FX, FAM_FX},
-        {B_SEQ, FAM_SEQ}, {B_GLO, FAM_GLO}, {B_SAVE, FAM_SAVE}, {B_ARP, FAM_GRIDS}, {B_LFO, FAM_LFO},
+        {B_SEQ, FAM_SEQ}, {B_GLO, FAM_GLO}, {B_SAVE, FAM_SAVE}, {B_ARP, FAM_ARP}, {B_LFO, FAM_LFO},
     };
     uint32_t i, ok = 1;
     ui_host_init();
@@ -71,7 +71,7 @@ static void test_families(void)
         ui_frame();                                  /* (FX opens its pages on the release) */
         ok &= !ui.home && cur_page()->fam == MAP[i].fam;
     }
-    check("buttons open their page families (EDIT SOUND, FX, SEQ, GLO, SAVE, ARP GRIDS, LFO LFO)", ok);
+    check("buttons open their page families (EDIT SOUND, FX, SEQ, GLO, SAVE, ARP ARP, LFO LFO)", ok);
     press(B_ENV);
     ui_frame();
     release_all();
@@ -651,11 +651,15 @@ static void test_step_hold_on_acc(void)
 
 static void test_grids_pages(void)
 {
+    uint32_t i;
     ui_host_init();
-    press(B_ARP);
-    ui_frame();
-    release_all();
-    check("ARP opens GRIDS 1/2 (MODE X Y CHAOS)", !ui.home && str_eq(cur_page()->title, "GRIDS") && cur_page()->id[0] == G_GMODE);
+    tap(B_SEQ);                                      /* STEP, PATTERN, GRIDS 1/2 (owner 2026-12-09: Grids is SEQ's) */
+    i = str_eq(cur_page()->title, "STEP");
+    tap(B_SEQ);
+    i &= str_eq(cur_page()->title, "PATTERN");
+    tap(B_SEQ);
+    check("SEQ: STEP, PATTERN, then GRIDS 1/2 (MODE X Y CHAOS)", i && !ui.home && str_eq(cur_page()->title, "GRIDS") &&
+          cur_page()->id[0] == G_GMODE && cur_page()->fam == FAM_SEQ);
     snap_page("grids/01_map_page1");
     turn(EN_K1 + 1, 3);
     ui_frame();
@@ -667,10 +671,8 @@ static void test_grids_pages(void)
     ui_frame();
     check("GRIDS EUCLID: KNOB 2 turns LEN K (X kept)", song.g[G_GLEN1] == 14 && song.g[G_GX] == 67);
     snap_page("grids/03_euclid_page1");
-    press(B_ARP);
-    ui_frame();
-    release_all();
-    check("ARP again: GRIDS 2/2 (FIL K FIL S FIL H)", cur_page()->id[0] == G_GFILL1);
+    tap(B_SEQ);
+    check("SEQ again: GRIDS 2/2 (FIL K FIL S FIL H)", cur_page()->id[0] == G_GFILL1);
     turn(EN_K1 + 2, 5);
     ui_frame();
     check("GRIDS 2/2: KNOB 3 turns FIL H", song.g[G_GFILL3] == 69);
@@ -684,9 +686,10 @@ static void test_grids_pages(void)
     transport_req = 1;
     seq_play_to(1, 6);
     snap_page("grids/02_map_page2_playing");
-    press(B_ARP);
-    ui_frame();
-    release_all();
+    tap(B_SEQ);
+    check("SEQ after GRIDS 2/2: MOTION", str_eq(cur_page()->title, "MOTION"));
+    for (i = 0; i < 4u && !str_eq(cur_page()->title, "GRIDS"); i++)
+        tap(B_SEQ);
     snap_page("grids/05_map_page1_playing");
 }
 
@@ -1925,7 +1928,7 @@ static void test_tools_seq_tap(void)
     seq_hold_frames(100);
     release_all();
     ui_frame();
-    check("TOOLS: SEQ held 0.1 s alone: a tap (MOTION)", !ui.tools && str_eq(cur_page()->title, "MOTION"));
+    check("TOOLS: SEQ held 0.1 s alone: a tap (GRIDS, after PATTERN)", !ui.tools && str_eq(cur_page()->title, "GRIDS"));
     tap(B_HOME);
     song.rec = 0xFFu;                                /* REC ALL, playing: the keys would play and record */
     transport_req = 1;
@@ -3409,8 +3412,9 @@ static void test_backlight_beats_everywhere(void)
         printf("      (beats missing on:%s)\n", bad);
     check("BACKLIGHT ON, every page and the HOME screen, KEYS off / on, armed or not: where the keys are steps (every "
           "SEQ page, TRACKS unarmed) on steps full, the unlit beats 1 5 9 13 at 25 % in bank 1 and bank 2, the rest 5 %",
-          ok_steps && mix_seen && n_steps == 10u);   /* 4 SEQ pages x armed / not, TRACKS unarmed x KEYS off / on */
-    check("BACKLIGHT ON: where the keys are not steps (EDIT FX LFO GLOBAL SAVE GRIDS COMP, the HOME screen, KEYS, "
+          ok_steps && mix_seen && n_steps == 14u);   /* 6 SEQ pages (GRIDS 1/2 2/2 among them) x armed / not, TRACKS
+                                                       * unarmed x KEYS off / on */
+    check("BACKLIGHT ON: where the keys are not steps (EDIT FX LFO GLOBAL SAVE ARP COMP, the HOME screen, KEYS, "
           "TRACKS armed) no key at 25 %", ok_other && n_other > 0u);
     ui.home = 0;                                     /* a SEQ page under the menu, the MUTE screen, PERFORM: their
                                                       * keys are not steps */
@@ -6686,8 +6690,8 @@ static void test_keys_release_anywhere(void)
     check("KEYS: ... and its own release ends the new one", !(trk[0].v[0].x[2] & 1));
 }
 
-/* ARP (the arpeggiator, seq.c arp_*): KEYS off it opens GRIDS; KEYS on the ARP pages (again: 2/2, then 1/2), the
- * selected track's MODE RATE OCT GATE / LATCH ACCNT SLIDE, ARP's LED lit; KEYS off there: GRIDS again. MODE on: a
+/* ARP (the arpeggiator, seq.c arp_*): KEYS on or off the ARP pages (again: 2/2, then 1/2), the selected track's
+ * MODE RATE OCT GATE / LATCH ACCNT SLIDE, ARP's LED lit (owner 2026-12-09: Grids is SEQ's). MODE on: a
  * chord on the keys is the arp's (the page shows it), one note at a time, no KEYS note; GATE and SLIDE empty columns
  * on a drum (no note length, no glide), shown on ACID */
 static void test_arp_page(void)
@@ -6696,7 +6700,8 @@ static void test_arp_page(void)
     int16_t prev = -128;
     ui_host_init();
     tap(B_ARP);
-    check("ARP, KEYS off: GRIDS", cur_page()->fam == FAM_GRIDS);
+    check("ARP, KEYS off: the arpeggiator (ARP 1/2)", cur_page()->fam == FAM_ARP && cur_page()->id[0] == P_AMODE);
+    tap(B_HOME);
     tap(B_SCL);
     tap(B_ARP);
     check("ARP, KEYS on: ARP 1/2 (MODE RATE OCT GATE), its LED lit", cur_page()->fam == FAM_ARP &&
@@ -6734,7 +6739,7 @@ static void test_arp_page(void)
     check("ARP, LATCH off: the keys let go end the chord", arp[0].n == 0u);
     tap(B_SCL);                                      /* KEYS off on the ARP page */
     tap(B_ARP);
-    check("KEYS off on the ARP page: ARP opens GRIDS", cur_page()->fam == FAM_GRIDS);
+    check("KEYS off on the ARP page: ARP stays the arpeggiator's", cur_page()->fam == FAM_ARP);
 }
 
 /* Review Focus 3: with KEYS on, FX held (PERFORM), TRACKS, COMP, the menu and NAME keep their keys */

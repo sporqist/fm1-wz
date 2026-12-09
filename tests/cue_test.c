@@ -1361,10 +1361,10 @@ static uint32_t page_named(const char *n)
             return i;
     return 0;
 }
-enum { PG_HOME, PG_TRACKS, PG_STEP, PG_PATTERN, PG_MOTION, PG_SONG, PG_OK_N,   /* the black keys' pages */
-       PG_SOUND = PG_OK_N, PG_FX, PG_LFO, PG_COMP, PG_GLOBAL, PG_PROJECT, PG_GRIDS, PG_N };
-static const char *const PG_NAME[PG_N] = {"HOME", "TRACKS", "STEP", "PATTERN", "MOTION", "SONG",
-                                          "SOUND", "FX", "LFO", "COMP", "GLOBAL", "PROJECT", "GRIDS"};
+enum { PG_HOME, PG_TRACKS, PG_STEP, PG_PATTERN, PG_GRIDS, PG_MOTION, PG_SONG, PG_OK_N,   /* the black keys' pages */
+       PG_SOUND = PG_OK_N, PG_FX, PG_LFO, PG_COMP, PG_GLOBAL, PG_PROJECT, PG_ARP, PG_N };
+static const char *const PG_NAME[PG_N] = {"HOME", "TRACKS", "STEP", "PATTERN", "GRIDS", "MOTION", "SONG",
+                                          "SOUND", "FX", "LFO", "COMP", "GLOBAL", "PROJECT", "ARP"};
 static void go_page(uint32_t p)
 {
     if (p == PG_HOME) {
@@ -1423,7 +1423,7 @@ static void cue_black_keys_queue(void)
     OK(!cue.q_var && str_eq(ui.msg, "STOP SONG TO CUE"));
     chain.running = 0;
     stop();
-    check("black keys: F#3 .. A#4 queue variations 1..8 on HOME, TRACKS, STEP, PATTERN, MOTION, SONG (STEPS on or "
+    check("black keys: F#3 .. A#4 queue variations 1..8 on HOME, TRACKS, STEP, PATTERN, GRIDS, MOTION, SONG (STEPS on or "
           "off); again: at the next step; stopped: at once; SONG: STOP SONG TO CUE", (int)ok);
 }
 static void cue_black_keys_elsewhere(void)

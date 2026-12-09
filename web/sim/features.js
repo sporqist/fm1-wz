@@ -28,7 +28,7 @@ const PAGES = {
   comp: [{ tap: 'HOME' }, { enc: 'SELECT' }],                   // the HOME screen, SELECT on: COMP 2/3
   lfo: [{ sel: 0 }, { tap: 'LFO' }],                           // LFO 1
   seq: [{ sel: 1 }, { tap: 'SEQ' }],                           // STEP 1/4
-  grids: [{ tap: 'ARP' }],                                      // GRIDS 1/2
+  grids: [{ tap: 'SEQ' }, { tap: 'SEQ' }, { tap: 'SEQ' }],     // STEP, PATTERN, GRIDS 1/2
   fx: [{ sel: 1 }, { hold: 'FX' }],                            // the PERFORM layer, FX held
   ble: [],                                                      // no page: TRACKS, as it stays
 };

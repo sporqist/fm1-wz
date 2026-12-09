@@ -67,7 +67,7 @@ static const act_t SEQ[] = {                              /* STEP: steps tapped 
     {7.0f, 'k', W1, 0, 0}, {7.4f, 'k', W1, 0, 0},
 };
 static const act_t GRIDS[] = {                            /* GRIDS: X and Y across the map, CHAOS up, the fills */
-    {0.3f, 'b', B_ARP, 0, 0},
+    {0.3f, 'b', B_SEQ, 0, 0}, {0.4f, 'b', B_SEQ, 0, 0}, {0.5f, 'b', B_SEQ, 0, 0},   /* STEP, PATTERN, GRIDS 1/2 */
     {0.9f, 's', EN_K2, 6, 20}, {2.4f, 's', EN_K3, 6, 20}, {3.9f, 's', EN_K2, -6, 20},
     {5.4f, 's', EN_K4, 6, 20},
     {6.9f, 'e', EN_SELECT, 1, 0}, {7.3f, 's', EN_K1, -6, 12}, {8.2f, 's', EN_K2, 6, 12},
