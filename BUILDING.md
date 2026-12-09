@@ -142,6 +142,12 @@ python3 tools/fm1_install.py build/felucca.fwsc
 python3 tools/fm1_install.py --info          # identity of the connected FM-1
 ```
 
+To keep a Wi-Fi edition build for later crash tracing, `WZ_PKG_DIR=<folder> make store` copies the last `make wifi`
+package there as `WZ-<version>-<branch>-<sha7>[-diag].fwsc` with its `.sha256`, `.elf`, `.map`, `.json` (build report)
+and `.lines.json` (`tools/wz_store.py`); `fm1_install.py` notes each install in that folder's `installed.jsonl`.
+`python3 tools/fm1_crash.py` then prints each connected diagnostics build's reset cause, breadcrumbs and crash
+addresses as function+offset with file:line (`--flash-id HEX` for one unit, `--record FILE` for a saved readout).
+
 Or, to install your own build from the web installer, make a local copy of the site and open it from `localhost`
 (Web MIDI needs a secure context):
 

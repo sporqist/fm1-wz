@@ -465,7 +465,22 @@ def run(a, midi, out, ask):
         up.install(dev, image, product, prog)
     finally:
         prog.end()
+    record_install(a.package, target)
     return 0
+
+
+def record_install(package, target):
+    """one line in installed.jsonl next to the package: which unit runs which package (its sha256), for
+    tools/fm1_crash.py to find the ELF stored next to it (tools/wz_store.py). A folder that cannot be written is skipped."""
+    import json
+    p = Path(package).resolve()
+    try:
+        rec = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "flash_id": target.identity.flash_id,
+               "serial": target.identity.serial, "package": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+        with open(p.parent / "installed.jsonl", "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
 
 
 def ask_tty(prompt):

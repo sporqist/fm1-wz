@@ -37,7 +37,7 @@ release: bootstrap check
 compare: audio
 	$(PYTHON) tools/wz_dsp_compare.py
 
-.PHONY: wifi wifi-vendor wifi-test
+.PHONY: wifi wifi-vendor wifi-test store
 wifi-test: headers
 	$(PYTHON) tests/wifi/pair.py
 	$(PYTHON) tests/wifi/save.py
@@ -47,6 +47,7 @@ wifi-test: headers
 	$(PYTHON) tests/wifi/txpath.py
 	$(PYTHON) tests/wifi/relink.py
 	$(PYTHON) tests/wifi/linkdiag_test.py
+	$(PYTHON) tests/fm1_crash_test.py
 	$(PYTHON) tests/ed_diag_test.py
 	$(PYTHON) tests/wifi/remote_test.py
 	$(PYTHON) tests/wz_leave_sync.py
@@ -62,6 +63,8 @@ wifi: wifi-test loader
 	$(PYTHON) tools/llvm_tc.py fetch
 	$(PYTHON) tools/build.py --toolchain llvm
 	$(PYTHON) tools/wz_regions.py build/headphone-session-wz1.0-rc1-llvm
+store:                                       # the last wifi build, named, with its ELF / map, into $WZ_PKG_DIR
+	$(PYTHON) tools/wz_store.py
 wifi-vendor: wifi-test
 	$(PYTHON) tools/build_headphone.py --standalone --package
 	$(PYTHON) tools/wz_space.py build/headphone-session-wz1.0-rc1

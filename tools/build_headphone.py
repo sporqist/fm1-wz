@@ -342,6 +342,10 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
             "codec_optimization": codec_opt,
             "audio_profile": audio_profile,
             "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "fw_version": FW_VERSION,
+            "link_diag": os.environ.get("WZ_LINK_DIAG") == "1",
+            "build_env": {k: v for k, v in sorted(os.environ.items())    # the WZ_* switches it was built with
+                          if k.startswith("WZ_") and k not in ("WZ_DEPS", "WZ_CCACHE", "WZ_PKG_DIR")},
             "app_sha256": hashlib.sha256(img).hexdigest(),
             "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"])),
         }
