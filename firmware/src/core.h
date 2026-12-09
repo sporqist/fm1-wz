@@ -122,9 +122,12 @@ enum {                          /* the arpeggiator's settings (seq.c arp_*, the 
                                   * arpeggio over CHORD from its note: seq.c sarp_*); project.c xp5 */
     P_ACHORD,                    /* .. CHORD (STEPS): OCT 5TH MAJ MIN SUS2 SUS4 MAJ7 MIN7 DOM7; lockable per step (the lock
                                   * bank's only id past P_COUNT: motion.c lock_param) */
+    P_ADEST,                     /* .. DEST: where its notes go (ADST_*): the track's pitch, its LAYER TUNE, RESON TUNE,
+                                  * FILTER CUT (the track hit at the root, the offset there), another track's pitch */
     P_NPARAM                     /* TP's size */
 };
 #define ARP_NP (P_NPARAM - P_AMODE)
+enum { ADST_PITCH, ADST_LTUN, ADST_RTUN, ADST_FCUT, ADST_T1 };   /* P_ADEST: ADST_T1 + k = track k's pitch */
 #define P_NSTORED P_RKEY         /* the parameters in a project's block (FDRE: P_MODEL .. P_LS4DEPTH) */
 
 enum {                          /* global parameters */
@@ -254,6 +257,9 @@ typedef struct track {
     uint8_t slide_in;            /* ACID: the previous step slides into this one */
     int8_t rat_nt;               /* RATCH: the roll's note (a live hit between its hits leaves it) */
     int8_t key_nt;               /* the note KEYS played or recorded last on this track (0 = C4): a new step's (§2) */
+    uint8_t adst;                /* ARP DEST LTUN / RTUN / FCUT: where anote goes (0 none; seq.c arp_step, until the
+                                  * arp's next note, MODE OFF or another DEST) */
+    int8_t anote;                /* .. the arp's note over its root, semitones */
     uint32_t seq_pos;            /* samples into the current step */
     uint16_t seq_idx;
     uint32_t seq_cnt;            /* steps played since PLAY: swing pairs follow it, so any length stays on the bar */

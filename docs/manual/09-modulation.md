@@ -43,7 +43,7 @@ An LFO on a knob moves it around its set value. A locked step or a MIDI LEARN CC
 
 ## Grids
 
-Press [[ARP]] for **GRIDS 1/2** and **2/2**. Grids is Mutable Instruments' pattern generator: a map of drum patterns, with chaos, or Euclidean rhythms, on three channels: kick (K), snare (S) and hats (H). Any track follows a channel through PATTERN **SRC** (G-KCK, G-SNR, G-HAT); the track then plays the generated pattern and not its own steps.
+Press [[SEQ]] until **GRIDS 1/2** and **2/2** (the SEQ pages after PATTERN). Grids is Mutable Instruments' pattern generator: a map of drum patterns, with chaos, or Euclidean rhythms, on three channels: kick (K), snare (S) and hats (H). Any track follows a channel through PATTERN **SRC** (G-KCK, G-SNR, G-HAT); the track then plays the generated pattern and not its own steps.
 
 | Page | Knob | MAP mode | EUCL mode |
 | --- | --- | --- | --- |

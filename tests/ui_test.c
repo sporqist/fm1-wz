@@ -6712,10 +6712,16 @@ static void test_arp_page(void)
     arp_set(&trk[0], P_ASRC, 1);
     k &= track_desc(&trk[0], P_ACHORD) == &TP[P_ACHORD] && track_desc(&trk[0], P_ALATCH) == &TP_NONE;
     arp_set(&trk[0], P_ASRC, 0);
+    arp_set(&trk[0], P_ADEST, ADST_FCUT);
+    turn(EN_K1 + 2u, 1);                             /* DEST past F.CUT: T2 (T1 the track's own, skipped) */
+    ui_frame();
+    k &= cur_page()->id[2] == P_ADEST && arp_get(&trk[0], P_ADEST) == ADST_T1 + 1;
+    arp_set(&trk[0], P_ADEST, ADST_PITCH);
     tap(B_ARP);
     k &= cur_page()->id[0] == P_AACC && cur_page()->id[1] == P_ASLIDE;
     tap(B_ARP);
-    check("ARP again: ARP 2/3 (SRC CHORD LATCH: CHORD -- under KEYS, LATCH -- under STEPS), 3/3 (ACCNT SLIDE), then 1/3",
+    check("ARP again: ARP 2/3 (SRC CHORD DEST LATCH: CHORD -- under KEYS, LATCH -- under STEPS; DEST skips its own track), "
+          "3/3 (ACCNT SLIDE), then 1/3",
           k && cur_page()->id[0] == P_AMODE);
     old_set_model(&trk[0], DM_K909);
     ui.force = 1;

@@ -23,9 +23,9 @@ Pressing a section button opens its first page. Pressing it again (it wraps to t
 | --- | --- |
 | **HOME** | Two modes: **TRACKS** (KNOB 1 TRACK, 2 LEVEL, 3 LEN, 4 PAN; the selected track's steps on the keys) and **HOME** (the scope, the track's first four knobs, the keys play the tracks; SELECT goes on to the compressor's pages). A tap on HOME switches between them; from any other screen it opens the one last shown. Power-on: TRACKS. **Hold HOME** for the device menu. |
 | **EDIT** | The selected track's sound: its model and knobs. **Hold EDIT** (about 0.4 s) for the PRESETS list. |
-| **SEQ** | The steps on the white keys, then PATTERN, MOTION and SONG (a short tap turns pages, on its release). **Hold SEQ** (0.4 s, or press a key with it) for the step TOOLS screen. |
+| **SEQ** | The steps on the white keys, then PATTERN, GRIDS (two pages), MOTION and SONG (a short tap turns pages, on its release). **Hold SEQ** (0.4 s, or press a key with it) for the step TOOLS screen. |
 | **FX** | The track's FILTER, FX (the sends), INSERT (with SRR), SLICER and RESON: 8 pages. **Hold FX** for PERFORM. |
-| **ARP** | Grids, the map of drum patterns. With KEYS on: the selected track's arpeggiator (see Playing and recording). |
+| **ARP** | The selected track's arpeggiator, with KEYS on or off (three pages, a tap turns them; see Playing and recording). |
 | **LFO** | The track's two LFOs side by side, then DEST. |
 | **ENV** | STEPS / TRACKS mode and parameter locks (a padlock in the top bar while STEPS). ENV turns KEYS off and SEL turns STEPS off. |
 | **SEL** | KEYS: the keys play the selected track chromatically. |
@@ -41,7 +41,7 @@ HOME has two modes. **TRACKS** is the mixer: for each track LEVEL, LEN (length),
 
 ### EDIT, FX, LFO and the selected track
 
-On HOME, EDIT, FX and LFO the selected track's key (a white key F3 to F4) is lit, and pressing a white key there selects that track. KEYS, COMP, the step pages, GLOBAL, SAVE and GRIDS keep their own key jobs.
+On HOME, EDIT, FX and LFO the selected track's key (a white key F3 to F4) is lit, and pressing a white key there selects that track. KEYS, COMP, the step pages (GRIDS among them), GLOBAL and SAVE keep their own key jobs.
 
 ## The keys
 

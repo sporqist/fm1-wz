@@ -181,7 +181,8 @@ static void drum_play(track_t *t, uint32_t vel, int32_t nt)
         if (zi != 0xFFFFu && smp_zone(zi)->n) {
             v = dv_alloc(t, t->lv, nv, 1u);
             dv_init(v, vel);
-            smp_go(v, zi, o16, t->p[P_LTUNE] + clamp(t->nt, -24, 24), 0, 127);   /* as dm_tune; the whole sample */
+            smp_go(v, zi, o16, t->p[P_LTUNE] + clamp(t->nt, -24, 24) + (t->adst == ADST_LTUN ? t->anote : 0), 0,
+                   127);                                /* as dm_tune (+ ARP DEST L.TUN's note); the whole sample */
             v->env[0] = ENV1;
             v->k[0] = dk(t->p[P_LDEC]);
         }

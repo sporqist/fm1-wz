@@ -60,6 +60,7 @@ static const char *const N_ASLIDE[] = {"OFF", "2ND", "3RD", "4TH", "ALL", "RND"}
 static const char *const N_ASRC[] = {"KEYS", "STEPS"};
 #define ARP_NCHORD 9u                                    /* seq.c ARP_CHORD: the intervals */
 static const char *const N_ACHORD[ARP_NCHORD] = {"OCT", "5TH", "MAJ", "MIN", "SUS2", "SUS4", "MAJ7", "MIN7", "DOM7"};
+static const char *const N_ADEST[] = {"PITCH", "L.TUN", "R.TUN", "F.CUT", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"};
 static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR"};   /* INSERT
                                                                      * TYPE (IT_; insert.c) */
 static const char *const N_IBITS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -140,13 +141,15 @@ static const param_desc_t TP[P_NPARAM] = {
     [P_ASLIDE] = PE("SLIDE", N_ASLIDE, 0),
     [P_ASRC] = PE("SRC", N_ASRC, 0),               /* KEYS as before */
     [P_ACHORD] = PE("CHORD", N_ACHORD, 0),         /* OCT: the step's note alone (OCT spreads it) */
+    [P_ADEST] = PE("DEST", N_ADEST, 0),            /* PITCH as before; T1..T8 (its own: PITCH, the knob skips it) */
 };
 /* the ARP page's GATE and SLIDE on a model without a note length (no gate): an empty column, no knob */
 static const param_desc_t TP_NONE = PD("-", F_INT, 0, 0, 0);
 
 /* the arpeggiator's settings in track_t.arp: a field each (MODE 3 bits, RATE 3, OCT 2, GATE 4, LATCH 1, ACCNT 3,
- * SLIDE 3, SRC 1, CHORD 4), each the offset from its default, so a track at 0 has the power-on settings (ARP OFF) */
-static const uint8_t ARP_SH[ARP_NP] = {0, 3, 6, 8, 12, 13, 16, 19, 20}, ARP_W[ARP_NP] = {3, 3, 2, 4, 1, 3, 3, 1, 4};
+ * SLIDE 3, SRC 1, CHORD 4, DEST 4), each the offset from its default, so a track at 0 has the power-on settings (ARP
+ * OFF) */
+static const uint8_t ARP_SH[ARP_NP] = {0, 3, 6, 8, 12, 13, 16, 19, 20, 24}, ARP_W[ARP_NP] = {3, 3, 2, 4, 1, 3, 3, 1, 4, 4};
 static int32_t arp_wget(uint32_t w, uint32_t id)      /* setting id of the packed word w */
 {
     uint32_t i = id - P_AMODE, m = (1u << ARP_W[i]) - 1u;
@@ -160,6 +163,18 @@ static uint32_t arp_wset(uint32_t w, uint32_t id, int32_t v)   /* .. w with it s
     return (w & ~(m << ARP_SH[i])) | ((uint32_t)(v - TP[id].def) & m) << ARP_SH[i];
 }
 static int32_t arp_get(const track_t *t, uint32_t id) { return arp_wget(t->arp, id); }
+/* t's arp DEST as it plays (ADST_*): its own track's entry (a session's or an old setting) its pitch */
+static uint32_t arp_dest(const track_t *t)
+{
+    uint32_t d = (uint32_t)clamp(arp_get(t, P_ADEST), 0, ADST_T1 + NTRK - 1);
+    return d >= ADST_T1 && &trk[d - ADST_T1] == t ? (uint32_t)ADST_PITCH : d;
+}
+/* .. the track its notes play on (DEST T1..T8: that one's model has GATE and SLIDE or not) */
+static const track_t *arp_dtrk(const track_t *t)
+{
+    uint32_t d = arp_dest(t);
+    return d >= ADST_T1 ? &trk[d - ADST_T1] : t;
+}
 static void arp_set(track_t *t, uint32_t id, int32_t v) { t->arp = arp_wset(t->arp, id, v); }   /* (the UI; the ISR
                                                                                                   * reads it whole) */
 
@@ -244,10 +259,10 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
         return model_edit(&DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS], id - P_E0);
     if (id == P_RSTRCT && t->p[P_RMODEL] == RS_CHORD)
         return &RS_CHORD_DESC;
-    if ((id == P_AGATE || id == P_ASLIDE) && !DMODELS[(uint32_t)t->p[P_MODEL] % NMODELS].gate &&
-        (id == P_ASLIDE || (uint32_t)t->p[P_MODEL] % NMODELS != DM_SMPL))
+    if ((id == P_AGATE || id == P_ASLIDE) && !DMODELS[(uint32_t)arp_dtrk(t)->p[P_MODEL] % NMODELS].gate &&
+        (id == P_ASLIDE || (uint32_t)arp_dtrk(t)->p[P_MODEL] % NMODELS != DM_SMPL))
         return &TP_NONE;                              /* the arp: GATE on a note with a length (ACID, SAMPLE), SLIDE
-                                                       * where the voice glides (ACID) */
+                                                       * where the voice glides (ACID); DEST T1..T8: that track's */
     if ((id == P_ALATCH || id == P_ACHORD) && (arp_get(t, P_ASRC) == 1) == (id == P_ALATCH))
         return &TP_NONE;                              /* .. LATCH the keys' (SRC KEYS), CHORD the steps' (SRC STEPS) */
     return &TP[id];

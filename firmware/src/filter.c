@@ -46,11 +46,16 @@ static void trk_filter_hit(track_t *t, uint32_t vel)     /* drum_hit: the envelo
     t->fvel = (uint8_t)(vel > 127u ? 127u : vel);
 }
 
-/* the cutoff this block, 0 .. 127 << 8: CUT + ENV (+-64 units at full) x the envelope x the velocity */
+/* the cutoff this block, 0 .. 127 << 8: CUT + ENV (+-64 units at full) x the envelope x the velocity; ARP DEST F.CUT: +
+ * the arp's note over its root (seq.c arp_step: t->anote) at FLT_ST a semitone */
+#define FLT_ST 299                                       /* cutoff units a semitone (30 Hz..16 kHz over 127 << 8; dm_dsp.c
+                                                          * CUT_ST) */
 static int32_t flt_cut(const track_t *t)
 {
     int32_t depth = t->p[P_FENV];
     int32_t cut = clamp(t->p[P_FCUT], 0, 127) << 8;
+    if (t->adst == ADST_FCUT)
+        cut = clamp(cut + t->anote * FLT_ST, 0, 127 << 8);
     if (!depth)
         return cut;
     int32_t ev = mulq15(t->fenv >> 9, t->fvel * 258);  /* Q15 */

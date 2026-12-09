@@ -5,6 +5,15 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Arpeggiator on the steps, CHORD, DEST; Grids under SEQ**: ARP now opens the selected track's arpeggiator with KEYS
+  on or off, on three pages (MODE RATE OCT GATE / SRC CHORD DEST LATCH / ACCNT SLIDE); the GRIDS pages moved to the SEQ
+  pages, right after PATTERN. SRC STEPS arpeggiates the pattern: each step that plays starts an arpeggio over CHORD
+  (OCT, 5TH, MAJ, MIN, SUS2, SUS4, MAJ7, MIN7, DOM7; lockable per step) from its note, running until the next step
+  (TIE runs it on; a rest or a skipped step ends it); nothing is recorded back. DEST sends the notes to the track's
+  pitch (as before), its LAYER TUNE, RESON TUNE or FILTER CUT (the track hit at the root), or another track's pitch.
+  In a shared session STEPS arps play alike on both units with nothing extra on the air. Saved per track; older
+  projects load with SRC KEYS, CHORD OCT, DEST PITCH. An older firmware refuses a lock bank holding a CHORD lock (that
+  project's locks are lost there).
 - **Headphone reconnects no longer break session pairing or a linked session**: with a remembered headset switched
   off, each unit tried it again every 32 s, and each try held the shared 2.4 GHz radio for about 8 s. A try during
   pairing kept the two units from exchanging keys until it ended, and once the pairing ran out of time (TIMED OUT on

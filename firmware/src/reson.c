@@ -63,12 +63,14 @@ static inline __attribute__((always_inline)) int32_t rs_mz(int32_t p, int32_t sh
 /* KEYF (P_RKEY): the ring follows the last hit's note (drum_core.c drum_play: rs.knt) from C4, by KEYF (127 = 100 %).
  * The offset this block plays -> r->kq (1/256 semitone): a silent line takes it at once, a ringing one glides to it
  * (RS_KGLIDE); 1 = it moved under a ring of lines (STRNG / PIPE / CHORD, not fading): they glide (reson_glide; MODAL's
- * modes follow block by block). KEYF 0: always 0, nothing else changes */
+ * modes follow block by block). KEYF 0: always 0, nothing else changes. ARP DEST R.TUN: the arp's note over its root
+ * on top, whole (seq.c arp_step: t->anote, KEYF or not) */
 static __attribute__((noinline)) uint32_t reson_key(track_t *t)   /* (out of line: reson_block's loops stay as they were,
                                                                      * tests/target_budget.py) */
 {
     reson_t *r = &t->rs;
-    int32_t kf = clamp(t->p[P_RKEY], 0, 127), to = kf ? r->knt * kf * 256 / 127 : 0, d = to - r->kq;
+    int32_t kf = clamp(t->p[P_RKEY], 0, 127), to = (kf ? r->knt * kf * 256 / 127 : 0) +
+                                                    (t->adst == ADST_RTUN ? t->anote * 256 : 0), d = to - r->kq;
     if (!d)
         return 0;
     if (!r->ring) {

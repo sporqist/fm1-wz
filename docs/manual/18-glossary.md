@@ -8,7 +8,7 @@
 | **ACCENT / ACC** | a louder step; with [[OCT+]] held, tap a step to toggle it. |
 | **ACID** | the 303-style bass model; at most two tracks. |
 | **ACCEL** | knob acceleration (MENU). |
-| **ARP** | the button that opens Grids. |
+| **ARP** | the arpeggiator, and the button that opens it (KEYS on or off): chords from the keys (SRC KEYS) or from the steps (SRC STEPS). |
 | **BANK** | 16 steps; a track has up to four. |
 | **BDTRX... SHTRX** | the TRX models of the MD bank (see Sounds). |
 | **CHOKE** | choke group 1 to 4: hits cut others in the group. |

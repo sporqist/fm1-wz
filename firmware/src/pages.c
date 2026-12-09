@@ -67,8 +67,8 @@ static const page_t PAGES[] = {
     {"TRACKS", FAM_MIX, SC_MIX, GR_MIX, {0xFF, 0xFF, 0xFF, 0xFF}},
     /* ARP (KEYS on or off): the selected track's arpeggiator (seq.c arp_*) */
     {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_AMODE, P_ARATE, P_AOCT, P_AGATE}},
-    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_ASRC, P_ACHORD, 0xFF, P_ALATCH}},   /* SRC KEYS / STEPS: CHORD STEPS', LATCH
-                                                                              * KEYS' (the other one: -) */
+    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_ASRC, P_ACHORD, P_ADEST, P_ALATCH}},   /* SRC KEYS / STEPS: CHORD STEPS',
+                                                                                 * LATCH KEYS' (the other one: -) */
     {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_AACC, P_ASLIDE, 0xFF, 0xFF}},
 };
 #define NPAGES (sizeof(PAGES) / sizeof(PAGES[0]))

@@ -6,8 +6,8 @@ Each player's arp plays on both units from its inputs only: the settings (ARP id
 replica) and the chord, stamped by the host and applied at its tick on both. Checked: the host's arp (track 0, UP) and the
 guest's (track 1, RND with random accents at 1/32) play the same steps on both units (each step's track, note and accent, by its arp
 step N), stopped and playing, through chord changes; a host chord lost on the air is repaired by the refresh. SRC STEPS:
-the arpeggios the steps make (the host's track 0, UP over MAJ; the guest's track 1, RND over MAJ7 at 1/32, a step's
-CHORD locked by the guest) play alike on both units with no arp traffic on the air. (Outside a session each unit's arp
+the arpeggios the steps make (the host's track 0, UP over MAJ; the guest's track 1, RND over MAJ7 at 1/32 sent to
+track 3 by DEST, a step's CHORD locked by the guest) play alike on both units with no arp traffic on the air. (Outside a session each unit's arp
 is its own: arp_test.c.)"""
 from pathlib import Path
 import sys
@@ -18,7 +18,8 @@ from session_pair import PLAY  # noqa: E402
 from session_replica_test import compile_pair  # noqa: E402
 from wz_fullctl_test import FAM_SEQ, Link  # noqa: E402
 
-MODE, RATE, OCT, GATE, LATCH, ACC, SLIDE, SRC, CHORD = range(9)
+MODE, RATE, OCT, GATE, LATCH, ACC, SLIDE, SRC, CHORD, DEST = range(10)
+DEST_T3 = 6                                  # (core.h ADST_T1 + 2: track 3's pitch)
 P_ACHORD = 90                                # (core.h: the CHORD a step's lock holds)
 UP, RND = 1, 5
 RP_NOTE = 0xB4
@@ -119,8 +120,10 @@ def run(folder, lib):
     h.device_arp_edit(0, CHORD, 2)
     g.device_arp_edit(1, SRC, 1)
     g.device_arp_edit(1, CHORD, 6)
-    link.until(lambda: all(h.device_arp_get(k, i) == g.device_arp_get(k, i) for k in (0, 1) for i in range(9)) and
-               h.device_arp_get(1, SRC) == 1 and h.device_arp_get(0, CHORD) == 2 and h.device_arp_get(1, CHORD) == 6,
+    g.device_arp_edit(1, DEST, DEST_T3)
+    link.until(lambda: all(h.device_arp_get(k, i) == g.device_arp_get(k, i) for k in (0, 1) for i in range(10)) and
+               h.device_arp_get(1, SRC) == 1 and h.device_arp_get(0, CHORD) == 2 and h.device_arp_get(1, CHORD) == 6 and
+               h.device_arp_get(1, DEST) == DEST_T3,
                "STEPS settings")
     for dev, k in ((h, 0), (g, 1)):
         dev.device_track_select(k)

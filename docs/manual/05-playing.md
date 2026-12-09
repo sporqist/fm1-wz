@@ -25,15 +25,37 @@ ACID is a bass voice: a saw or square into a resonant 24 dB filter, with accent,
 
 ## ARP: the arpeggiator
 
-With KEYS on, [[ARP]] opens the selected track's arpeggiator (with KEYS off it opens Grids). Tap it again for the second page.
+[[ARP]] opens the selected track's arpeggiator, with KEYS on or off (Grids lives on the SEQ pages now, after PATTERN). Tap it again for the next page; after 3/3 it comes back to 1/3.
 
-- **ARP 1/2: MODE RATE OCT GATE.** **MODE** turns it on: OFF, UP, DOWN, UP-DN (up and down, the top and bottom notes once), PLAYD (in the order pressed) or RND. **RATE**: 1/4, 1/8, 8T, 1/16 (the default), 16T, 1/32. **OCT**: the chord over 1 to 4 octaves. **GATE**: TRK (the track's own note length) or 10 % to 100 % of an arp step.
-- **ARP 2/2: LATCH ACCNT SLIDE.** **LATCH** ON keeps the chord playing after you let go; a chord pressed while no key is held replaces it, a key added while one is held joins it; a latched chord plays on with KEYS off, MODE OFF ends it. **ACCNT**: OFF, 1ST (the first note of each pass), every 2ND, 3RD or 4TH note, or RND. **SLIDE**: OFF, every 2ND, 3RD or 4TH note, ALL or RND.
+- **ARP 1/3: MODE RATE OCT GATE.** **MODE** turns it on: OFF, UP, DOWN, UP-DN (up and down, the top and bottom notes once), PLAYD (in the order pressed) or RND. **RATE**: 1/4, 1/8, 8T, 1/16 (the default), 16T, 1/32. **OCT**: the chord over 1 to 4 octaves. **GATE**: TRK (the track's own note length) or 10 % to 100 % of an arp step.
+- **ARP 2/3: SRC CHORD DEST LATCH.** **SRC** is where the chord comes from: **KEYS** (the default: the keys you hold) or **STEPS** (the track's own steps, below). **CHORD** (STEPS only) is the chord built on each step's note: OCT (the note alone), 5TH, MAJ, MIN, SUS2, SUS4, MAJ7, MIN7 or DOM7. **DEST** is where the notes go (below). **LATCH** (KEYS only) ON keeps the chord playing after you let go; a chord pressed while no key is held replaces it, a key added while one is held joins it; a latched chord plays on with KEYS off, MODE OFF ends it. The knob that does not apply shows `-`.
+- **ARP 3/3: ACCNT SLIDE.** **ACCNT**: OFF, 1ST (the first note of each pass), every 2ND, 3RD or 4TH note, or RND. **SLIDE**: OFF, every 2ND, 3RD or 4TH note, ALL or RND.
 - **Playing it.** Hold up to 8 keys: they are the chord, played one note at a time. While the sequencer plays, the notes fall exactly where a step of a track at that RATE falls (SWING included for 1/8, 1/16, 1/32; on an external MIDI clock too), and a chord pressed just after a grid point starts at once. Stopped, the arp starts with the first key and runs at the tempo.
 - **Any track.** An ACID track plays the notes as a bass line (ACCNT is its accent, SLIDE its glide, GATE its note length). A drum or SAMPLE track plays them transposed, as its KEYS notes: ACCNT is the velocity (127 against 96), and GATE sets a SAMPLE's sustain when its SUS is on. Drums have no note length or glide and just retrigger; their GATE and SLIDE columns stay empty.
 - **Recording.** On an armed track, while playing, each arp note goes into the nearest step (QUANT) with its note, as a KEYS note does: one note a step, so a 1/32 arp on a 1/16 track records every other note.
-- **The page** shows the sounding note, the chord, `HELD` or `LATCHED`, and one pass of the pattern with the current note marked.
-- The settings are saved per track in the project; projects from before load with ARP OFF. One chord plays at a time, on the track it was pressed on (selecting another track and pressing keys ends it). In a shared session each player has an arp of their own, and both units play the same notes at the same steps; starting or ending a session ends the arps.
+- **The page** shows the sounding note, the chord, `HELD` or `LATCHED` (SRC STEPS: `PLAYS THE STEPS` and the CHORD), and one pass of the pattern with the current note marked.
+- The settings are saved per track in the project; projects from before load with ARP OFF, SRC KEYS, CHORD OCT and DEST PITCH. One KEYS chord plays at a time, on the track it was pressed on (selecting another track and pressing keys ends it). In a shared session each player has a KEYS arp of their own, and both units play the same notes at the same steps; starting or ending a session ends the arps.
+
+### Arpeggiating the pattern: SRC STEPS
+
+Set **MODE** to anything but OFF and **SRC** to **STEPS**, then press [[PLAY]]: every step of the track that plays starts an arpeggio over **CHORD**, built on that step's note.
+
+- **How long.** An arpeggio runs from its step until the track's next step begins: with RATE 1/16 that is one note on a 1/16 track, four on a track whose PATTERN DIV is 1/4. A **TIE** step lets it run on through that step, the pattern going on where it was; a rest, or a step its PROB or condition skips, ends it and starts nothing. A held note longer than one step: use TIE.
+- **Timing.** The notes sit on the same grid as a KEYS arp at that RATE (SWING too); the first one plays with its step. A NUDGEd step's arpeggio starts with it.
+- **What applies.** MODE, RATE, OCT, GATE, ACCNT and SLIDE as with KEYS (PLAYD plays UP). An accented step plays its whole arpeggio at 127. PROB, conditions, FILL, mutes and solo gate the step and its arpeggio as they gate a plain step. RATCH is not used. LATCH does not apply.
+- **CHORD per step.** In STEPS (ENV), hold a step on ARP 2/3 and turn **CHORD**: that step uses its own chord (a parameter lock), the others the track's. Clear it as any lock (hold the step, tap [[OCT-]]). A firmware older than this one refuses a project whose locks include a CHORD lock and loads it without its locks.
+- **Nothing is recorded.** The steps make the arpeggios; armed and playing, the arpeggios never write back into the steps. KEYS go on playing the track as without the arp.
+- **Only while playing.** Stopped, a STEPS arp is silent; STOP ends it.
+- **In a session** a STEPS arp comes from the pattern, its locks and its settings alone, so both units play it alike on any track, the host's or the guest's, with nothing extra on the air. (The guest still cannot play a KEYS arp: KEYS on the guest stays refused.)
+
+### DEST: where the notes go
+
+- **PITCH** (the default): the notes are the track's notes, as before.
+- **L.TUN**: the track is hit at the chord's root (a STEPS arp: its step's note; KEYS: the lowest key) and the arp's notes move its LAYER's TUNE instead, semitone for semitone: the layer plays the arpeggio over the main sound's root.
+- **R.TUN**: the same on RESON's TUNE, semitone for semitone whatever KEYF is (KEYF still adds the root's share).
+- **F.CUT**: the same on the FILTER's CUT, a semitone of cutoff for each semitone (the cutoff's frequency moves by the notes' ratios, within 0.1 %).
+- **T1 to T8**: the notes play on another track, with its sound, its GATE and SLIDE (its model decides which apply), its voices. This track stays silent; its MUTE and SOLO still gate the arpeggio, and the other track's MUTE silences it. The other track's own steps play on beside it, sharing its voices (the later note wins a voice). The track's own entry is skipped (its own pitch is PITCH).
+- With L.TUN, R.TUN or F.CUT the last note's offset stays until the arp's next note; MODE OFF or another DEST takes it back. An arp with a DEST other than PITCH records nothing.
 
 ## Live recording
 

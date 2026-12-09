@@ -728,6 +728,7 @@ typedef struct {
     uint8_t steps;                                      /* a STEPS arp (sarp[], below): its step's accent (acc), its
                                                          * CHORD, the grid point its early hit took (skip) */
     uint8_t acc, chord, skip;
+    uint8_t dtrk;                                       /* the track its last note played on (DEST T1..T8: another) */
 } arp_t;
 static arp_t arp[ARP_P];
 static arp_t sarp[NTRK];                                /* each track's STEPS arp (sarp_*: after motion.c) */
@@ -831,7 +832,7 @@ static uint32_t arp_grid(arp_t *a, const track_t *t, uint32_t beat)
 /* a's chord ends: a slid note's held gate closes (one counting GATE ends by itself) */
 static void arp_stop(arp_t *a)
 {
-    track_t *t = &trk[a->trk % NTRK];
+    track_t *t = &trk[a->dtrk % NTRK];
     if (a->slid && t->gate_n && t->gate_n != GATE_HELD)
         acid_gate_off(t);
     a->n = 0;
@@ -969,13 +970,16 @@ static uint32_t arp_roll(uint32_t k, uint32_t n)
     return x ^ (x >> 16);
 }
 
-/* a's step N: the pattern's note there on track t (per: an arp step's samples) */
+/* a's step N: the pattern's note there on track t (per: an arp step's samples). DEST (arp_dest): PITCH the note on t;
+ * L.TUN R.TUN F.CUT t hit at the chord's root (its lowest), the note over it there (t->anote); T1..T8 the note on that
+ * track (its model's GATE, SLIDE, voice; t silent: its MUTE, SOLO gate it). The pattern, the log, the roll are t's */
 static __attribute__((noinline)) void arp_step(arp_t *a, track_t *t, uint32_t per, uint32_t n)
 {
-    const dmodel_t *m = trk_model(t);
     uint32_t c = (uint32_t)arp_get(t, P_AACC), s = (uint32_t)arp_get(t, P_ASLIDE), g = (uint32_t)arp_get(t, P_AGATE);
-    uint32_t i, r = arp_roll(a->trk, n), pass, acc, slide, vel, age = dvage, k;
-    int32_t nt;
+    uint32_t i, r = arp_roll(a->trk, n), pass, acc, slide, vel, age = dvage, k, dst = arp_dest(t);
+    track_t *pt = dst >= ADST_T1 ? &trk[dst - ADST_T1] : t;   /* (the track that sounds) */
+    const dmodel_t *m = trk_model(pt);
+    int32_t nt, pn;
     if (a->fresh) {
         a->n0 = n;
         a->fresh = 0;
@@ -988,26 +992,38 @@ static __attribute__((noinline)) void arp_step(arp_t *a, track_t *t, uint32_t pe
     acc = c == 1u ? i % pass == 0u : c >= 2u && c <= 4u ? (i + 1u) % c == 0u : c == 5u && r % 3u == 0u;
     slide = m->gate && (s >= 1u && s <= 3u ? (i + 1u) % (s + 1u) == 0u : s == 4u || (s == 5u && (r & 256u)));
     vel = acc || a->acc ? 127u : 96u;                  /* (a STEPS arp: its step's accent too) */
-    if (m->gate) {
-        dvoice_t *v = &t->v[0];
-        model_follow(t);
+    pn = nt;
+    if (dst >= ADST_LTUN && dst <= ADST_FCUT) {         /* the note on an engine's tune: the root hit, the rest there */
+        pn = a->up[0];
+        t->adst = (uint8_t)dst;
+        t->anote = (int8_t)clamp(nt - pn, -48, 48);
+    }
+    k = a->dtrk % NTRK;
+    if (a->slid && k != (uint32_t)(pt - trk) && trk[k].gate_n && trk[k].gate_n != GATE_HELD)
+        acid_gate_off(&trk[k]);                         /* (DEST changed under a slide: the old track's gate closes) */
+    a->dtrk = (uint8_t)(pt - trk);
+    if (pt != t && trk_silent(t)) {                     /* (another track's notes: this one's MUTE / SOLO gate them) */
+        slide = 0;
+    } else if (m->gate) {
+        dvoice_t *v = &pt->v[0];
+        model_follow(pt);
         if (a->slid && v->active && (v->x[2] & 1)) {    /* the last note glides here: no restart */
-            t->nt = (int8_t)nt;
+            pt->nt = (int8_t)pn;
             v->vel = (uint8_t)vel;
-            m->glide(t, v);
+            m->glide(pt, v);
         } else {
-            drum_play(t, vel, nt);
+            drum_play(pt, vel, pn);
         }
-        t->gate_n = slide ? per + per / 2u : g ? per / 10u * g : acid_gate_len(t, per);   /* (a slide: open past the
+        pt->gate_n = slide ? per + per / 2u : g ? per / 10u * g : acid_gate_len(pt, per);   /* (a slide: open past the
                                                          * next step, swung too) */
-        if (!t->gate_n)
-            t->gate_n = 1;
-        t->slide_in = 0;
+        if (!pt->gate_n)
+            pt->gate_n = 1;
+        pt->slide_in = 0;
     } else {
-        drum_play(t, vel, nt);
+        drum_play(pt, vel, pn);
         for (k = 0; g && k < NDV; k++)                  /* SAMPLE with SUS: GATE (TRK: a step, as its hits) */
-            if (t->v[k].age > age && smpl_gated(t, &t->v[k]) && !t->v[k].inc[1])
-                t->v[k].x[1] = (int32_t)(per / 10u * g);
+            if (pt->v[k].age > age && smpl_gated(pt, &pt->v[k]) && !pt->v[k].inc[1])
+                pt->v[k].x[1] = (int32_t)(per / 10u * g);
     }
     a->slid = (uint8_t)slide;
     a->cur = (int8_t)nt;
@@ -1023,7 +1039,8 @@ static __attribute__((noinline)) void arp_step(arp_t *a, track_t *t, uint32_t pe
     if (a->steps)
         return;                                         /* (STEPS: the steps make the notes, never the other way) */
     t->key_nt = (int8_t)nt;
-    if (((song.rec >> a->trk) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED() && arp_link_rec())
+    if (((song.rec >> a->trk) & 1u) && song.playing && !t->p[P_SRC] && !REC_LOCKED() && arp_link_rec() &&
+        dst == ADST_PITCH)                              /* (DEST elsewhere: the steps would not play them back) */
         arp_rec(a, t, nt, vel, slide);                  /* (a session guest: the host's steps come over) */
 }
 
@@ -1378,6 +1395,7 @@ static __attribute__((noinline)) void sarp_fire(track_t *t, const step_t *s, uin
         a->up[i] = a->nt[i] = (int8_t)clamp(root + ARP_CHORD[c][i], NT_MIN, NT_MAX);
     a->n = ARP_CHORD_N[c];
     a->trk = (uint8_t)k;
+    a->dtrk = (uint8_t)k;
     a->steps = 1;
     a->chord = (uint8_t)c;
     a->acc = s->acc;
@@ -1797,6 +1815,12 @@ static void events_block(uint32_t n)
             seq_tick(&trk[i], seq_n);
         sarp_block(seq_n);                           /* the STEPS arps the steps began (before grids_tick moves its
                                                       * clock: their grid is arp_run's) */
+        for (i = 0; i < NTRK; i++)                   /* ARP DEST L.TUN R.TUN F.CUT: the note held there until the arp's
+                                                      * next one; MODE OFF or another DEST, gone */
+            if (trk[i].adst && (!arp_on(&trk[i]) || arp_dest(&trk[i]) != trk[i].adst)) {
+                trk[i].adst = 0;
+                trk[i].anote = 0;
+            }
         grids_tick(seq_n);
         chain.cut = 0;
     }

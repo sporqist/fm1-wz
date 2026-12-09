@@ -727,6 +727,12 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
                 n = (int32_t)smp_slot_count((uint32_t)TSEL->p[d->fmt == F_SLOT ? P_E4 : P_LSET]);
         v = SMP_SLOT_V(clamp((i < 0 ? 0 : i) + steps, 0, n > 0 ? n - 1 : 0));   /* (no acceleration: <= 16) */
     }
+    if (vp == &arp_ui && arp_ui_id == P_ADEST && v != *vp && v == ADST_T1 + (int32_t)song.sel) {
+        int32_t dir = v > *vp ? 1 : -1;                /* ARP DEST: past its own track (its pitch: PITCH) */
+        v = v + dir >= d->min && v + dir <= d->max ? v + dir : *vp;
+        if (v == *vp)
+            return;
+    }
     if (pg->scope == SC_TRACK && id == P_RMODEL && v != *vp) {   /* a capped model full: the next one (or why not) */
         int32_t dir = v > *vp ? 1 : -1;
         const char *why = reson_refused(TSEL, *vp, v);

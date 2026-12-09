@@ -382,7 +382,7 @@
  {"title": "DEST", "fam": 7, "scope": 0, "graph": 15, "id": [255, 255, 255, 255]},
  {"title": "TRACKS", "fam": 8, "scope": 3, "graph": 7, "id": [255, 255, 255, 255]},
  {"title": "ARP", "fam": 9, "scope": 0, "graph": 20, "id": [82, 83, 84, 85]},
- {"title": "ARP", "fam": 9, "scope": 0, "graph": 20, "id": [89, 90, 255, 86]},
+ {"title": "ARP", "fam": 9, "scope": 0, "graph": 20, "id": [89, 90, 91, 86]},
  {"title": "ARP", "fam": 9, "scope": 0, "graph": 20, "id": [87, 88, 255, 255]}],
 "sndSlot": 192, "gr": {"SLOTS": 6, "MOTION": 12, "SONG": 13, "GRIDS": 8, "LDEST": 15, "LFO": 10},
 "sc": {"TRACK": 0, "GLOBAL": 1}, "preNone": 65535, "preRecUser": 32768,

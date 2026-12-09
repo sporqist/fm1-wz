@@ -5,7 +5,7 @@
 
 Each of the eight tracks has its own pattern of up to **64 steps**, played on the 16 white keys in banks of 16 (bank 1 to 4). Each track also has its own **length**, **division** and **swing**, so tracks can run polyrhythms. The transport (PLAY) starts every track from its first step.
 
-Press [[SEQ]] for the sequencer. It has four pages, reached by pressing [[SEQ]] again or turning [[SELECT]]: **STEP 1/4**, **PATTERN 2/4**, **MOTION 3/4** and **SONG 4/4**. On every SEQ page (and on TRACKS when no track is armed, and anywhere in STEPS mode) the white keys are the selected track's steps. [[ALGORITHM]] picks the track.
+Press [[SEQ]] for the sequencer. It has six pages, reached by pressing [[SEQ]] again or turning [[SELECT]]: **STEP 1/6**, **PATTERN 2/6**, **GRIDS 3/6** and **4/6** (Grids, the pattern generator: see Modulation, Grids and compressor), **MOTION 5/6** and **SONG 6/6**. On every SEQ page (and on TRACKS when no track is armed, and anywhere in STEPS mode) the white keys are the selected track's steps. [[ALGORITHM]] picks the track.
 
 ## STEP: tapping in a pattern
 
@@ -37,7 +37,7 @@ A step with PROB **FILL** plays only while a fill is active; **!FILL** plays onl
 | **KNOB 1** | LEN | 1 to 64 steps (default 16) |
 | **KNOB 2** | DIV | 4BAR, 2BAR, 1/1, 1/2, 1/4, 1/8, 8T, 1/16 (default), 16T, 1/32 |
 | **KNOB 3** | SWG | 0 to 100 %. The effective swing is this plus GLOBAL SWG, capped at 100 |
-| **KNOB 4** | SRC | STEP (the track's own steps), or **G-KCK**, **G-SNR**, **G-HAT** to follow a Grids channel (the track's own steps are not played) |
+| **KNOB 4** | SRC | STEP (the track's own steps), or **G-KCK**, **G-SNR**, **G-HAT** to follow a Grids channel (the track's own steps are not played). The GRIDS pages that shape those channels come next, one [[SEQ]] tap on. |
 
 PATTERN edits are blocked while a song plays (`STOP TO EDIT`). TRACKS' LEN knob is the same length.
 

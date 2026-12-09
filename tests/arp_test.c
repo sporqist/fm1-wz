@@ -5,6 +5,8 @@
  * key; MODE's orders and OCT, LATCH, ACCNT and SLIDE; a drum transposed; live recording into the steps; the cost of a
  * block. SRC STEPS: each step that plays starts an arpeggio over CHORD from its note (its grid, its length, TIE, a
  * rest, PROB, a CHORD lock, the step's accent, no recording, the keys left alone, its cost with every track on it).
+ * DEST: the arp's fifth as the frequency ratio 2^(7/12) on the track's pitch, its LAYER, RESON and FILTER, another
+ * track's pitch (MUTE on either silencing it).
  * Hits are logged as perform_test.c logs them (a voice's age changes). */
 #include <time.h>
 #include "drum_host.h"
@@ -697,6 +699,118 @@ static void test_steps_acc_rec(void)
     check("STEPS: STOP ends the arpeggio", !sarp[0].n);
 }
 
+/* ---- DEST: a STEPS arp's C then G (CHORD 5TH, UP) on a SAMPLE track with a LAYER; each place measured at each note */
+#include <math.h>
+static const dvoice_t *newest(const dvoice_t *v)    /* the newest of a track's NDV voices (main or layer) */
+{
+    const dvoice_t *b = 0;
+    uint32_t i;
+    for (i = 0; i < NDV; i++)
+        if (v[i].active && (!b || v[i].age > b->age))
+            b = &v[i];
+    return b;
+}
+static double g_hz(int32_t cut)                      /* filter.c flt_coef's g at cut -> its frequency */
+{
+    int32_t i = clamp(cut, 0, 127 << 8) >> 8;
+    double g = SVF_G24[i];
+    if (i < 127)
+        g += ((double)SVF_G24[i + 1] - g) * (cut & 255) / 256.0;
+    return atan(g / 16777216.0) * FS / M_PI;
+}
+static int near(double r, double want, double tol) { return fabs(r / want - 1.0) < tol; }
+typedef struct { double inc, lay, rs, cut; uint32_t k; } dest_at_t;
+/* DEST d (track k sounding): the first two notes' main voice rate, layer rate, RESON offset, cutoff */
+static uint32_t dest_run(uint32_t d, uint32_t k, dest_at_t *at)
+{
+    uint32_t n = 0, b;
+    steps_fresh(120, 3, 1, 0);
+    old_set_model(&trk[0], DM_SMPL);
+    old_set_model(&trk[3], DM_SMPL);
+    trk[0].p[P_LLEVEL] = 100;
+    trk[0].p[P_RMODEL] = 1;
+    trk[0].p[P_RKEY] = 0;
+    trk[0].p[P_FTYPE] = 1;
+    trk[0].p[P_FCUT] = 64;
+    arp_set(&trk[0], P_ADEST, (int16_t)d);
+    step_on(0, 0);
+    transport_req = 1;
+    for (b = 0; b < Q_BLK(1) - 4u && n < 2u; b++) {
+        rh_block();
+        if (rh_n[k] > n) {
+            const dvoice_t *v = newest(trk[k].v), *l = newest(trk[k].lv);
+            uint32_t j;
+            for (j = 0; j < 80u; j++)                   /* (RESON: a ringing line glides to it) */
+                rh_block();
+            at[n].inc = v ? (double)v->sv.s[5] : 0.0;
+            at[n].lay = l ? (double)l->sv.s[5] : 0.0;
+            at[n].rs = trk[k].rs.kq / 256.0;
+            at[n].cut = g_hz(flt_cut(&trk[k]));
+            at[n].k = k;
+            n = rh_n[k];
+        }
+    }
+    return n;
+}
+static void test_steps_dest(void)
+{
+    dest_at_t at[2];
+    double fifth = pow(2.0, 7.0 / 12.0);
+    uint32_t n, i;
+    memset(at, 0, sizeof at);
+    n = dest_run(ADST_PITCH, 0, at);
+    check("DEST PITCH: the fifth on the track's voice and its layer (x 2^(7/12)); RESON and FILTER where they were",
+          n == 2u && at[0].inc > 0.0 && near(at[1].inc / at[0].inc, fifth, 0.002) && near(at[1].lay / at[0].lay, fifth, 0.002) &&
+          at[1].rs == 0.0 && at[1].cut == at[0].cut);
+    n = dest_run(ADST_LTUN, 0, at);
+    check("DEST L.TUN: the voice stays on the root, the layer a fifth up (x 2^(7/12))", n == 2u && at[0].lay > 0.0 &&
+          at[1].inc == at[0].inc && near(at[1].lay / at[0].lay, fifth, 0.002) && trk[0].adst == ADST_LTUN);
+    n = dest_run(ADST_RTUN, 0, at);
+    check("DEST R.TUN: RESON a fifth up (7 semitones whole, KEYF 0), the voice on the root", n == 2u &&
+          at[0].rs == 0.0 && near(pow(2.0, at[1].rs / 12.0), fifth, 1e-9) && at[1].inc == at[0].inc);
+    n = dest_run(ADST_FCUT, 0, at);
+    check("DEST F.CUT: the cutoff a fifth up (x 2^(7/12) in Hz, within 0.1 %), the voice on the root", n == 2u &&
+          near(at[1].cut / at[0].cut, fifth, 0.001) && at[1].inc == at[0].inc);
+    printf("      F.CUT: %.1f Hz -> %.1f Hz (x %.4f, a fifth x %.4f)\n", at[0].cut, at[1].cut, at[1].cut / at[0].cut, fifth);
+    n = dest_run(ADST_T1 + 3u, 3, at);
+    check("DEST T4: the notes on track 4's voice (x 2^(7/12)), track 1 silent", n == 2u && rh_n[0] == 0u &&
+          near(at[1].inc / at[0].inc, fifth, 0.002) && trk[3].nt == 7);
+    steps_fresh(120, 3, 1, 0);                        /* DEST T4, track 1 muted: nothing; track 4 muted: nothing */
+    arp_set(&trk[0], P_ADEST, ADST_T1 + 3u);
+    step_on(0, 0);
+    trk[0].p[P_MUTE] = 1;
+    transport_req = 1;
+    rh_run(Q_BLK(1));
+    n = rh_n[3];
+    steps_fresh(120, 3, 1, 0);
+    arp_set(&trk[0], P_ADEST, ADST_T1 + 3u);
+    step_on(0, 0);
+    trk[3].p[P_MUTE] = 1;
+    transport_req = 1;
+    rh_run(Q_BLK(1));
+    check("DEST T4: track 1's MUTE gates its arpeggio, track 4's MUTE silences it", n == 0u && rh_n[3] == 0u &&
+          rh_n[0] == 0u);
+    steps_fresh(120, 3, 1, 0);                        /* T4's own steps play on beside the arp's notes */
+    arp_set(&trk[0], P_ADEST, ADST_T1 + 3u);
+    step_on(0, 0);
+    trk[3].p[P_SDIV] = 3;                             /* (1/32: its step 4 between the arp's 1/16s) */
+    trk[3].step[3].on = 1;
+    trk[3].step[3].nt = 12;
+    transport_req = 1;
+    rh_run(Q_BLK(1) - 4u);
+    for (i = 0, n = 0; i < rh_n[3]; i++)
+        n += rh_nt[3][i] == 12;
+    check("DEST T4: track 4's own step plays too (its note), the arp's four around it", n == 1u && rh_n[3] == 5u);
+    arp_set(&trk[0], P_ADEST, ADST_T1);
+    check("DEST: its own track's entry plays as PITCH", arp_dest(&trk[0]) == ADST_PITCH);
+    arp_set(&trk[0], P_ADEST, ADST_FCUT);
+    trk[0].adst = ADST_FCUT;
+    trk[0].anote = 7;
+    arp_set(&trk[0], P_AMODE, 0);
+    rh_run(2);
+    check("DEST F.CUT, MODE OFF: the offset gone", !trk[0].adst && !trk[0].anote);
+}
+
 #ifndef __SANITIZE_ADDRESS__
 /* the STEPS arps' cost at their heaviest: every track SRC STEPS, DOM7 over OCT 4, UP-DN at 1/32 and 240 BPM, every
  * 1/16 step on (each a new arpeggio): sarp_block timed alone (as test_cost), its note blocks' median */
@@ -773,6 +887,7 @@ int main(void)
     test_steps_tie_prob();
     test_steps_chord();
     test_steps_acc_rec();
+    test_steps_dest();
 #ifndef __SANITIZE_ADDRESS__                          /* (timed: not under ASan) */
     test_cost();
     test_steps_cost();
