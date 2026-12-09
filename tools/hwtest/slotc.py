@@ -73,12 +73,14 @@ class ScratchSlot:
         self.entries = None
         self.others_before = None
         self.prepared = False
+        self.before = None           # the slot (0..3) that was loaded before this run touched the unit; None: nothing loaded
 
     def prepare(self, load=True):
         u, n = self.u, self.name
         if u.stop_if_playing().seq:                 # stops only playback this run started
             raise ScratchError(f"{u.name}: playing, and not started by this run; not touching it")
         st = u.state()
+        self.before = st["slot"] if st["slot"] in (0, 1, 2, 3) else None
         if st["noflash"]:
             raise ScratchError(f"{u.name}: no flash this boot (NOFLASH): backup and restore are refused")
         if st["restoring"]:
@@ -111,19 +113,37 @@ class ScratchSlot:
         self.prepared = True
         if load:
             self.load()
-        return {"slot": n, "backup": str(self.folder) if self.saved else None, "empty": self.saved is None,
+        return {"slot": n, "was_loaded": SLOTS[self.before] if self.before is not None else None,
+                "backup": str(self.folder) if self.saved else None, "empty": self.saved is None,
                 "sha256": digest, "crc": [e.crc for e in self.entries],
                 "sizes": [len(p) for p in self.saved] if self.saved else None,
                 "others_before": {k: [list(t) for t in v] for k, v in self.others_before.items()}}
 
     def load(self):
-        """cue the scratch slot (stopped: at once). An empty slot is refused by the unit; say so."""
+        """load the scratch slot (stopped: at once). Another slot loaded (the owner's C): the editor's CUE, which files the
+        outgoing slot's live state in RAM only. NOTHING loaded (state slot 127): CUE is refused (SAVE TO A SLOT FIRST), so the
+        panel's PROJECT > LOAD is used; that replaces the unit's unsaved working project, so it needs --discard-scratch-edits.
+        An empty slot is refused by the unit; say so."""
         u, n = self.u, self.name
         st = u.state()
         if st["slot"] == self.slot:
             return st
         if st["playing"]:
             raise ScratchError(f"{u.name}: playing; refusing to cue")
+        if st["slot"] not in (0, 1, 2, 3):
+            if self.saved is None:
+                raise ScratchError(f"{u.name}: slot {n} is empty; copy a project into it: run.py seed-c --scratch-slot {n} --from X")
+            if not self.discard:
+                raise ScratchError(f"{u.name}: no project is loaded; loading slot {n} replaces its unsaved working project "
+                                   f"(--discard-scratch-edits to allow it)")
+            self.log(f"{u.name}: no project loaded; loading scratch slot {n} from the panel (PROJECT > LOAD)")
+            try:
+                st = u.load_slot_panel(self.slot, discard=True)
+            except RuntimeError as e:
+                raise ScratchError(str(e)) from e
+            if st["slot"] != self.slot:
+                raise ScratchError(f"{u.name}: panel LOAD {n} left slot {st['slot']} loaded")
+            return st
         try:
             r = u.ed(*edproto.req_cue(0, self.slot))
         except U.EdError as e:
@@ -134,6 +154,30 @@ class ScratchSlot:
         if st["slot"] != self.slot:
             raise ScratchError(f"{u.name}: CUE {n} left slot {st['slot']} loaded")
         return st
+
+    def give_back_loaded(self):
+        """after the scratch slot is restored: load again what was loaded before (CUE, never a write). Nothing loaded before
+        cannot be undone from the protocol: the scratch slot stays loaded. Returns the log record."""
+        u, n = self.u, self.name
+        if self.before is None:
+            return {"loaded_after": n, "loaded_before": None, "note": "nothing was loaded before; scratch slot left loaded"}
+        if self.before == self.slot:
+            return {"loaded_after": n, "loaded_before": n}
+        b = SLOTS[self.before]
+        try:
+            u.stop_if_playing()
+            if u.state()["slot"] == self.before:
+                return {"loaded_after": b, "loaded_before": b}
+            if not u.backup_list()[edproto.objs_of_slot(self.before)[0]].present:
+                return {"loaded_after": n, "loaded_before": b, "note": f"slot {b} is empty now; scratch slot left loaded"}
+            st = edproto.parse_cue(u.ed(*edproto.req_cue(0, self.before)).body)["state"]
+            if st["slot"] != self.before:
+                return {"loaded_after": SLOTS[st["slot"]] if st["slot"] in (0, 1, 2, 3) else None, "loaded_before": b,
+                        "note": f"CUE {b} left slot {st['slot']} loaded"}
+            return {"loaded_after": b, "loaded_before": b, "restored_loaded": True}
+        except Exception as e:
+            return {"loaded_after": n, "loaded_before": b, "note": f"could not load {b} again ({type(e).__name__}: {e}); "
+                                                                    f"scratch slot left loaded"}
 
     def others_check(self):
         """(unchanged, {slot: (before, after)} of the ones that differ): the other three slots, read now"""
@@ -164,6 +208,9 @@ class ScratchSlot:
                     ok = all((a.present, a.size, a.crc) == (b.present, b.size, b.crc) for a, b in zip(self.entries, after))
                     rec = {"action": "restored", "verified": ok, "dirty_before": dirty, "flash_same_before": same,
                            "crc_before": [e.crc for e in self.entries], "crc_after": [e.crc for e in after]}
+            rec.update(self.give_back_loaded())
+            if rec.get("note"):
+                self.log(f"{u.name}: {rec['note']}")
             unchanged, diff = self.others_check()
             rec["others_unchanged"] = unchanged
             if not unchanged:
@@ -183,7 +230,7 @@ def seed(unit, src_slot, log=print, dest_slot=None):
     if dest_slot is None:
         raise ScratchError("no scratch slot given (--scratch-slot)")
     if dest_slot == src_slot:
-        raise ScratchError("the source and the scratch slot are the same")
+        raise ScratchError("the source and the scratch slot are the same; --from takes any other slot")
     if unit.stop_if_playing().seq:
         raise ScratchError(f"{unit.name}: playing, and not started by this run; not touching it")
     lst = unit.backup_list()

@@ -268,6 +268,57 @@ class Unit(fm1_remote.Remote):
                 self.own.started_play(self.role)
         return super().tap(key, hold=hold, **kw)
 
+    def load_slot_panel(self, slot, discard=False, tries=2):
+        """LOAD a project slot from the panel, for a unit with NO project loaded (state slot 127), where the editor's CUE is
+        refused ("SAVE TO A SLOT FIRST") and G_SLOT / G_LOAD are read-only to the editor. The SAVE key opens the PROJECT page
+        (SLOT K1, NAME K2, LOAD K3, SAVE K4): K1 to the slot, then one K3 detent arms and a second within ~1.5 s loads. K4 (the
+        page's own write) is never turned. A DISCARD EDITS? question is answered YES only with discard=True.
+        The state read back is the verdict: returns it, or raises RuntimeError."""
+        letter = "ABCD"[slot]
+
+        def slot_value():
+            s = self.settle(timeout=2)
+            i = s.find("SLOT")
+            return next((r["value"].strip()[:1] for r in s.rows if r["i"] == i), "") if i is not None else ""
+
+        if self.stop_if_playing().seq:
+            raise RuntimeError(f"{self.name}: playing; refusing to load")
+        for _ in range(tries):
+            self.home()
+            self.tap("SAVE", expect_change=False)
+            time.sleep(0.4)
+            s = self.settle(timeout=2)
+            if s.find("SLOT") is None or s.find("LOAD") is None:
+                continue
+            cur = slot_value()
+            for _ in range(4):                                           # one detent at a time round A B C D
+                if cur == letter:
+                    break
+                self.turn("K1", 1)
+                time.sleep(0.2)
+                cur = slot_value()
+            if cur != letter:
+                continue
+            self.turn("K3", 1)                                           # arms
+            time.sleep(0.3)
+            self.turn("K3", 1)                                           # acts
+            end, asked = time.time() + 4.0, False
+            while time.time() < end:
+                time.sleep(0.25)
+                st = self.state()
+                if st["slot"] == slot:
+                    self.home()
+                    return st
+                if not asked and re.search(r"discard", self.screen().text, re.I):
+                    asked = True
+                    if not discard:
+                        self.tap("OCT-", expect_change=False)             # NO
+                        self.home()
+                        raise RuntimeError(f"{self.name}: LOAD asks DISCARD EDITS? and discarding was not allowed")
+                    self.tap("OK", expect_change=False)                  # YES
+        self.home()
+        raise RuntimeError(f"{self.name}: could not load slot {letter} from the panel (PROJECT page, SLOT, LOAD)")
+
     def stop_if_playing(self, force=False):
         """stop playback this run started; the screen after. Playback it did not start is left running (the caller sees
         s.seq): the owner's. force=True is the `stop` command, where the user asked for exactly that."""

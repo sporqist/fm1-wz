@@ -625,6 +625,8 @@ class FakeEditorUnit:
         self.ident, self.cue_refused = {"mac": A_MAC}, False
         self.stopped = 0
         self.also_change = None                             # slot index a restore also (wrongly) changes
+        self.panel_loads, self.cues = [], []                # slots loaded from the panel / by CUE, in order
+        self.panel_fails = False
 
     @property
     def parts(self):                                        # the old tests' view: slot C
@@ -658,8 +660,19 @@ class FakeEditorUnit:
     def ed(self, cmd, args=b"", **kw):
         if self.cue_refused:
             raise U.EdError(cmd, 2, 4, "SLOT EMPTY")
+        if self.loaded not in (0, 1, 2, 3):                 # the firmware: cue_slot with nothing loaded
+            raise U.EdError(cmd, 2, 3, "SAVE TO A SLOT FIRST")
         self.loaded = args[1]
+        self.cues.append(args[1])
         return type("R", (), {"body": bytes([0, 2]) + state_block(slot=self.loaded)})
+
+    def load_slot_panel(self, slot, discard=False):
+        if self.panel_fails:
+            raise RuntimeError("could not load from the panel")
+        self.panel_loads.append((slot, discard))
+        self.loaded = slot
+        self.dirty &= ~(1 << slot)
+        return self.state()
 
     def restore_project(self, slot, parts):
         self.restored.append((slot, list(parts)))
@@ -757,6 +770,82 @@ class SlotCGuard(unittest.TestCase):
             self.assertIn("seed-c", str(e.exception))
             self.assertEqual(sc.finish()["action"], "none: C was empty")
             self.assertEqual(u.restored, [])
+
+    def test_nothing_loaded_is_loaded_from_the_panel_not_by_cue(self):
+        """measured 2026-12-09: unit B had no project (state slot 127); CUE was refused with SAVE TO A SLOT FIRST"""
+        u = FakeEditorUnit(loaded=127)
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.ScratchSlot(u, d, lambda m: None, discard_edits=True, slot=0)
+            r = sc.prepare()
+            self.assertEqual((u.loaded, u.panel_loads, u.cues), (0, [(0, True)], []))
+            self.assertIsNone(r["was_loaded"])
+            f = sc.finish()
+        self.assertEqual(f["action"], "unchanged")
+        self.assertEqual((f["loaded_before"], f["loaded_after"]), (None, "A"))     # cannot unload: left, and logged
+        self.assertIn("left loaded", f["note"])
+        self.assertTrue(f["others_unchanged"])
+        self.assertEqual(u.restored, [])
+
+    def test_nothing_loaded_needs_discard_and_a_present_slot(self):
+        u = FakeEditorUnit(loaded=127)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(slotc.ScratchError) as e:
+                slotc.ScratchSlot(u, d, lambda m: None, slot=0).prepare()          # no --discard-scratch-edits
+            self.assertIn("--discard-scratch-edits", str(e.exception))
+            u2 = FakeEditorUnit(present=(0, 1, 1, 1), loaded=127)
+            with self.assertRaises(slotc.ScratchError) as e:
+                slotc.ScratchSlot(u2, d, lambda m: None, discard_edits=True, slot=0).prepare()
+            self.assertIn("seed-c", str(e.exception))
+            u3 = FakeEditorUnit(loaded=127)
+            u3.panel_fails = True
+            with self.assertRaises(slotc.ScratchError):
+                slotc.ScratchSlot(u3, d, lambda m: None, discard_edits=True, slot=0).prepare()
+        for x in (u, u2, u3):
+            self.assertEqual(x.restored, [])
+
+    def test_owners_c_is_cued_away_from_and_loaded_again_and_never_written(self):
+        u = FakeEditorUnit(loaded=2)
+        c_before = list(u.slots[2])
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.ScratchSlot(u, d, lambda m: None, discard_edits=True, slot=0)
+            r = sc.prepare()
+            self.assertEqual((u.loaded, u.cues, r["was_loaded"]), (0, [0], "C"))
+            u.slots[0][0] = b"EDITED" + bytes(3)                                   # the test edits the scratch slot
+            u.dirty |= 1
+            f = sc.finish()
+        self.assertEqual((f["action"], f["verified"]), ("restored", True))
+        self.assertEqual((u.loaded, f["loaded_after"], f["loaded_before"], f["restored_loaded"]), (2, "C", "C", True))
+        self.assertEqual(u.cues, [0, 2])
+        self.assertEqual([x[0] for x in u.restored], [0])                           # slot A only
+        self.assertEqual(u.slots[2], c_before)                                      # C never written
+        self.assertTrue(f["others_unchanged"])
+
+    def test_if_the_owners_slot_cannot_be_loaded_again_the_scratch_slot_stays_loaded_and_is_logged(self):
+        u = FakeEditorUnit(loaded=2)
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.ScratchSlot(u, d, lambda m: None, slot=0)
+            sc.prepare()
+            u.present[2] = 0
+            f = sc.finish()
+        self.assertEqual((u.loaded, f["loaded_after"], f["loaded_before"]), (0, "A", "C"))
+        self.assertIn("scratch slot left loaded", f["note"])
+        self.assertEqual(u.restored, [])
+
+    def test_seed_from_any_slot_but_the_scratch_slot(self):
+        for src in (0, 1, 3, 2):                                                    # C too, when C is not the scratch slot
+            u = FakeEditorUnit(present=(1, 1, 1, 0))
+            if src == 3:
+                continue
+            slotc.seed(u, src, lambda m: None, 3)
+            self.assertEqual([x[0] for x in u.restored], [3])
+            self.assertEqual(u.slots[3], u.slots[src])
+        u = FakeEditorUnit(present=(1, 1, 1, 0))
+        with self.assertRaises(slotc.ScratchError):
+            slotc.seed(u, 3, lambda m: None, 3)
+        p = hwtest.parser().parse_args(["seed-c", "--scratch-slot", "A", "--from", "c"])
+        self.assertEqual(p.src, "C")
+        with self.assertRaises(SystemExit):
+            hwtest.parser().parse_args(["seed-c", "--scratch-slot", "A", "--from", "E"])
 
     def test_seed_never_overwrites_and_needs_a_slot(self):
         u = FakeEditorUnit()

@@ -156,7 +156,8 @@ def parser():
         p = sub.add_parser(name)
         add_common(p)
         if name == "seed-c":
-            p.add_argument("--from", dest="src", required=True, choices=list("ABD"), help="copy this slot into an empty C")
+            p.add_argument("--from", dest="src", required=True, choices=list("ABCD"), type=str.upper,
+                           help="copy this slot (any slot but the scratch slot) into the empty scratch slot")
         if name == "overnight":
             p.add_argument("--rounds", type=int, default=1)
             p.add_argument("--with-phones", action="store_true", help="add the headphone test (buds connected, saved)")
@@ -201,7 +202,7 @@ def dry_run(args):
     elif args.cmd == "stop":
         out("stop: PLAY is pressed on any unit that runs, keys are released; no roles, no guard (stopping is silent)")
     elif args.cmd == "seed-c":
-        out(f"seed-c: copy slot {args.src}'s project into slot C on each unit whose C is empty; never overwrites")
+        out(f"seed-c: copy slot {args.src}'s project into the scratch slot on each unit where it is empty; never overwrites")
     out("hands-off gate before anything is sent that changes a unit: read-only; refused when a unit is playing, in a session, "
         "streaming to a headset or shows panel activity (--units-free: owner confirmed, overrides session and panel only)")
     out("silence guard before any PLAY, note or chord: AUDIO OUTPUT ROUTE = DIGITAL ONLY with ANALOGUE OFF, headset volume 0")
@@ -343,6 +344,9 @@ def cmd_seed(args):
         slotc.require_scratch(args, True)
     except (slotc.ScratchError, ValueError) as e:
         print(f"refused: {e}", file=sys.stderr)
+        return 2
+    if "ABCD".index(args.src) == slotc.require_scratch(args, True):
+        print(f"refused: --from {args.src} is the scratch slot; give another slot", file=sys.stderr)
         return 2
     log = harness.Log(log_dir(args) / "seed-c.jsonl", "seed-c")
     try:
