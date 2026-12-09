@@ -60,6 +60,23 @@ static struct {
     unsigned low_frames, shed, shed_events, queue_max_ms;
     unsigned early; /* polls in this window that found less than a packet queued */
 } ctl;
+/* Three contexts (HP_SWI): the tap in the audio ISR (priority 3) writes the PCM ring; the encoder, the producer, in
+ * its software interrupt (priority 1) reads the PCM ring and writes the SBC queue; the SDK's A2DP sender, the
+ * consumer, pulls packets on the main loop (a BT task; never from an interrupt) and preempts neither. One core, in
+ * order: an interrupt sees the interrupted code's stores in program order, so compiler barriers order each hand-off.
+ * Every index has one writer. PCM: pcm_write the tap, pcm_read and phase the encoder. SBC: encoded_write and
+ * frames_written the encoder; encoded_read and frames_read the consumer. A whole packet the encoder sheds at the cap
+ * moves its own pair, swi.shed_bytes / shed_frames, past it; the consumer jumps there at its next pull, and until
+ * then the encoder counts from the later of the two (head()). A pull changes two words and copies from the ring, so
+ * the encoder never runs during one: it finds swi.pulling set, returns, and the pull pends it again when done. The
+ * rest of what both sides touch (the window counters adapt() reads and clears, capped, trace.consumed) is then
+ * never changed by both at once either. No BT-stack call from the interrupt: a run that encoded counts swi.kicks,
+ * and the main loop's service resumes the stack's run loop when it sees a new one. */
+static volatile struct {
+    unsigned shed_bytes, shed_frames, pulling, kicks, kicks_seen;
+    uint32_t at;                                  /* core_ms() of the encoder's last run */
+    uint32_t runs, ticks, main, deferred;         /* hp_swi_diag */
+} swi __attribute__((section(".pool")));
 extern void stack_run_loop_resume(void);
 unsigned headphone_audio_active(void) { return active; }
 unsigned headphone_audio_packets(void) { return packets; }
@@ -74,9 +91,29 @@ static unsigned sbc_bytes(unsigned bitpool)
 /* The queued frame at this byte offset. Its header's third byte is its bitpool. */
 static unsigned size_at(unsigned at) { return sbc_bytes(buffers.encoded[(at + 2u) % ENCODED_BYTES]); }
 
+/* The oldest queued frame (its number; *bytes its offset): where the consumer is, or past it what the encoder shed. */
+static unsigned head(unsigned *bytes)
+{
+    unsigned f = frames_read, b = encoded_read;
+    if ((int)(swi.shed_frames - f) > 0) {
+        f = swi.shed_frames;
+        b = swi.shed_bytes;
+    }
+    *bytes = b;
+    return f;
+}
+
 static unsigned queued_ms(void)
 {
-    return rate ? (frames_written - frames_read) * frame_samples * 1000u / rate : 0;
+    unsigned b;
+    return rate ? (frames_written - head(&b)) * frame_samples * 1000u / rate : 0;
+}
+
+static unsigned room(void)
+{
+    unsigned b;
+    (void)head(&b);
+    return ENCODED_BYTES - (encoded_write - b);
 }
 
 #if WZ_WIFI_SESSION
@@ -118,12 +155,13 @@ unsigned hp_audio_stuck(void)
 void hp_audio_stats(unsigned v[HP_COUNT])
 {
     unsigned count = trace.produced - trace.consumed;
-    unsigned read = pcm_read, write = pcm_write;
+    unsigned read = pcm_read, write = pcm_write, at;
     uint32_t now = core_ms();
+    (void)head(&at);
     v[HP_HZ] = active ? rate : 0;
     v[HP_BYTES] = active ? frame_bytes : 0;
     v[HP_PCM] = write - read;
-    v[HP_SBC] = encoded_write - encoded_read;
+    v[HP_SBC] = encoded_write - at;
     v[HP_PCM_MAX] = trace.pcm_max;
     v[HP_SBC_MAX] = trace.encoded_max;
     v[HP_DROP] = pcm_dropped;
@@ -150,6 +188,14 @@ void hp_audio_stats(unsigned v[HP_COUNT])
     v[HP_QUEUE_MS] = queued_ms();
     v[HP_QUEUE_MAX_MS] = ctl.queue_max_ms;
 }
+
+void hp_swi_diag(uint32_t w[HP_SWI_N])
+{
+    w[0] = swi.runs;
+    w[1] = swi.ticks / 24u;
+    w[2] = swi.main;
+    w[3] = swi.deferred;
+}
 #endif
 
 int a2dp_sbc_encoder_init(void *setup)
@@ -170,6 +216,7 @@ int a2dp_sbc_encoder_init(void *setup)
 #endif
     pcm_read = pcm_write = phase = encoded_read = encoded_write = packets = 0;
     frames_written = frames_read = group = group_base = 0;
+    swi.shed_bytes = swi.shed_frames = swi.pulling = swi.runs = swi.ticks = swi.main = swi.deferred = 0;
     ctl = (__typeof__(ctl)){0};
     pcm_dropped = encoded_stalled = drop_events = 0;
     wake.at = wake.pulled = wake.written = 0;
@@ -264,6 +311,10 @@ void headphone_audio_tap(const int32_t *stereo, unsigned frames)
     }
     __asm__ volatile("" ::: "memory");
     pcm_write = write + frames;
+#if HP_SWI
+    if (write + frames - pcm_read >= frame_samples)
+        fm1_swi_pend(); /* an SBC frame's worth: the encoder runs once this ISR returns */
+#endif
 }
 
 /* Resample on the main loop, outside the audio IRQ and the SDK task stacks.
@@ -337,8 +388,8 @@ static void adapt(void)
     } else if (ms > QUEUE_STALL_MS) {
         /* Stalled this long: make the free bytes last until the time cap. */
         unsigned frames = (QUEUE_CAP_MS - (ms < QUEUE_CAP_MS ? ms : QUEUE_CAP_MS)) * rate / 1000u / frame_samples;
-        unsigned room = ENCODED_BYTES - (encoded_write - encoded_read);
-        while (frames && bitpool > ctl.floor && sbc_bytes(bitpool) * frames > room)
+        unsigned free = room();
+        while (frames && bitpool > ctl.floor && sbc_bytes(bitpool) * frames > free)
             --bitpool;
         ctl.calm = 0;
     } else if (ms > QUEUE_HIGH_MS) {
@@ -360,11 +411,13 @@ static void adapt(void)
  * next pull still carries one packet of frames that share one size. */
 static void shed_packet(void)
 {
-    unsigned n = group ? group : DEFAULT_PACKET;
-    if (frames_written - frames_read < n)
+    unsigned at, n = group ? group : DEFAULT_PACKET, f = head(&at);
+    if (frames_written - f < n)
         return;
-    for (unsigned i = 0; i < n; ++i, ++frames_read)
-        encoded_read += size_at(encoded_read);
+    for (unsigned i = 0; i < n; ++i)
+        at += size_at(at);
+    swi.shed_bytes = at; /* (the consumer reads the pair only in a pull, when this cannot run) */
+    swi.shed_frames = f + n;
     ctl.shed += n * frame_samples;
     ++ctl.shed_events;
 #if WZ_WIFI_SESSION
@@ -392,7 +445,7 @@ static int encode_one(unsigned write)
         adapt();
     }
     unsigned bytes = sbc_bytes((unsigned)format.bitpool);
-    unsigned no_room = ENCODED_BYTES - (encoded_write - encoded_read) < bytes;
+    unsigned no_room = room() < bytes;
     if (no_room || queued_ms() >= QUEUE_CAP_MS) {
         ctl.capped = 1;
         /* Out of bytes, the PCM ring holds the rest of its 46 ms first,
@@ -401,7 +454,7 @@ static int encode_one(unsigned write)
             return 0;
         ++encoded_stalled; /* At its cap: the receiver or the radio fell this far behind. */
         shed_packet();
-        if (ENCODED_BYTES - (encoded_write - encoded_read) < bytes)
+        if (room() < bytes)
             return 0;
     }
     unsigned encoded_at = encoded_write;
@@ -420,6 +473,7 @@ static int encode_one(unsigned write)
     if (dst == frame)
         for (unsigned i = 0; i < bytes; i++)
             buffers.encoded[(offset + i) % ENCODED_BYTES] = frame[i];
+    __asm__ volatile("" ::: "memory"); /* the frame's bytes before the indices that publish it */
     encoded_write = encoded_at + bytes;
     ++frames_written;
     if ((unsigned)format.bitpool < ctl.max) ++ctl.low_frames;
@@ -427,20 +481,17 @@ static int encode_one(unsigned write)
     if (ms > ctl.queue_max_ms) ctl.queue_max_ms = ms;
 #if WZ_WIFI_SESSION
     trace.stamp[trace.produced++ % 32] = stamp;
-    if (encoded_write - encoded_read > trace.encoded_max)
-        trace.encoded_max = encoded_write - encoded_read;
+    if (ENCODED_BYTES - room() > trace.encoded_max)
+        trace.encoded_max = ENCODED_BYTES - room();
 #endif
     return 1;
 }
 
-void headphone_audio_service(void)
+/* One encoder run over what the PCM ring holds now (a snapshot: a busy DAC cannot keep it going), at most limit
+ * frames. trace.gap is the longest time between two runs: the encoder service gap. */
+static unsigned encode_run(unsigned limit)
 {
-    if (!active)
-        return;
-    /* Catch up before another long foreground slice. Snapshot the producer
-     * once so a busy DAC cannot keep the radio waiting indefinitely. */
-    unsigned write = pcm_write;
-    unsigned produced = 0, limit = write - pcm_read > PCM_FRAMES / 2 ? ~0u : ENCODE_BATCH;
+    unsigned write = pcm_write, produced = 0;
 #if WZ_WIFI_SESSION
     uint32_t now = core_ms(), start = HP_TEST_TICKS();
     if (now - trace.service > trace.gap) trace.gap = now - trace.service;
@@ -452,8 +503,57 @@ void headphone_audio_service(void)
     uint32_t ticks = HP_TEST_TICKS() - start;
     if (produced && ticks > trace.ticks) trace.ticks = ticks;
 #endif
-    if (produced)
+    if (produced) ++swi.kicks;
+    return produced;
+}
+
+#if HP_SWI
+extern volatile uint32_t core_audio_isr_ticks; /* audio.c: the audio ISR's ticks since power-on */
+/* The software interrupt: everything the ring holds, in one run. It cannot yield to the main loop, so a limit would
+ * only end the run early. The time kept leaves out the audio ISR's renders inside it. */
+void headphone_audio_swi(void)
+{
+    if (!active)
+        return;
+    if (swi.pulling) {
+        ++swi.deferred; /* the pull pends this again when done */
+        return;
+    }
+    swi.at = core_ms();
+    uint32_t t0 = HP_TEST_TICKS(), isr0 = core_audio_isr_ticks;
+    if (encode_run(~0u)) {
+        uint32_t t = HP_TEST_TICKS() - t0 - (core_audio_isr_ticks - isr0);
+        ++swi.runs;
+        if (t > swi.ticks) swi.ticks = t;
+    }
+}
+
+void headphone_audio_tick(void)
+{
+    if (active && pcm_write - pcm_read >= frame_samples && core_ms() - swi.at >= 2u)
+        fm1_swi_pend();
+}
+#endif
+
+void headphone_audio_service(void)
+{
+    if (!active)
+        return;
+#if HP_SWI
+    /* The main loop only pends the interrupt, which runs at once. PCM still waiting with no run for 5 ms: the
+     * interrupt was held off (interrupts off, a pull, the renders); counted. */
+    if (pcm_write - pcm_read >= frame_samples) {
+        if (core_ms() - swi.at >= 5u) ++swi.main;
+        fm1_swi_pend();
+    }
+#else
+    /* Catch up before another long foreground slice. */
+    encode_run(pcm_write - pcm_read > PCM_FRAMES / 2 ? ~0u : ENCODE_BATCH);
+#endif
+    if (swi.kicks != swi.kicks_seen) {
+        swi.kicks_seen = swi.kicks;
         stack_run_loop_resume();
+    }
 }
 
 void headphone_audio_retry_wake(uint32_t now)
@@ -472,13 +572,8 @@ void headphone_audio_retry_wake(uint32_t now)
     }
 }
 
-int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_size)
+static int take_packet(uint8_t *packet, uint16_t capacity, int *frame_size)
 {
-    if (!frame_size)
-        return 0;
-    *frame_size = active ? (int)frame_bytes : 0;
-    if (!active || !packet)
-        return 0;
     /* The AC79 packetizer computes its RTP timestamp as sequence number
      * times this packet's frame count times 128 (a2dp_source.c
      * __source_send_media_packet). Every packet of a session therefore
@@ -533,4 +628,26 @@ int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_siz
 #endif
     packets++;
     return (int)taken;
+}
+
+int a2dp_sbc_encoder_get_data(uint8_t *packet, uint16_t capacity, int *frame_size)
+{
+    if (!frame_size)
+        return 0;
+    *frame_size = active ? (int)frame_bytes : 0;
+    if (!active || !packet)
+        return 0;
+    swi.pulling = 1; /* (volatile: no load below moves above it) */
+    __asm__ volatile("" ::: "memory");
+    if ((int)(swi.shed_frames - frames_read) > 0) { /* past what the encoder shed */
+        encoded_read = swi.shed_bytes;
+        frames_read = swi.shed_frames;
+    }
+    int n = take_packet(packet, capacity, frame_size);
+    __asm__ volatile("" ::: "memory");
+    swi.pulling = 0;
+#if HP_SWI
+    fm1_swi_pend(); /* room for the encoder, or a run this pull put off */
+#endif
+    return n;
 }

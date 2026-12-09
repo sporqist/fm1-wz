@@ -271,6 +271,9 @@ void fm1_timer5_irq(void)
 {
     mout_tick(fm1_ticks(), felucca_dbg.in_audio);
     fm1_timer5_irq_main();
+#if FELUCCA_HEADPHONE_AUDIO && HP_SWI
+    headphone_audio_tick();                         /* the headphone encoder's fallback pend (headphone_audio.c) */
+#endif
 #if USB8_OK
     if (usb10) {
         uint32_t t0 = fm1_ticks();
