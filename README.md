@@ -59,6 +59,19 @@ firmware ([below](#back-to-the-official-firmware)).
   drum. KEYS notes send no MIDI out, and an ACID note (or a tied chain) longer than 5.5 s
   is cut (a safety limit). A loaded project keeps ACID on its first two ACID tracks; the others come back as their
   power-on kit drum.
+- **Arpeggiator.** With KEYS on, ARP opens the selected track's arpeggiator (ARP 1/2: MODE RATE OCT GATE, ARP 2/2:
+  LATCH ACCNT SLIDE). MODE (OFF, UP, DOWN, UP-DN, PLAYD as pressed, RND) turns it on: the held keys are its chord
+  (up to 8 notes), played one note at a time at RATE (1/4, 1/8, 8T, 1/16, 16T, 1/32) over OCT octaves (1-4). It works
+  on any track: an ACID track plays the notes as its bass line, a drum or SAMPLE track plays them transposed, as its
+  KEYS notes. Playing, the notes fall where a step of a track at that division (and SWING) falls, on an external clock
+  too; stopped, the arp runs from the first key at the tempo. LATCH ON keeps the chord after the keys are let go; a
+  chord pressed with no key held replaces it. ACCNT (OFF, 1ST of each pass, every 2ND / 3RD / 4TH note, RND) plays
+  accented notes at 127 and the others at 96: ACID's accent, the velocity elsewhere. GATE (TRK: the track's own; 10 to
+  100 % of an arp step) sets an ACID note's length and a SAMPLE's sustain (SAMPLE with SUS); drums just retrigger.
+  SLIDE (OFF, every 2ND / 3RD / 4TH note, ALL, RND) glides an ACID note into the next; drum and SAMPLE tracks show no
+  GATE or SLIDE knob where they have none. Armed and playing, each arp note is recorded into the nearest step as a
+  KEYS note is (one note a step). The settings are saved per track with the project (projects from before load with
+  ARP OFF). One chord plays at a time, on the track it was pressed on; the arp is off in a shared session.
 - **MOTION.** Knob turns recorded per step while a track plays, and played back with the pattern: up to 1024 events
   per project (shared by the 8 tracks).
 - **SONG and names.** Chain up to 16 rows of projects with repeats; name projects on the device.
@@ -120,7 +133,7 @@ firmware ([below](#back-to-the-official-firmware)).
 | **EDIT** | the selected track's sound: its model and knobs (on HOME, EDIT, FX and LFO the selected track's key is lit; a white key F3..F4 selects its track) |
 | **SEQ** | the steps on the white keys (a short tap: on / off, on the release; hold a step 0.3 s: an off step turns on at once, an on step stays as it is; while held KNOB 1 / 2 / 3 / 4: PROB / RATCH / ACCENT (right on, left off) / NUDGE, on STEP, PATTERN, MOTION, SONG and TRACKS alike (the page's own knobs rest while a step is held); hold OCT+ and tap a step: its accent; OCT+ alone / OCT-: the bank), then PATTERN, MOTION and SONG (each tap on its release); held: the TOOLS screen ([step tools](#step-tools): copy and paste steps, pages, selections, DUPLICATE, CLEAR) |
 | **FX** | FILTER, FX (the sends), INSERT (and SRR), SLICER and RESON; hold it for PERFORM |
-| **ARP** | Grids |
+| **ARP** | Grids; with KEYS on, the selected track's arpeggiator (ARP 1/2: MODE RATE OCT GATE, ARP 2/2: LATCH ACCNT SLIDE; see Arpeggiator under [What it does](#what-it-does)) |
 | **LFO** | the track's two LFOs, side by side on every page (LFO 1 on KNOB 1-2, LFO 2 on KNOB 3-4), then DEST: 4 slots, each a source (LFO 1 / LFO 2), a destination knob (the engine's knobs, LVL, PAN, the RESON and FILTER knobs, SRR, DST, the CHO / DLY / REV sends, the INSERT's MIX and its A B C) and its own depth |
 | **REC** | on TRACKS: arms / disarms the selected track for recording (`T3 REC ARMED` / `T3 REC OFF`; during REC ALL: REC ALL ends, the selected track armed). On every other screen: REC ALL on / off (every track armed, each white key records its own track; off: the arm state from before back). It never starts play: PLAY does. On STEP with KEYS on and stopped: step record. Held on a SEQ page: CLEAR TRACK; on SONG: DELETE ROW / CLEAR SONG |
 | **GLO** | a tap: global and system settings, then the delay, the reverb and the chorus; held: the MUTE screen ([mutes](#mutes); G4: [MIDI LEARN](#midi-learn)) |

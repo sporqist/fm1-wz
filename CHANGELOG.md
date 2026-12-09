@@ -5,6 +5,14 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **Arpeggiator**: with KEYS on, ARP opens the selected track's arpeggiator (with KEYS off it still opens Grids). MODE
+  (UP, DOWN, UP-DN, PLAYD, RND), RATE (1/4 to 1/32 with 8T and 16T), OCT (1 to 4), GATE (the track's own or 10 to
+  100 %), LATCH, ACCNT and SLIDE. The held keys are its chord; playing, the notes fall on the grid of a track at that
+  division, swing and external clock included; stopped, it runs at the tempo. It works on any track: ACID plays a bass
+  line with accent and slide, drums and SAMPLE play the notes transposed with accents as velocity. Armed and playing,
+  the notes are recorded into the steps. Saved per track in the project; older projects load with ARP OFF, and older
+  firmware loads the new projects without it.
+
 - **Headphones say why they do not come back**: a failed CONNECT on the HEADPHONES page switched the automatic retry
   off while the radio page still read RETRY LAST, so nothing happened until another press; the retry now keeps going
   (the radio page reads AUTO RETRY while it does). When the headset refuses the saved pairing, or the radio deleted
