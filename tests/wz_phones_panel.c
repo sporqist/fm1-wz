@@ -38,11 +38,13 @@ int main(int argc, char **argv)
     device_init(0, NULL);
     speaker_set_mode(SPEAKER_DIGITAL_ONLY);
     phones_open();
-    assert(ph.page == PH_PREP && !request);
+    assert(ph.page == PH_HOME && !request);
     phones_draw();
     uint32_t sent = host_blit_px;
     phones_draw();
     assert(sent && host_blit_px == sent);
+    press_oct(B_OCTUP);                             /* PAIR NEW */
+    assert(ph.page == PH_PREP && !request);
     press_oct(B_OCTUP);
     assert(request == HP_SCAN && ph.page == PH_FIND);
     radio.phase = HP_SEARCH;
@@ -90,12 +92,12 @@ int main(int argc, char **argv)
     assert(volume_turns == 1 && speaker_mode() == SPEAKER_DIGITAL_ONLY);
     radio.phase = HP_IDLE;
     phones_input(0);
-    turn(EN_SELECT, -1);
+    turn(EN_SELECT, 2);                              /* FORGET: BLUETOOTH and AUTOSTART follow it */
     press_oct(B_OCTUP);
     assert(ph.page == PH_FORGET && !forgets);
     press_oct(B_OCTUP);
     assert(ph.page == PH_HOME && !forgets);
-    turn(EN_SELECT, -1);
+    turn(EN_SELECT, 2);                              /* FORGET: BLUETOOTH and AUTOSTART follow it */
     press_oct(B_OCTUP);
     unsigned previous = request;
     memcpy(phone_db.last, found[2].addr, 6);
@@ -105,7 +107,7 @@ int main(int argc, char **argv)
     press_oct(B_OCTUP);
     assert(ph.page == PH_HOME && request == previous && !forgets);
     memcpy(phone_db.last, found[1].addr, 6);
-    turn(EN_SELECT, -1);
+    turn(EN_SELECT, 2);                              /* FORGET: BLUETOOTH and AUTOSTART follow it */
     press_oct(B_OCTUP);
     turn(EN_SELECT, 1);
     press_oct(B_OCTUP);

@@ -221,10 +221,10 @@ static void wz_back(void)
  * SHARING is the old SESSION row (the share state, stop sharing but stay linked, open it again), PEER VIEW is the
  * old LAYOUT row's OCT+, and LAYOUT and RECOVERY are the same rows. New entries go after the old ones. */
 enum { WA_HOST, WA_JOIN, WA_TIME, WA_RETRY, WA_VIEW, WA_EDIT, WA_LAYOUT, WA_RECOVER, WA_AUTO,
-       WA_NAME, WA_LEAVE, WA_FORGET, WA_ADVANCED, WA_SHARE, WA_MODE, WA_PEEK };
+       WA_NAME, WA_LEAVE, WA_FORGET, WA_SHARE, WA_MODE, WA_PEEK };
 static const char *const wz_actions[] = {
     "HOST", "JOIN", "TIME SYNC", "RECONNECT", "OVERVIEW", "SESSION EDITOR", "LAYOUT",
-    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER", "WIRELESS",
+    "RECOVERY", "JOIN AT BOOT", "MY NAME", "LEAVE", "FORGET PARTNER",
     "SHARING", "MODE", "PEER VIEW"
 };
 static unsigned wz_actions_for(uint8_t *rows)
@@ -257,7 +257,6 @@ static unsigned wz_actions_for(uint8_t *rows)
     rows[n++] = WA_AUTO;
     if (active) rows[n++] = WA_LEAVE;
     else if (saved) rows[n++] = WA_FORGET;
-    rows[n++] = WA_ADVANCED;
     return n;
 }
 
@@ -396,7 +395,6 @@ static void wz_session_action(unsigned a, int s, int ok)
         break;
     case WA_FORGET: wz_go(WZ_FORGET, 0); break;
     case WA_LEAVE: wz_go(WZ_LEAVE, 0); break;
-    case WA_ADVANCED: wz_close(); bt_page_open(); break;
     }
 }
 

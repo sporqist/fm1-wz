@@ -17,12 +17,11 @@
  * power-on, from ui_input (gate 3 CALLERS), after a clean boot only. AUTOSTART and MODE (but FM-LINK) are saved with
  * the settings when the menu closes (btset); ROLE, RECONNECT, FM-LINK and the saved devices at once (bt_set.c's
  * store). Main loop only.
- * The Wi-Fi edition (WZ_WIFI_SESSION) keeps only the radio and the headphones on this page, WIRELESS (it was RADIO SETTINGS) under
- * SESSION (wz_panel.c): BLUETOOTH, AUTOSTART, HEADPHONES, BT VOL, SPEAKER, AUDIO SYNC, DELAY MS. Its session role,
- * mode, sharing, layout, peer view and recovery are SESSION's own rows (wz_panel.c). Its BLE unit scans and advertises
- * for nothing (ble.c: the session link is Wi-Fi, pairing is wz_pairing.c), so it has no RECONNECT, no saved-device
- * lines and no ADD list. BLUETOOTH there is still the radio's one switch: the headphones and the session link both
- * need it on (ble_ui_want gates wz_wifi_service), and the row's help says so. */
+ * The Wi-Fi edition (WZ_WIFI_SESSION) has no page here: MENU > HEADPHONES (wz_phones.c) carries BLUETOOTH and AUTOSTART, the
+ * headphones row, volume and routes are there and under AUDIO OUTPUT, and the session rows are SESSION's (wz_panel.c).
+ * Its BLE unit scans and advertises for nothing (ble.c: the session link is Wi-Fi, pairing is wz_pairing.c), so it has no
+ * saved-device lines and no ADD list. BLUETOOTH there is still the radio's one switch: the headphones and the session
+ * link both need it on (ble_ui_want gates wz_wifi_service). */
 #if FELUCCA_HEADPHONE_AUDIO
 #include "ble/headphone_radio.h"
 #endif
@@ -107,6 +106,7 @@ static void wz_input(uint32_t pressed);
 static void wz_draw(void);
 static void wz_personal_frame(void);
 static void wz_close(void);
+static void wz_open(unsigned which);
 static void wz_guest_enter(void);
 #endif
 static void bt_say(const char *s)
@@ -307,6 +307,21 @@ __attribute__((noinline)) static void bt_page_on(void)
     ble_ui_want(1);
     if (ble_ui_state() == BLE_ST_OFF)
         ble_user_start();
+}
+
+/* BLUETOOTH OFF: the session left, the headphones stopped, the links no longer wanted (the page's row, and the Wi-Fi
+ * edition's HEADPHONES page) */
+static void bt_page_off(void)
+{
+    if (!btp.on)
+        return;
+    ws_mode(WS_OFF);
+#if FELUCCA_HEADPHONE_AUDIO
+    bt_session_cancel_wait();
+    headphone_radio_stop();
+#endif
+    btp.on = 0;
+    ble_ui_want(0);
 }
 
 /* AUTOSTART ON: BLUETOOTH ON once, 5 s after power-on (fm1_ms: the UI has run by then), as if chosen on the page.
@@ -591,6 +606,8 @@ static void bt_page_input(uint32_t pressed)
         }
         return;
     }
+    wz_open(MI_SESSION);                            /* (no page of its own: the radio's switches are on HEADPHONES) */
+    return;
 #endif
     uint32_t ok = (pressed >> panel.btn[B_OCTUP]) & 1u, back = (pressed >> panel.btn[B_OCTDN]) & 1u;
     uint32_t rows = bt_page_rows(), st = ble_ui_state(), k, n = bt_devs_n();
@@ -739,14 +756,8 @@ static void bt_page_input(uint32_t pressed)
     case BTR_ON:                                   /* BLUETOOTH: KNOB 1 right ON, left OFF; OCT+ toggles */
         if (s > 0 || (ok && !btp.on)) {
             bt_page_on();
-        } else if ((s < 0 || ok) && btp.on) {
-            ws_mode(WS_OFF);
-#if FELUCCA_HEADPHONE_AUDIO
-            bt_session_cancel_wait();
-            headphone_radio_stop();
-#endif
-            btp.on = 0;
-            ble_ui_want(0);
+        } else if (s < 0 || ok) {
+            bt_page_off();
         }
         break;
     case BTR_AUTO:                                  /* AUTOSTART: KNOB 1 right ON, left OFF; OCT+ toggles. Saved
@@ -912,6 +923,8 @@ static void bt_page_draw(void)
 {
 #if WZ_WIFI_SESSION
     if (wz_route) { wz_draw(); return; }
+    wz_open(MI_SESSION);
+    return;
 #endif
     static const char *const KEYS[] = {"SEL", "", "OCT+", "OK", "OCT-", "BACK"};
     static const char *const DKEYS[] = {"K1", "FORGET", "OCT+", "USE", "OCT-", "BACK"};

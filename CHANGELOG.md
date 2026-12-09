@@ -5,6 +5,11 @@ released yet are listed under Unreleased.
 
 ## Unreleased
 
+- **No WIRELESS page, fewer duplicate rows**: SESSION → WIRELESS is gone. Its BLUETOOTH and AUTOSTART rows are the last
+  two rows of MENU → HEADPHONES (the page now always opens on its main list); the headphone, volume, route and sync
+  rows already exist under HEADPHONES and AUDIO OUTPUT. The settings and their stored bits are unchanged.
+- **Smaller memory use**: the Bluetooth ADD-list array and the BLE-MIDI / SMC-Mixer receive path are compiled out of the
+  headphone build, where nothing can reach them.
 - **Headphones say why they do not come back**: a failed CONNECT on the HEADPHONES page switched the automatic retry
   off while the radio page still read RETRY LAST, so nothing happened until another press; the retry now keeps going
   (the radio page reads AUTO RETRY while it does). When the headset refuses the saved pairing, or the radio deleted
