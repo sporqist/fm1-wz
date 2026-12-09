@@ -44,6 +44,11 @@ released yet are listed under Unreleased.
   as soon as it is listed, and the retry after it waits 2 s. A remembered headset that connects by itself while the
   retry waits is taken as the start of the stream instead of being disconnected. The diagnostics readout shows what
   the radio held for the headset at that answer, and where the longest Bluetooth run spent its time.
+- **No 5-minute wait for the radio to let go of the headset**: after a reboot the radio held a connection to the buds
+  half-closed for minutes (about 5 on one unit), and every attempt was answered "connection already exists".
+  It finishes closing a connection only when something else wakes it. A connection still closing after 1 s now gets
+  that wake-up once a second, and after 3 s the radio's own lost-connection timeout, so the next attempt can connect.
+  The diagnostics readout counts both, and shows why the radio was closing and what it was still waiting for.
 
 - **Pairing no longer fails with TIMED OUT**: right after the two units exchanged their keys, the pairing could give up
   within a second (seen on two units, in both directions), and a host could drop out of the JOIN list. Times measured

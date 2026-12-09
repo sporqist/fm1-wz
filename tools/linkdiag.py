@@ -140,17 +140,34 @@ def hp_code(v):
     return f"{HCI_EVENT.get(ev, hex(ev))} {st:#04x} {HCI_STATUS.get(st, '')}".rstrip()
 
 
-def hp_dup(v):
-    """hp_fail bits 16-31: the controller's record of the target at the last "ACL already exists" (hp-dropout)"""
-    d = v >> 16
+def hp_dup(v, key):
+    """hp_fail bits 16-31: the controller's record of the target at the last "ACL already exists" (hp-dropout);
+    hp_key bits 16-23: that record's detach reason (hp-reconnect2, 0 in older builds)"""
+    d, reason = v >> 16, (key >> 16) & 255
     if not d & 0x8000:
         return []
     if not d & 0x100:
         what = "no controller link (the duplicate is the host's)"
     else:
         what = (f"controller link, flags {d & 255:#04x}" + (" DETACHING" if d & 8 else "") +
-                f", detach step {(d >> 9) & 3}, " + ("a handle" if d & 0x800 else "no handle"))
+                f", detach step {(d >> 9) & 3}, " + ("a handle" if d & 0x800 else "no handle") +
+                (f", reason {reason:#04x} {HCI_STATUS.get(reason, '')}".rstrip() if reason else ""))
     return [("phones 0x0b link", what)]
+
+
+def hp_stall(p):
+    """hp-reconnect2: stuck detaches of the target's controller link (headphone_radio.c bound_detach)"""
+    forced, ended, v = (p["hp_fails"] >> 8) & 255, p["hp_key"] >> 24, p["hp_disc"] >> 16
+    if not (forced or ended or v):
+        return []
+    rows = [("phones stuck detach", f"{ended} ended by a re-check, {forced} forced (supervision timeout)")]
+    if v & 0x8000:
+        what = [f"reason {v & 255:#04x} {HCI_STATUS.get(v & 255, '')}".rstrip(), f"detach step {(v >> 8) & 3}"]
+        what += [t for bit, t in ((10, "supervision disarmed"), (11, "an ACL-U packet the host never freed"),
+                                  (12, "an ACL-U packet never handed over"), (13, "receive queue busy"),
+                                  (14, "transmit queues busy")) if v >> bit & 1]
+        rows.append(("phones last forced", ", ".join(what)))
+    return rows
 
 
 def hp_rows(p):
@@ -161,13 +178,14 @@ def hp_rows(p):
     nxt = "none" if p["hp_next_ms"] == 0xFFFFFFFF else f"in {p['hp_next_ms']} ms"
     state = HP_STATES[s & 255] if (s & 255) < len(HP_STATES) else s & 255
     return [
-        ("phones last failure", f"{hp_code(p['hp_fail'])}  ({p['hp_fails'] & 0xFFFF} since last stream, "
+        ("phones last failure", f"{hp_code(p['hp_fail'])}  ({p['hp_fails'] & 0xFF} since last stream, "
                                 f"{p['hp_fails'] >> 16} since boot)"),
-        *hp_dup(p["hp_fail"]),
+        *hp_dup(p["hp_fail"], k),
+        *hp_stall(p),
         ("phones last disconnect", hp_code(p["hp_disc"])),
         ("phones key", ("remembered " if k & 1 else "nothing remembered ") +
                        ("key stored" if k & 2 else "NO KEY") + (" -> PAIR AGAIN" if k & 4 else "") +
-                       (f"; erased during an attempt {k >> 8}x" if k >> 8 else "")),
+                       (f"; erased during an attempt {(k >> 8) & 255}x" if (k >> 8) & 255 else "")),
         ("phones retry", f"retry_ms {p['hp_retry_ms']} next {nxt}; {state} for {p['hp_state_ms']} ms "
                          f"scan {(s >> 8) & 255} queued {(s >> 16) & 255} pairing {s >> 24}"),
         ("BT store", f"dirty {st & 255} ({'pending' if st & 255 == 1 else 'write failed' if st & 255 == 2 else 'saved'})"

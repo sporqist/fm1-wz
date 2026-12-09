@@ -23,6 +23,24 @@ extern int connection_handler_for_address(const u8 *addr, u8 type);
  * (lmp_tx_detch sets bit 3; byte +8 is the detach step, 3 when done). Its handle is the halfword at +228. */
 extern void *lmp_conn_for_address(const u8 *addr);
 enum { LMP_FLAGS = 192, LMP_DETACH_STEP = 8, LMP_HANDLE = 228 };
+/* Pinned lmp.c, more of that record: the detach's reason (byte +3), the ACL-U packets handed to the host (list head
+ * at +144) and the baseband link (pointer at +236). A detach ends only in lmp_detach_check(), which the controller runs
+ * on its own task's messages (a link event, a host command for the handle), never on a timer of its own: past step 1
+ * it frees the record once the link's receive queue is empty, every ACL-U packet the host was given came back freed
+ * (unless the reason is 0x08), and the transmit queues drained or 400 ms passed. bredr_link.c link_connection: the
+ * supervision timeout in slots at +100 (0: disarmed), the receive queue at +208, the transmit queues at +216, +224.
+ * bredr_rx_bulk: flags at +2 (bit 3 freed, 5 handed to the host, 6-7 sink audio), its list entry at +16. */
+enum { LMP_REASON = 3, LMP_RX_ACL_U = 144, LMP_LINK = 236 };
+enum { LINK_SUPERVISION = 100, LINK_RX = 208, LINK_TX_C = 216, LINK_TX_U = 224 };
+struct lmp_list { struct lmp_list *next, *prev; };
+/* Pinned lmp_hci.c: what the host sends after each ACL packet. lmp_hci_cmd_to_conn_handler (command 0x0C35) hands the
+ * next queued ACL-U packet to the host and runs lmp_detach_check(); the count is not read. */
+extern void lmp_hci_host_num_of_completed_packets(u16 handle, u16 count);
+/* Pinned btctrler_task.c: a link event to the controller task. Event 3 is bredr_link.c link_conn_super_timeout's
+ * (lmp_event_handler: reason 0x08, detach step 3, then lmp_detach_check). From the core it is refused, not retried,
+ * when the task's queue is full (nonzero return). */
+extern int bredr_link_event(void *link, int argc, ...);
+enum { LINK_EVENT_SUPERVISION_TIMEOUT = 3 };
 /* Pinned lmp.c: signed radio reading, with -127 when there is no matching link. */
 extern int8_t bredr_get_rssi_for_address(const u8 *addr);
 extern void hci_disconnect_cmd(u16 handle, u8 reason);
@@ -68,6 +86,12 @@ static struct {
     uint32_t duplicate_at;
     /* What the controller held for the target at the last "ACL already exists" since boot (dup_view; hp_diag). */
     uint16_t dup_link;
+    /* A detach of the target's controller link that does not end (bound_detach): when it was first seen, ms into it
+     * for the next step, the step (0 none, 1 seen, 2 re-checked, 3 forced); since boot: stalls ended by a re-check,
+     * stalls forced, what the last forced one held (stall_view), the detach reason at the last 0x0b. */
+    uint32_t detach_at, detach_next;
+    uint8_t detach_step, kick_ends, forced, dup_reason;
+    uint16_t stall;
 } phones;
 
 static int8_t remote_volume;
@@ -181,6 +205,77 @@ static uint16_t dup_view(const u8 *addr)
         return 0;
     unsigned handle = (unsigned)link[LMP_HANDLE] | (unsigned)link[LMP_HANDLE + 1] << 8;
     return (uint16_t)(link[LMP_FLAGS] | 1u << 8 | (link[LMP_DETACH_STEP] & 3u) << 9 | (handle != 0) << 11);
+}
+
+static int list_busy(const uint8_t *head)
+{
+    const struct lmp_list *h = (const struct lmp_list *)head;
+    return h->next != h;
+}
+
+/* What keeps a detaching record from being freed, for the diagnostics: bits 0-7 the detach reason, 8-9 the detach
+ * step, bit 10 supervision disarmed, 11 an ACL-U packet the host was given and never freed, 12 one not yet given,
+ * 13 the link's receive queue holds packets, 14 its transmit queues do, 15 set. Read on the core between task runs
+ * (ble_os.c: tasks switch only inside their own blocking calls), so only the radio interrupt moves the link queues. */
+static uint16_t stall_view(const uint8_t *conn)
+{
+    unsigned v = conn[LMP_REASON] | (conn[LMP_DETACH_STEP] & 3u) << 8 | 1u << 15, n = 0;
+    const struct lmp_list *head = (const struct lmp_list *)(conn + LMP_RX_ACL_U), *e;
+    for (e = head->next; e != head && n < 32u; e = e->next, n++) {
+        const uint8_t *bulk = (const uint8_t *)e - 16;
+        if (!(bulk[2] & (8u | 0xC0u)))
+            v |= bulk[2] & 32u ? 1u << 11 : 1u << 12;
+    }
+    const uint8_t *link;
+    memcpy(&link, conn + LMP_LINK, sizeof link);
+    if (link) {
+        v |= (unsigned)!(link[LINK_SUPERVISION] | link[LINK_SUPERVISION + 1]) << 10 |
+             (unsigned)list_busy(link + LINK_RX) << 13 |
+             (unsigned)(list_busy(link + LINK_TX_C) || list_busy(link + LINK_TX_U)) << 14;
+    }
+    return (uint16_t)v;
+}
+
+/* After a reboot (2026-12-09, unit A, Pixel Buds Pro) the controller held the target's link at detach step 1 for 5
+ * minutes: every page answered 0x0b. The controller moves a detach on only when its task gets a message for it, and a
+ * message it cannot queue is dropped (bredr_link_event from an interrupt or the core). A detach takes under a second
+ * here (200 ms, then at most 400 ms). From 1 s, once a second: what the host sends after an ACL packet, for the
+ * link's handle, re-runs the check. From 3 s: the controller's own supervision timeout for that link, which ends the
+ * detach whatever it waits for; the re-checks go on until the record is gone. */
+static void bound_detach(void)
+{
+    uint8_t *conn = lmp_conn_for_address(phones.target);
+    uint32_t now = core_ms(), held = now - phones.detach_at;
+    if (!conn || !(conn[LMP_FLAGS] & 8u)) {
+        if (phones.detach_step == 2 && phones.kick_ends < 255u)
+            phones.kick_ends++;
+        phones.detach_step = 0;
+        return;
+    }
+    if (!phones.detach_step) {
+        phones.detach_step = 1;
+        phones.detach_at = now;
+        phones.detach_next = 1000;
+        return;
+    }
+    if (held < phones.detach_next)
+        return;
+    phones.detach_next = held + 1000u;
+    void *link;
+    memcpy(&link, conn + LMP_LINK, sizeof link);
+    if (phones.detach_step < 3 && held >= 3000u && link) {
+        uint16_t view = stall_view(conn);
+        if (bredr_link_event(link, 1, LINK_EVENT_SUPERVISION_TIMEOUT))
+            return;                                /* its queue is full: again in a second */
+        phones.stall = view;
+        phones.detach_step = 3;
+        if (phones.forced < 255u)
+            phones.forced++;
+        return;
+    }
+    if (phones.detach_step < 3)
+        phones.detach_step = 2;
+    lmp_hci_host_num_of_completed_packets((u16)(conn[LMP_HANDLE] | conn[LMP_HANDLE + 1] << 8), 0);
 }
 
 static int connect_peer(const uint8_t addr[6]);
@@ -323,6 +418,8 @@ void headphone_radio_event(int from, unsigned event, const uint8_t addr[6], uint
         phones.reuse_acl = 1;
         phones.duplicate_at = core_ms();
         phones.dup_link = (uint16_t)(0x8000u | dup_view(phones.target));
+        const uint8_t *link = lmp_conn_for_address(phones.target);
+        phones.dup_reason = link ? link[LMP_REASON] : 0;
     } else if ((selected || stopping_peer) && (terminal ||
                          (event == HCI_EVENT_CONNECTION_COMPLETE && value))) {
         a2dp_sbc_encoder_init(NULL);
@@ -424,10 +521,11 @@ void hp_diag(uint32_t w[HP_DIAG_N])
     uint32_t elapsed = core_ms() - phones.since;
     int armed = (state == IDLE || state == FAILED) && phones.retry_ms && phones.remembered && !phones.no_key;
     w[0] = phones.fail | (uint32_t)phones.dup_link << 16;
-    w[1] = phones.fails | (uint32_t)phones.fail_total << 16;
-    w[2] = phones.disc;
+    w[1] = phones.fails | (uint32_t)phones.forced << 8 | (uint32_t)phones.fail_total << 16;
+    w[2] = phones.disc | (uint32_t)phones.stall << 16;
     w[3] = phones.remembered | (uint32_t)(phones.remembered && key_stored(phones.last)) << 1 |
-           (uint32_t)phones.no_key << 2 | (uint32_t)phones.key_lost << 8;
+           (uint32_t)phones.no_key << 2 | (uint32_t)phones.key_lost << 8 | (uint32_t)phones.dup_reason << 16 |
+           (uint32_t)phones.kick_ends << 24;
     w[4] = phones.retry_ms;
     w[5] = !armed ? 0xFFFFFFFFu : elapsed >= phones.retry_ms ? 0 : phones.retry_ms - elapsed;
     w[6] = state | (uint32_t)phones.scan << 8;
@@ -580,6 +678,7 @@ static int resume_profile(unsigned state, u16 handle)
 
 void headphone_radio_service(void)
 {
+    bound_detach();
     unsigned state = phones.state;
 #if WZ_WIFI_SESSION
     if (phones.pending >= 0 && core_ms() - phones.requested_at >= 1800u) {

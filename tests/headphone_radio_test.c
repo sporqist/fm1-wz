@@ -2,6 +2,7 @@
 /* Use the actual SDK commands and event enums. Its 32-bit CPU header spells
  * uint64_t differently from LP64 libc; all radio fields here are <=32 bits. */
 #include <stdint.h>
+#include <stdarg.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -96,12 +97,59 @@ int connection_handler_for_address(const u8 *addr, u8 type)
     assert(!memcmp(addr, b, 6));
     return acl_b;
 }
-/* The controller's link record for b (btctrler lmp.c): flags at +192, detach step at +8, handle at +228. */
-static u8 lmp_b[240];
+/* The controller's link record for b (btctrler lmp.c): reason at +3, detach step at +8, ACL-U list at +144, flags at
+ * +192, handle at +228, link at +236; its link (bredr_link.c): supervision at +100, queues at +208, +216, +224. Only
+ * the lists' next pointers are read, so the host's 8-byte pointers fit the same offsets. */
+static _Alignas(16) u8 lmp_b[296], link_b[240], bulk_b[64];
 static int lmp_b_present;
 void *lmp_conn_for_address(const u8 *addr)
 {
     return lmp_b_present && !memcmp(addr, b, 6) ? lmp_b : NULL;
+}
+static unsigned kicks, kick_frees, link_events, link_event_refusals;
+static void *event_link;
+static int event_id;
+void lmp_hci_host_num_of_completed_packets(u16 handle, u16 count)
+{
+    assert(lmp_b_present && !count && handle == (lmp_b[228] | lmp_b[229] << 8));
+    kicks++;
+    if (kick_frees)
+        lmp_b_present = 0;
+}
+int bredr_link_event(void *link, int argc, ...)
+{
+    va_list ap;
+    va_start(ap, argc);
+    assert(argc == 1);
+    event_id = va_arg(ap, int);
+    va_end(ap);
+    if (link_event_refusals) {
+        link_event_refusals--;
+        return 21;                                 /* OS_Q_FULL */
+    }
+    event_link = link;
+    link_events++;
+    return 0;
+}
+static void self_list(u8 *head) { ((struct lmp_list *)head)->next = (struct lmp_list *)head; }
+/* b's record detaching at step, for reason, its link listed (supervision armed, queues empty), no ACL-U packets. */
+static void detaching_b(unsigned step, unsigned reason)
+{
+    u8 *link = link_b;
+    memset(lmp_b, 0, sizeof lmp_b);
+    memset(link_b, 0, sizeof link_b);
+    lmp_b[3] = (u8)reason;
+    lmp_b[8] = (u8)step;
+    lmp_b[192] = 0x08;
+    lmp_b[228] = 0x30;
+    self_list(lmp_b + 144);
+    memcpy(lmp_b + 236, &link, sizeof link);
+    link_b[100] = 0x00;
+    link_b[101] = 0x32;                            /* 12800 slots, the stack's 8 s */
+    self_list(link_b + 208);
+    self_list(link_b + 216);
+    self_list(link_b + 224);
+    lmp_b_present = 1;
 }
 int8_t bredr_get_rssi_for_address(const u8 *addr)
 {
@@ -204,6 +252,7 @@ static void test_existing_acl(unsigned channels)
 
 static void boot_radio(const u8 *saved, int enable);
 static void expect_scheduled_page(const u8 *addr, u32 delay);
+static void connect_b_media(void);
 
 /* One 0x0b answer to a page, then the next page 2 s later. */
 static void duplicate_then_page(unsigned *expected_pages)
@@ -313,6 +362,109 @@ static void test_inbound_adopt(void)
     sdk_conn_b = 0;
     channel = 0;
     media = 0;
+}
+
+/* After a reboot the controller held b's link at detach step 1 for 5 minutes (2026-12-09, unit A, Pixel Buds Pro):
+ * each page answered 0x0b. A detach that ends within a second is left alone. One still there after 1 s gets the
+ * host's after-a-packet command once a second (it re-runs the controller's check); one still there after 3 s gets the
+ * controller's supervision timeout, retried while the controller's queue is full, then re-checks until it is gone. */
+static void test_stuck_detach(void)
+{
+    uint32_t w[HP_DIAG_N];
+    boot_radio(b, 1);
+    expect_scheduled_page(b, 2000);
+    unsigned k = kicks, e = link_events;
+
+    detaching_b(1, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);   /* an ordinary detach */
+    headphone_radio_service();
+    now += 600;
+    headphone_radio_service();
+    lmp_b_present = 0;
+    now += 600;
+    headphone_radio_service();
+    assert(kicks == k && link_events == e);
+
+    detaching_b(1, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);   /* ended by the re-check */
+    headphone_radio_service();
+    now += 999;
+    headphone_radio_service();
+    assert(kicks == k);
+    kick_frees = 1;
+    now++;
+    headphone_radio_service();
+    assert(kicks == k + 1 && !lmp_b_present);
+    kick_frees = 0;
+    headphone_radio_service();
+    hp_diag(w);
+    assert(w[3] >> 24 == 1 && (w[1] >> 8 & 255) == 0 && w[2] >> 16 == 0 && link_events == e);
+
+    /* The boot case: the page answers 0x0b while the controller detaches the link the buds refused (reason 0x0b) and
+     * one ACL-U packet the host was given has not come back. Re-checks change nothing. */
+    detaching_b(1, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    struct lmp_list *head = (struct lmp_list *)(lmp_b + 144), *entry = (struct lmp_list *)(bulk_b + 16);
+    memset(bulk_b, 0, sizeof bulk_b);
+    bulk_b[2] = 0x20;                              /* handed to the host, not freed */
+    head->next = entry;
+    entry->next = head;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_CONNECTION_COMPLETE, b, ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    hp_diag(w);
+    assert(w[0] >> 16 == (0x8000u | 0x100u | 0x08u | 1u << 9 | 0x800u));
+    assert((w[3] >> 16 & 255) == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS);
+    unsigned pages_before = pages;
+    headphone_radio_service();                     /* first seen */
+    for (unsigned s = 1; s <= 2; s++) {
+        now += 1000;
+        headphone_radio_service();
+        assert(kicks == k + 1 + s && link_events == e);
+    }
+    assert(pages == pages_before + 1);             /* the 0x0b attempt paged again at 2 s */
+    link_event_refusals = 1;
+    now += 1000;
+    headphone_radio_service();                     /* 3 s: the supervision timeout, refused (queue full) */
+    assert(link_events == e && kicks == k + 3);
+    hp_diag(w);
+    assert((w[1] >> 8 & 255) == 0);
+    now += 999;
+    headphone_radio_service();
+    assert(link_events == e);
+    now++;
+    headphone_radio_service();                     /* 4 s: taken */
+    assert(link_events == e + 1 && event_link == link_b && event_id == 3 && kicks == k + 3);
+    hp_diag(w);
+    assert((w[1] >> 8 & 255) == 1);
+    assert(w[2] >> 16 == (0x8000u | ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS | 1u << 8 | 1u << 11));
+    now += 1000;
+    headphone_radio_service();                     /* still listed: re-checked, not forced again */
+    assert(link_events == e + 1 && kicks == k + 4);
+    lmp_b_present = 0;                             /* the controller freed it */
+    headphone_radio_service();
+    now += 3000;
+    headphone_radio_service();
+    assert(link_events == e + 1 && kicks == k + 4);
+    hp_diag(w);
+    assert(w[3] >> 24 == 1 && (w[1] >> 8 & 255) == 1);
+
+    /* The next page is answered: the stream starts. */
+    connect_b_media();
+    acl_b = sdk_conn_b = channel = media = 0;
+    headphone_radio_event(BT_EVENT_FROM_HCI, HCI_EVENT_DISCONNECTION_COMPLETE, b, ERROR_CODE_CONNECTION_TIMEOUT);
+
+    /* What the view reports: supervision disarmed, a packet never handed over, busy queues. */
+    detaching_b(1, ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION);
+    bulk_b[2] = 0x00;
+    head->next = entry;
+    entry->next = head;
+    link_b[101] = 0;
+    ((struct lmp_list *)(link_b + 208))->next = entry;
+    ((struct lmp_list *)(link_b + 224))->next = entry;
+    assert(stall_view(lmp_b) == (0x8000u | ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION | 1u << 8 | 1u << 10 |
+                                 1u << 12 | 1u << 13 | 1u << 14));
+    bulk_b[2] = 0x28;                              /* given and freed: waits for nothing */
+    self_list(link_b + 208);
+    self_list(link_b + 224);
+    assert(stall_view(lmp_b) == (0x8000u | ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION | 1u << 8 | 1u << 10));
+    lmp_b_present = 0;
+    headphone_radio_stop();
 }
 
 static void test_repair_with_existing_acl(int cancel)
@@ -789,6 +941,7 @@ int main(void)
     test_key_erased();
     test_explicit_headset_selection();
     test_inbound_adopt();
+    test_stuck_detach();
     puts("Headphone pairing, ACL recovery, media pause and automatic reconnect passed");
     return 0;
 }

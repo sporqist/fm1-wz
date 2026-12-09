@@ -22,10 +22,13 @@ const char *headphone_radio_label(void);
  * 0xF002 page timed out, 0xF003 audio did not start, 0xF004 profiles closed while opening, 0xF005 a queued
  * request dropped after a cancel timed out, 0xF006 a link the SDK still lists answered no disconnect; bits 16-31: the
  * controller's record of the target at the last "ACL already exists", bit 15 set once one came: bit 8 a record,
- * bits 0-7 its flags (bit 3 detaching), bits 9-10 its detach step, bit 11 a handle), consecutive | total << 16 failures, last disconnect
- * (event << 8 | reason), key (bit 0 remembered, 1 key stored, 2 PAIR AGAIN, 8.. keys erased during an attempt),
- * retry_ms, ms to the next automatic attempt (0xFFFFFFFF none), state | scan << 8 | queued << 16 | pairing << 24,
- * ms in that state. */
+ * bits 0-7 its flags (bit 3 detaching), bits 9-10 its detach step, bit 11 a handle), consecutive failures | detaches
+ * forced << 8 | total failures << 16, last disconnect (event << 8 | reason) | the last forced detach's view << 16
+ * (headphone_radio.c stall_view: bits 0-7 reason, 8-9 step, 10 supervision disarmed, 11 an ACL-U packet the host
+ * never freed, 12 one never handed over, 13 receive queue busy, 14 transmit queues busy, 15 set), key (bit 0
+ * remembered, 1 key stored, 2 PAIR AGAIN, 8-15 keys erased during an attempt, 16-23 the controller's detach reason at
+ * the last "ACL already exists", 24-31 stuck detaches a re-check ended), retry_ms, ms to the next automatic attempt
+ * (0xFFFFFFFF none), state | scan << 8 | queued << 16 | pairing << 24, ms in that state. */
 enum { HP_DIAG_N = 8 };
 void hp_diag(uint32_t w[HP_DIAG_N]);
 int core_headphone_last(uint8_t addr[6], int save);
