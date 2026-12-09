@@ -51,11 +51,13 @@ const fresh = (o) => createMockDevice(data, o);
     && rb[x2] === 9 && rb[x2 + 2] === 87 && rb[P.LAYOUT.project.xp2] === 0 && rb[P.LAYOUT.project.xp3 + 2 * 4] === 1 && rb[P.LAYOUT.project.xp3 + 2 * 4 + 1] === 1 && eqb(P.encodeProject(back), rb),
     "project: ATK SUS REL LOOP in xp2, PLAY CUT in xp3 (their offset from the power-on value; 0 = before them), round trip");
   const x4 = P.LAYOUT.project.xp4;
-  rec.tracks[2].arp = [3, 5, 4, 0, 1, 0, 0];
+  const x5 = P.LAYOUT.project.xp5;
+  rec.tracks[2].arp = [3, 5, 4, 0, 1, 0, 0, 1, 7, 0];
   const ra = P.encodeProject(rec), aback = P.decodeProject(ra);
-  ok(same(aback.tracks[2].arp, [3, 5, 4, 0, 1, 0, 0]) && same(P.decodeProject(fresh().flashObjects(0).record).tracks[2].arp, [0, 3, 1, 0, 0, 0, 0])
-    && ra[x4 + 7 * 2] === 3 && ra[x4 + 7 * 2 + 1] === 2 && ra[x4 + 7 * 2 + 2] === 3 && ra[x4] === 0 && eqb(P.encodeProject(aback), ra),
-    "project: the arpeggiator in xp4 (MODE .. SLIDE, their offset from the power-on value; 0 = before it: ARP OFF), round trip");
+  ok(same(aback.tracks[2].arp, [3, 5, 4, 0, 1, 0, 0, 1, 7, 0]) && same(P.decodeProject(fresh().flashObjects(0).record).tracks[2].arp, [0, 3, 1, 0, 0, 0, 0, 0, 0, 0])
+    && ra[x4 + 7 * 2] === 3 && ra[x4 + 7 * 2 + 1] === 2 && ra[x4 + 7 * 2 + 2] === 3 && ra[x4] === 0 && ra[x5 + 3 * 2] === 1 && ra[x5 + 3 * 2 + 1] === 7
+    && ra[x5] === 0 && eqb(P.encodeProject(aback), ra),
+    "project: the arpeggiator in xp4 (MODE .. SLIDE) and xp5 (SRC CHORD DEST; their offset from the power-on value; 0 = before them: ARP OFF, KEYS), round trip");
 }
 
 /* ------------------------------------------------------------ the copies agree --- */
@@ -142,6 +144,7 @@ const fresh = (o) => createMockDevice(data, o);
     && data.P.indexOf("SATK") === c.P_NSTORED + P.LAYOUT.xpDef.length && data.P.indexOf("SCUT") === c.P_COUNT - 1
     && same(P.LAYOUT.xp3Def, ["SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].def))
     && same(P.LAYOUT.xp4Def, data.arpDef) && P.LAYOUT.project.xp4 === data.layout.project.xp4
+    && same(P.LAYOUT.xp5Def, data.arp5Def) && P.LAYOUT.project.xp5 === data.layout.project.xp5
     && P.LAYOUT.smpl === c.DM_SMPL && P.LAYOUT.uprFenv === c.UPR_FENV && P.LAYOUT.uprFx[c.UPR_FENV] === data.P.indexOf("FENV")
     && same(P.LAYOUT.envMax, ["SATK", "SSUS", "SREL", "SLOOP", "SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].max))
     && same(P.LAYOUT.envDef, ["SATK", "SSUS", "SREL", "SLOOP", "SPLAY", "SCUT"].map((n) => data.tp[data.P.indexOf(n)].def)),

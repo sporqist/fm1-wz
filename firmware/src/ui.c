@@ -847,8 +847,9 @@ static uint32_t lock_view_step(void)
     uint32_t s = lock_step();
     return s < NSTEP && (ui.step_t0[ui.held] & 2u) ? s : NSTEP;
 }
-/* the P_* id KNOB slot + 1 edits here when MOTION can record it (motion.c motion_param): a track page's, HOME's macros,
- * TRACKS' LEVEL and PAN; P_COUNT none (the model, TYPE, WAVE, DEST, SRC, the timing, a global page ...) */
+/* the P_* id KNOB slot + 1 edits here when a lock may hold it (motion.c lock_param): a track page's, HOME's macros,
+ * TRACKS' LEVEL and PAN, the arp's CHORD (SRC STEPS); P_NPARAM none (the model, TYPE, WAVE, DEST, SRC, the timing, a
+ * global page ...) */
 static uint32_t lock_id(uint32_t slot)
 {
     const page_t *pg = cur_page();
@@ -856,19 +857,28 @@ static uint32_t lock_id(uint32_t slot)
     int16_t *vp = 0;
     uint32_t id;
     if (slot > 3u)
-        return P_COUNT;
+        return P_NPARAM;
     if (ui.home)
         d = home_param(slot, &vp);
     else if (pg->scope == SC_MIX)
-        return slot == 1u ? (uint32_t)P_LEVEL : slot == 3u ? (uint32_t)P_PAN : (uint32_t)P_COUNT;
+        return slot == 1u ? (uint32_t)P_LEVEL : slot == 3u ? (uint32_t)P_PAN : (uint32_t)P_NPARAM;
     else if (pg->scope == SC_TRACK)
         d = page_desc(pg, slot, &vp);
     else
-        return P_COUNT;
-    if (!d || !vp || vp < TSEL->p || vp >= TSEL->p + P_COUNT || !param_label(d) || param_label(d)[0] == '-' || d->max <= d->min)
-        return P_COUNT;
+        return P_NPARAM;
+    if (!d || !vp || !param_label(d) || param_label(d)[0] == '-' || d->max <= d->min)
+        return P_NPARAM;
+    if (vp == &arp_ui)                                 /* (the arp's: CHORD) */
+        return lock_param(arp_ui_id) ? arp_ui_id : P_NPARAM;
+    if (vp < TSEL->p || vp >= TSEL->p + P_COUNT)
+        return P_NPARAM;
     id = (uint32_t)(vp - TSEL->p);
-    return motion_param(id) ? id : P_COUNT;
+    return motion_param(id) ? id : P_NPARAM;
+}
+/* knob id of track k under its locks: motion_rest, the arp's CHORD its setting */
+static int16_t lock_rest(uint32_t k, uint32_t id)
+{
+    return id < P_COUNT ? motion_rest(k, id) : (int16_t)arp_get(&trk[k], id);
 }
 /* what a cell of knob id shows: with a step held, its lock there (*locked 1) or the knob's own value; else live */
 static int16_t lock_shown(uint32_t id, int16_t live, int *locked)
@@ -876,11 +886,11 @@ static int16_t lock_shown(uint32_t id, int16_t live, int *locked)
     uint32_t s = lock_view_step();
     int16_t v;
     *locked = 0;
-    if (s >= NSTEP || id >= P_COUNT)
+    if (s >= NSTEP || id >= P_NPARAM)
         return live;
     if (lock_get(song.sel, s, id, &v)) {
         *locked = 1;
         return v;
     }
-    return motion_rest(song.sel, id);
+    return lock_rest(song.sel, id);
 }

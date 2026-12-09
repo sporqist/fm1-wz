@@ -118,6 +118,10 @@ enum {                          /* the arpeggiator's settings (seq.c arp_*, the 
     P_ALATCH,                    /* .. LATCH OFF / ON: the chord plays on after the keys are let go */
     P_AACC,                      /* .. ACCNT: OFF, 1ST (each pass's first note), 2ND 3RD 4TH (every n-th note), RND */
     P_ASLIDE,                    /* .. SLIDE (gated models): OFF, 2ND 3RD 4TH (every n-th note glides on), ALL, RND */
+    P_ASRC,                      /* .. SRC: 0 KEYS (the keys held, as before), 1 STEPS (each step that plays starts an
+                                  * arpeggio over CHORD from its note: seq.c sarp_*); project.c xp5 */
+    P_ACHORD,                    /* .. CHORD (STEPS): OCT 5TH MAJ MIN SUS2 SUS4 MAJ7 MIN7 DOM7; lockable per step (the lock
+                                  * bank's only id past P_COUNT: motion.c lock_param) */
     P_NPARAM                     /* TP's size */
 };
 #define ARP_NP (P_NPARAM - P_AMODE)

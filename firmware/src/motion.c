@@ -48,6 +48,9 @@ static int motion_param(uint32_t id)
            id == P_SRR || (id >= P_IA && id <= P_IMIX) ||   /* SRR; the INSERT's A B C MIX, not its TYPE */
            (id >= P_SATK && id <= P_SPLAY);                /* the SAMPLE model's ATK SUS REL LOOP (SOUND 5/5), PLAY */
 }
+/* what a parameter lock may hold: the recordable knobs and the arpeggiator's CHORD (P_ACHORD, no p[] slot: seq.c
+ * sarp_fire reads its lock at the step; motion_step passes it by) */
+static int lock_param(uint32_t id) { return id == P_ACHORD || (id < P_COUNT && motion_param(id)); }
 static int motion_on(uint32_t k) { return (int)((mo.b.on >> k) & 1u); }
 static uint32_t motion_count(uint32_t k) { return lk_count(&mo.b, k, LK_MOTION); }   /* track k's motion events */
 static int motion_moved(uint32_t k, uint32_t id) { return (int)((mo.act[k][id >> 5] >> (id & 31u)) & 1u); }
@@ -158,7 +161,7 @@ static __attribute__((noinline)) void motion_step(track_t *t, uint32_t s, uint32
         int lock = lk_is_lock(m, i);
         const param_desc_t *d;
         int16_t *slot;
-        if ((lock ? !on || !(what & MS_LOCK) : !play || !(what & MS_MOT)) ||
+        if (id >= P_COUNT || (lock ? !on || !(what & MS_LOCK) : !play || !(what & MS_MOT)) ||   /* (CHORD: sarp_fire) */
             (mo.model && mo.model[k] != t->p[P_MODEL] && id >= P_E0 && id <= P_E7))
             continue;
         d = track_desc(t, id);

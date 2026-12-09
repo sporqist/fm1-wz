@@ -19,7 +19,7 @@ typedef struct {
     uint8_t lock[LK_MAX / 8u];                  /* bit i: event i is a lock (snap back); else motion (hold) */
 } lk_bank_t;
 _Static_assert(sizeof(lk_bank_t) == 3208u && sizeof(lk_bank_t) <= 3584u, "lock bank: 3208 B, +0xF00 erased");
-_Static_assert(NTRK == 8 && NSTEP == 64 && P_COUNT <= 128, "lock key: track 3 bits, step 6, knob 7");
+_Static_assert(NTRK == 8 && NSTEP == 64 && P_NPARAM <= 96, "lock key: track 3 bits, step 6, knob 7 (MO_W's bits)");
 
 /* the motion store as FDR8..FDRE projects saved it (128 events shared by the 8 tracks): read by the converter */
 #define MOTION_MAX 128u
@@ -30,6 +30,7 @@ typedef char motion_store_size[sizeof(motion_store_t) == 516u ? 1 : -1];
 typedef char motion_ids_fit[P_COUNT <= 96 && MO_W == 3u ? 1 : -1];
 
 static int motion_param(uint32_t id);           /* motion.c: the recordable knobs */
+static int lock_param(uint32_t id);             /* .. and what a lock may hold (they and the arp's CHORD) */
 
 static uint32_t lk_key(uint32_t trk, uint32_t step, uint32_t param) { return trk << 13 | step << 7 | param; }
 static int lk_is_lock(const lk_bank_t *b, uint32_t i) { return (int)((b->lock[i >> 3] >> (i & 7u)) & 1u); }
@@ -160,7 +161,8 @@ static int lk_valid(const lk_bank_t *b, uint32_t slot)
         return 0;
     for (i = 0; i < b->count; i++) {
         uint32_t id = b->key[i] & 127u;
-        if (id >= P_COUNT || !motion_param(id) || b->val[i] < -64 || (i && lk_ord(b, i - 1u) >= lk_ord(b, i)))
+        if (!(lk_is_lock(b, i) ? lock_param(id) : id < P_COUNT && motion_param(id)) || b->val[i] < -64 ||
+            (i && lk_ord(b, i - 1u) >= lk_ord(b, i)))
             return 0;
     }
     return 1;

@@ -317,7 +317,7 @@ static int we_unlock(uint32_t k, uint32_t s, const uint32_t *ids)
     fm1_irq_off();
     if (!ids) we_put(LIVE_UNLOCK, k, LIVE_ALL_IDS, 0, (int32_t)s, 0, WE_ORDER);
     else
-        for (unsigned id = 0; id < P_COUNT; ++id)
+        for (unsigned id = 0; id < P_NPARAM; ++id)
             if ((ids[id >> 5] >> (id & 31u)) & 1u) we_put(LIVE_UNLOCK, k, id, 0, (int32_t)s, 0, WE_ORDER);
     fm1_irq_on();
     return 1;
@@ -640,11 +640,12 @@ static unsigned we_apply(const uint8_t *p, int32_t *current)
         if (id >= G_COUNT || !rp_musical_global(id)) return WE_REFUSED;
         break;
     case LIVE_LOCK:
-        if (id >= P_COUNT || !motion_param(id) || ((uint32_t)value >> 8) >= NSTEP) return WE_REFUSED;
+        if (!lock_param(id) || ((uint32_t)value >> 8) >= NSTEP) return WE_REFUSED;
         if (!session_asset_ok(track, id, (int8_t)value)) return WE_ASSET;
         break;
     case LIVE_UNLOCK:
-        if ((id >= P_COUNT && id != LIVE_ALL_IDS) || ((uint32_t)value >= NSTEP && value != 255)) return WE_REFUSED;
+        if ((id >= P_COUNT && id != P_ACHORD && id != LIVE_ALL_IDS) || ((uint32_t)value >= NSTEP && value != 255))
+            return WE_REFUSED;                       /* (P_ACHORD: the arp's CHORD) */
         break;
     case LIVE_MOTION:
     case LIVE_SOLO:

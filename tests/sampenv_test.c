@@ -872,6 +872,8 @@ static void t_project(void)
     arp_set(&trk[6], P_ALATCH, 1);
     arp_set(&trk[6], P_AACC, 4);
     arp_set(&trk[6], P_ASLIDE, 5);
+    arp_set(&trk[6], P_ASRC, 1);                            /* .. xp5: SRC STEPS, CHORD DOM7 */
+    arp_set(&trk[6], P_ACHORD, 8);
     project_save(0);
     power_cycle();
     project_load(0);
@@ -884,11 +886,15 @@ static void t_project(void)
               arp_get(&trk[6], P_ALATCH) == 1 && arp_get(&trk[6], P_AACC) == 4 && arp_get(&trk[6], P_ASLIDE) == 5 && arp_get(&trk[5], P_AMODE) == 0 &&
               arp_get(&trk[5], P_ARATE) == 3 && arp_get(&trk[5], P_AOCT) == 1 && proj_slot[0].xp4[5][0] == 0 &&
               proj_slot[0].xp4[6][1] == 2 && proj_slot[0].xp4[6][2] == 3);
+    check(".. and its SRC CHORD (xp5; the others' KEYS OCT)", arp_get(&trk[6], P_ASRC) == 1 && arp_get(&trk[6], P_ACHORD) == 8 &&
+          arp_get(&trk[5], P_ASRC) == 0 && arp_get(&trk[5], P_ACHORD) == 0 && proj_slot[0].xp5[6][0] == 1 &&
+          proj_slot[0].xp5[6][1] == 8 && proj_slot[0].xp5[5][0] == 0);
     check(".. the other parameters past the block where they were (xp)", proj_slot[0].xp[2][0] == 0 &&
                                                                        proj_xp_get(&proj_slot[0], 2, P_IMIX) == 127);
     memset(proj_slot[0].xp2, 0, sizeof proj_slot[0].xp2);   /* a record from before them: 0 there */
     memset(proj_slot[0].xp3, 0, sizeof proj_slot[0].xp3);
     memset(proj_slot[0].xp4, 0, sizeof proj_slot[0].xp4);
+    memset(proj_slot[0].xp5, 0, sizeof proj_slot[0].xp5);
     proj_slot[0].sum = proj_sum(&proj_slot[0]);
     proj_load(0, 0);
     check("a project from before: ATK 0, SUS 0, REL 40, LOOP OFF, PLAY KEY", trk[2].p[P_SATK] == 0 &&
@@ -899,7 +905,8 @@ static void t_project(void)
                                                                              trk[2].p[P_SCUT] == 0);
     check("a project from before the arpeggiator: ARP OFF, 1/16, OCT 1, the rest 0", arp_get(&trk[6], P_AMODE) == 0 &&
           arp_get(&trk[6], P_ARATE) == 3 && arp_get(&trk[6], P_AOCT) == 1 && arp_get(&trk[6], P_AGATE) == 0 && arp_get(&trk[6], P_ALATCH) == 0 &&
-          arp_get(&trk[6], P_AACC) == 0 && arp_get(&trk[6], P_ASLIDE) == 0);
+          arp_get(&trk[6], P_AACC) == 0 && arp_get(&trk[6], P_ASLIDE) == 0 && arp_get(&trk[6], P_ASRC) == 0 &&
+          arp_get(&trk[6], P_ACHORD) == 0);
 }
 static void t_presets(void)
 {

@@ -27,7 +27,7 @@ const PAGES = {
   reson: [{ sel: 0 }, ...Array(7).fill({ tap: 'FX' })],       // FILTER 1, 2, FX, INSERT 1, 2, SLICER, RESON 1
   comp: [{ tap: 'HOME' }, { enc: 'SELECT' }],                   // the HOME screen, SELECT on: COMP 2/3
   lfo: [{ sel: 0 }, { tap: 'LFO' }],                           // LFO 1
-  seq: [{ sel: 1 }, { tap: 'SEQ' }],                           // STEP 1/4
+  seq: [{ sel: 1 }, { tap: 'SEQ' }],                           // STEP 1/6
   grids: [{ tap: 'SEQ' }, { tap: 'SEQ' }, { tap: 'SEQ' }],     // STEP, PATTERN, GRIDS 1/2
   fx: [{ sel: 1 }, { hold: 'FX' }],                            // the PERFORM layer, FX held
   ble: [],                                                      // no page: TRACKS, as it stays

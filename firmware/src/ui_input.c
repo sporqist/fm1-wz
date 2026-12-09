@@ -1293,14 +1293,14 @@ static void lock_knob(uint32_t c, int32_t s)
 {
     uint32_t id = lock_id(c), st = lock_step(), i;
     int16_t cur;
-    if (id >= P_COUNT || st >= NSTEP)
+    if (id >= P_NPARAM || st >= NSTEP)
         return;
     for (i = 0; i < 16u; i++)                         /* edited: no key down is a tap any more */
         if (ui.step_t0[i])
             ui.step_t0[i] |= 2u;
     step_hold_on(ui.held);
     if (!lock_get(song.sel, st, id, &cur))
-        cur = motion_rest(song.sel, id);
+        cur = lock_rest(song.sel, id);
     lock_set(song.sel, st, id, knob_turn(EN_K1 + c, track_desc(TSEL, id), cur, s));
     ui.hot_col = (uint8_t)c;
     ui.hot_t = 40;
@@ -1330,7 +1330,7 @@ static void ocd_poll(uint32_t now)
     if (!(ui.ocd_t0 & 2u)) {
         uint32_t ids[MO_W] = {0}, c, id;
         for (c = 0; c < 4u; c++)
-            if ((id = lock_id(c)) < P_COUNT)
+            if ((id = lock_id(c)) < P_NPARAM)
                 ids[id >> 5] |= 1u << (id & 31u);
         lock_clear_step(song.sel, ui.ocd_si, ids);
         lock_clear_say(" LOCKS CLEARED");

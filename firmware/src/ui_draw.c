@@ -2044,13 +2044,15 @@ static void graph_chorus(void)
     }
 }
 
-/* ARP 1/2 and 2/2 (seq.c arp_*): the note sounding in large, the chord's notes under it and what the keys do; at the
- * right a pass of the pattern (MODE over OCT; RND: the notes it picks from), low notes low, the note sounding filled */
+/* ARP 1/3 .. 3/3 (seq.c arp_*): the note sounding in large, the chord's notes under it and what the keys do (SRC
+ * STEPS: the steps' CHORD); at the right a pass of the pattern (MODE over OCT; RND: the notes it picks from), low notes
+ * low, the note sounding filled */
 static void graph_arp(void)
 {
     const track_t *t = TSEL;
-    const arp_t *a = arp_at(song.sel);
-    uint32_t n = a ? a->n : 0u, mine = n != 0, pass, len, i, cur;   /* (n: the ISR may change it meanwhile) */
+    const arp_t *a = arp_shown(song.sel);
+    uint32_t n = a ? a->n : 0u, mine = n != 0, pass, len, i, cur, steps = arp_get(t, P_ASRC) == 1;   /* (n: the ISR
+                                                     * may change it meanwhile) */
     int32_t lo, hi, x;
     char b[40];
     if (!arp_get(t, P_AMODE)) {
@@ -2069,10 +2071,11 @@ static void graph_arp(void)
             b[i] = 0;
             x = (int32_t)i + 1;
         }
-    md_ink(4, 44, mine ? b : !keys_mode() ? "SEL: KEYS ON" : "HOLD KEYS");
+    md_ink(4, 44, mine ? b : steps ? "PLAYS THE STEPS" : !keys_mode() ? "SEL: KEYS ON" : "HOLD KEYS");
     if (mine && x)
         md_ink(4, 58, b + x);
-    md_ink(4, 76, !mine ? "" : arp_get(t, P_ALATCH) ? "LATCHED" : "HELD");
+    md_ink(4, 76, steps ? N_ACHORD[(mine ? a->chord : (uint32_t)arp_get(t, P_ACHORD)) % ARP_NCHORD]
+                        : !mine ? "" : arp_get(t, P_ALATCH) ? "LATCHED" : "HELD");
     cv_hdot(100, 235, 88, C_INK);
     if (!mine)
         return;
@@ -2166,8 +2169,8 @@ static uint32_t graph_signature(void)
     if (pg->graph == GR_SLCR && t->p[P_SLCR])
         h ^= (sl[song.sel].idx + 1u) * 2654435761u;
     if (pg->graph == GR_ARP) {                        /* the arp's chord and its note sounding (seq.c, the ISR's) */
-        h ^= (uint32_t)keys_mode() * 99991u;
-        const arp_t *a = arp_at(song.sel);
+        h ^= (uint32_t)keys_mode() * 99991u + t->arp * 2654435761u;
+        const arp_t *a = arp_shown(song.sel);
         for (i = 0; a && i < a->n; i++)
             h = (h ^ (uint32_t)(uint8_t)a->up[i]) * 16777619u;
         if (a)

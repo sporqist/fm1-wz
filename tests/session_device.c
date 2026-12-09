@@ -797,6 +797,10 @@ unsigned device_arp_next(unsigned o) { return arp[o].beat * arp[o].den + arp[o].
 unsigned device_arp_notes(unsigned o) { return arp[o].n; }
 unsigned device_arp_track(unsigned o) { return arp[o].trk; }
 unsigned device_arp_steps(void) { return arp_steps; }
+/* .. SRC STEPS: track k's arpeggios (seq.c sarp_*), as the KEYS arps' */
+unsigned device_sarp_log(unsigned k, unsigned n) { return sarp_log[k % NTRK][n & 255u]; }
+unsigned device_sarp_next(unsigned k) { return sarp[k % NTRK].beat * sarp[k % NTRK].den + sarp[k % NTRK].sub; }
+unsigned device_sarp_steps(void) { return sarp_steps; }
 
 /* Full control on the guest (bt_edit.c): what each unit holds and shows. */
 int device_full_control(void) { return ws_full_control(); }

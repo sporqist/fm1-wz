@@ -1246,10 +1246,10 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
     }
     if (action == LIVE_UNLOCK) {                      /* (bt_edit.c: a guest's lock clear) */
         uint32_t ids[MO_W] = {0};
-        if (id < P_COUNT) ids[id >> 5] = 1u << (id & 31u);
+        if (id < P_NPARAM) ids[id >> 5] = 1u << (id & 31u);   /* (P_ACHORD: the arp's CHORD) */
         if (value < NSTEP) {
-            lk_clear_step(&mo.b, track, value, id < P_COUNT ? ids : 0);
-        } else if (id < P_COUNT) {
+            lk_clear_step(&mo.b, track, value, id < P_NPARAM ? ids : 0);
+        } else if (id < P_NPARAM) {
             for (unsigned s = 0; s < NSTEP; ++s) lk_clear_step(&mo.b, track, s, ids);
         } else {
             lock_release(track);
@@ -1301,7 +1301,7 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
         if (lock_held(track, id)) mo.under[track][id] = (int16_t)v;
     } else if (action == LIVE_GLOBAL && id < G_COUNT && rp_musical_global(id)) {
         song.g[id] = g_loaded(id, (int32_t)value);
-    } else if (action == LIVE_LOCK && id < P_COUNT && (value >> 8) < NSTEP && motion_param(id)) {
+    } else if (action == LIVE_LOCK && (value >> 8) < NSTEP && lock_param(id)) {
         if (lk_put(&mo.b, lk_key(track, value >> 8, id), (int8_t)value, 1) < 0) mo.lfull = 1;
     } else if (action == LIVE_MOTION) {
         if (value == 1) mo.b.on |= (uint8_t)(1u << track);

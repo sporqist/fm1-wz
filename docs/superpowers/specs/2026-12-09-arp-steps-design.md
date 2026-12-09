@@ -15,13 +15,14 @@ Owner decisions of 2026-12-09, built on the arpeggiator of 1.4.0 (seq.c `arp_*`,
 - `track_t.arp` (packed word, params.c `arp_wget`) grows by three fields, each 0 = the old behaviour: SRC (bit 19, 1 bit: KEYS / STEPS), CHORD (bits 20..23: OCT 5TH MAJ MIN SUS2 SUS4 MAJ7 MIN7 DOM7), DEST (bits 24..27: PITCH L.TUN R.TUN F.CUT T1..T8). Ids `P_ASRC P_ACHORD P_ADEST` follow `P_ASLIDE` (`ARP_NP` 10).
 - CHORD set (intervals from the step's note): OCT 0 (the root alone; OCT spreads it), 5TH 0 7, MAJ 0 4 7, MIN 0 3 7, SUS2 0 2 7, SUS4 0 5 7, MAJ7 0 4 7 11, MIN7 0 3 7 10, DOM7 0 4 7 10.
 - **CHORD is lockable per step** through the lock bank (lockbank.c), knob id `P_ACHORD` (90; the key's 7-bit id fits). A held step + the CHORD knob locks it, as any lock. `lock_param(id)` = the recordable knobs plus `P_ACHORD`; motion_step skips it (no `p[]` slot); the ISR reads it at the step (`lk_find`). It travels in a session as `LIVE_LOCK`, in the replica and the project's bank like every lock.
-- Runtime: `sarp[NTRK]` (an `arp_t` per track for STEPS), one shared beat counter; on each track `adst` / `anote` (the destination an own-engine DEST holds and the arp note it plays).
+- Runtime: `sarp[NTRK]` (an `arp_t` per track for STEPS), one shared beat counter (`sbt`); on each track `adst` / `anote` (the destination an own-engine DEST holds and the arp note over the root it plays).
+- One note player: `arp_step` plays the notes of both kinds (`a->steps` tells them apart: a STEPS one logs to `sarp_log`, never sets `key_nt`, never records).
 
 ## Timing (STEPS)
 
 - A track's step that **fires** (on, not a TIE, PROB / condition / FILL passed, the track not following Grids, not held by REPEAT STEP) starts an arpeggio over CHORD from the step's note (its lock, else the track's CHORD). An accented step's arpeggio plays accented; RATCH is not used on a STEPS track.
 - **Length: the step, extended by TIEs.** The arpeggio runs from the step's hit until the track's next step begins; a TIE step lets it run on (as TIE holds a note); a rest or a skipped step ends it and starts nothing. This is the existing gate/TIE rule applied to the whole arpeggio. GATE still shapes each arp note.
-- Notes sit on the same grid as a KEYS arp (RATE from the beat, SWING for 1/8 1/16 1/32). The first note plays at the step's hit (also a NUDGEd one); a step that falls on a grid point plays its first note there. Pattern place `i` = arp step N - N at the hit; RND rolls (run, track, N) as today.
+- Notes sit on the same grid as a KEYS arp (RATE from the beat, SWING for 1/8 1/16 1/32). The first note plays at the step's hit (also a NUDGEd one); a step that falls on a grid point plays its first note there, and a hit less than a quarter arp step before a grid point counts as that point (no second note right after it). Pattern place `i` = arp step N - N at the hit; RND rolls (run, track, N) as today.
 - MODE, RATE, OCT, GATE, ACCNT, SLIDE as for KEYS; PLAYD = UP (a chord has no pressed order). LATCH is KEYS-only.
 - **No feedback:** a STEPS arp never records (live record writes arp notes only for SRC KEYS, DEST the track's own pitch).
 - Runs only while playing (steps fire only then); STOP, PLAY, a session begun or ended end every STEPS arpeggio.

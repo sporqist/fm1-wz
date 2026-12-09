@@ -57,6 +57,9 @@ static const char *const N_ARATE[] = {"1/4", "1/8", "8T", "1/16", "16T", "1/32"}
 static const char *const N_AGATE[] = {"TRK", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
 static const char *const N_AACC[] = {"OFF", "1ST", "2ND", "3RD", "4TH", "RND"};
 static const char *const N_ASLIDE[] = {"OFF", "2ND", "3RD", "4TH", "ALL", "RND"};
+static const char *const N_ASRC[] = {"KEYS", "STEPS"};
+#define ARP_NCHORD 9u                                    /* seq.c ARP_CHORD: the intervals */
+static const char *const N_ACHORD[ARP_NCHORD] = {"OCT", "5TH", "MAJ", "MIN", "SUS2", "SUS4", "MAJ7", "MIN7", "DOM7"};
 static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR"};   /* INSERT
                                                                      * TYPE (IT_; insert.c) */
 static const char *const N_IBITS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -135,13 +138,15 @@ static const param_desc_t TP[P_NPARAM] = {
     [P_ALATCH] = PE("LATCH", N_ONOFF, 0),
     [P_AACC] = PE("ACCNT", N_AACC, 0),
     [P_ASLIDE] = PE("SLIDE", N_ASLIDE, 0),
+    [P_ASRC] = PE("SRC", N_ASRC, 0),               /* KEYS as before */
+    [P_ACHORD] = PE("CHORD", N_ACHORD, 0),         /* OCT: the step's note alone (OCT spreads it) */
 };
 /* the ARP page's GATE and SLIDE on a model without a note length (no gate): an empty column, no knob */
 static const param_desc_t TP_NONE = PD("-", F_INT, 0, 0, 0);
 
 /* the arpeggiator's settings in track_t.arp: a field each (MODE 3 bits, RATE 3, OCT 2, GATE 4, LATCH 1, ACCNT 3,
- * SLIDE 3), each the offset from its default, so a track at 0 has the power-on settings (ARP OFF) */
-static const uint8_t ARP_SH[ARP_NP] = {0, 3, 6, 8, 12, 13, 16}, ARP_W[ARP_NP] = {3, 3, 2, 4, 1, 3, 3};
+ * SLIDE 3, SRC 1, CHORD 4), each the offset from its default, so a track at 0 has the power-on settings (ARP OFF) */
+static const uint8_t ARP_SH[ARP_NP] = {0, 3, 6, 8, 12, 13, 16, 19, 20}, ARP_W[ARP_NP] = {3, 3, 2, 4, 1, 3, 3, 1, 4};
 static int32_t arp_wget(uint32_t w, uint32_t id)      /* setting id of the packed word w */
 {
     uint32_t i = id - P_AMODE, m = (1u << ARP_W[i]) - 1u;
@@ -243,6 +248,8 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
         (id == P_ASLIDE || (uint32_t)t->p[P_MODEL] % NMODELS != DM_SMPL))
         return &TP_NONE;                              /* the arp: GATE on a note with a length (ACID, SAMPLE), SLIDE
                                                        * where the voice glides (ACID) */
+    if ((id == P_ALATCH || id == P_ACHORD) && (arp_get(t, P_ASRC) == 1) == (id == P_ALATCH))
+        return &TP_NONE;                              /* .. LATCH the keys' (SRC KEYS), CHORD the steps' (SRC STEPS) */
     return &TP[id];
 }
 

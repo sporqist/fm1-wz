@@ -6690,8 +6690,8 @@ static void test_keys_release_anywhere(void)
     check("KEYS: ... and its own release ends the new one", !(trk[0].v[0].x[2] & 1));
 }
 
-/* ARP (the arpeggiator, seq.c arp_*): KEYS on or off the ARP pages (again: 2/2, then 1/2), the selected track's
- * MODE RATE OCT GATE / LATCH ACCNT SLIDE, ARP's LED lit (owner 2026-12-09: Grids is SEQ's). MODE on: a
+/* ARP (the arpeggiator, seq.c arp_*): KEYS on or off the ARP pages (again: 2/3, 3/3, then 1/3), the selected track's
+ * MODE RATE OCT GATE / SRC CHORD LATCH / ACCNT SLIDE (CHORD SRC STEPS', LATCH SRC KEYS'), ARP's LED lit (owner 2026-12-09: Grids is SEQ's). MODE on: a
  * chord on the keys is the arp's (the page shows it), one note at a time, no KEYS note; GATE and SLIDE empty columns
  * on a drum (no note length, no glide), shown on ACID */
 static void test_arp_page(void)
@@ -6700,16 +6700,23 @@ static void test_arp_page(void)
     int16_t prev = -128;
     ui_host_init();
     tap(B_ARP);
-    check("ARP, KEYS off: the arpeggiator (ARP 1/2)", cur_page()->fam == FAM_ARP && cur_page()->id[0] == P_AMODE);
+    check("ARP, KEYS off: the arpeggiator (ARP 1/3)", cur_page()->fam == FAM_ARP && cur_page()->id[0] == P_AMODE);
     tap(B_HOME);
     tap(B_SCL);
     tap(B_ARP);
-    check("ARP, KEYS on: ARP 1/2 (MODE RATE OCT GATE), its LED lit", cur_page()->fam == FAM_ARP &&
+    check("ARP, KEYS on: ARP 1/3 (MODE RATE OCT GATE), its LED lit", cur_page()->fam == FAM_ARP &&
           cur_page()->id[0] == P_AMODE && cur_page()->id[3] == P_AGATE && led_on(panel.btn[B_ARP]));
     tap(B_ARP);
-    k = cur_page()->id[0] == P_ALATCH && cur_page()->id[2] == P_ASLIDE;
+    k = cur_page()->id[0] == P_ASRC && cur_page()->id[1] == P_ACHORD && cur_page()->id[3] == P_ALATCH &&
+        track_desc(&trk[0], P_ACHORD) == &TP_NONE && track_desc(&trk[0], P_ALATCH) == &TP[P_ALATCH];
+    arp_set(&trk[0], P_ASRC, 1);
+    k &= track_desc(&trk[0], P_ACHORD) == &TP[P_ACHORD] && track_desc(&trk[0], P_ALATCH) == &TP_NONE;
+    arp_set(&trk[0], P_ASRC, 0);
     tap(B_ARP);
-    check("ARP again: ARP 2/2 (LATCH ACCNT SLIDE), then 1/2", k && cur_page()->id[0] == P_AMODE);
+    k &= cur_page()->id[0] == P_AACC && cur_page()->id[1] == P_ASLIDE;
+    tap(B_ARP);
+    check("ARP again: ARP 2/3 (SRC CHORD LATCH: CHORD -- under KEYS, LATCH -- under STEPS), 3/3 (ACCNT SLIDE), then 1/3",
+          k && cur_page()->id[0] == P_AMODE);
     old_set_model(&trk[0], DM_K909);
     ui.force = 1;
     ui_frame();
@@ -6719,7 +6726,7 @@ static void test_arp_page(void)
     old_set_model(&trk[0], DM_ACID);
     turn(EN_K1, 1);                                  /* MODE: UP */
     ui_frame();
-    check("ARP 1/2 KNOB 1: MODE UP on the selected track", arp_get(&trk[0], P_AMODE) == 1 && track_desc(&trk[0], P_AGATE) == &TP[P_AGATE]);
+    check("ARP 1/3 KNOB 1: MODE UP on the selected track", arp_get(&trk[0], P_AMODE) == 1 && track_desc(&trk[0], P_AGATE) == &TP[P_AGATE]);
     keys(1u << 14 | 1u << 7 | 1u << 11);             /* G4 C4 E4 */
     for (k = 0; k < 3000u; k++) {                    /* ~2.2 s at 120 BPM, stopped: the arp on the tempo */
         ui_frame();
@@ -10196,6 +10203,34 @@ static void test_lock_before_hold(void)
     check("locks: a turn 0.1 s after the press writes the lock, turns the off step on; the release toggles nothing",
           ok && trk[0].step[4].on);
 }
+/* the arp's CHORD (ARP 2/3, SRC STEPS): a held step + KNOB 2 locks it (the track's CHORD untouched); SRC not lockable;
+ * under SRC KEYS CHORD is no knob, so no lock */
+static void test_lock_arp_chord(void)
+{
+    uint32_t i, ok, id0, id1;
+    int16_t v = 0;
+    lock_fresh();
+    for (i = 0; i < NPAGES && PAGES[i].id[0] != P_ASRC; i++)
+        ;
+    arp_set(&trk[0], P_ASRC, 1);
+    open_page_at(i);
+    id0 = held_turn(0, 1);
+    grid_up(WHITE[4]);
+    ok = id0 == P_NPARAM && arp_get(&trk[0], P_ASRC) == 1 && mo.b.count == 0u;
+    id1 = held_turn(1, 1);
+    grid_up(WHITE[4]);
+    ok &= id1 == P_ACHORD && lock_get(0, 4, P_ACHORD, &v) && v == 1 && arp_get(&trk[0], P_ACHORD) == 0 &&
+          mo.b.count == 1u;
+    memset(&mo.b, 0, sizeof mo.b);
+    arp_set(&trk[0], P_ASRC, 0);
+    ui_frame();
+    id1 = held_turn(1, 1);
+    grid_up(WHITE[4]);
+    ok &= id1 == P_NPARAM && mo.b.count == 0u;
+    arp_set(&trk[0], P_ASRC, 0);
+    check("locks: ARP 2/3, SRC STEPS: a held step + CHORD locks the step's CHORD (5TH there, the track's OCT kept); SRC "
+          "no lock; SRC KEYS: CHORD no knob, no lock", i < NPAGES && ok);
+}
 static void test_lock_cells(void)
 {
     char want[16], val[12], m[16];
@@ -10838,6 +10873,7 @@ int main(void)
     test_env_while_step_held();
     test_lock_entry_every_page();                    /* parameter locks: entry and clearing */
     test_lock_before_hold();
+    test_lock_arp_chord();
     test_lock_cells();
     test_lock_full();
     test_lock_clear_page();

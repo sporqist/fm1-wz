@@ -3,7 +3,9 @@
 /* The arpeggiator (seq.c arp_*): KEYS on a track whose ARP MODE is on. Its notes in the block a step of a track at the
  * arp's RATE plays (every RATE, SWING, a tempo with remainders, an external clock), stopped on the tempo from the first
  * key; MODE's orders and OCT, LATCH, ACCNT and SLIDE; a drum transposed; live recording into the steps; the cost of a
- * block. Hits are logged as perform_test.c logs them (a voice's age changes). */
+ * block. SRC STEPS: each step that plays starts an arpeggio over CHORD from its note (its grid, its length, TIE, a
+ * rest, PROB, a CHORD lock, the step's accent, no recording, the keys left alone, its cost with every track on it).
+ * Hits are logged as perform_test.c logs them (a voice's age changes). */
 #include <time.h>
 #include "drum_host.h"
 
@@ -499,6 +501,261 @@ static void test_cost(void)
 }
 #endif
 
+/* ---- SRC STEPS (seq.c sarp_*): the steps make the arpeggios */
+/* arp_fresh, SRC STEPS, CHORD chord, track 1's steps at DIV div (N_DIV id: 0 = 1/4, 2 = 1/16) */
+static void steps_fresh(int32_t bpm, uint32_t rate, uint32_t chord, uint32_t div)
+{
+    arp_fresh(bpm, DM_ACID, 1, rate);
+    arp_set(&trk[0], P_ASRC, 1);
+    arp_set(&trk[0], P_ACHORD, (int16_t)chord);
+    trk[0].p[P_SDIV] = (int16_t)div;
+}
+static void step_on(uint32_t s, int32_t nt) { trk[0].step[s].on = 1; trk[0].step[s].nt = (int8_t)nt; }
+/* track 1's notes from hit i on are want[0..n) */
+static int notes_are(uint32_t i, const int8_t *want, uint32_t n)
+{
+    uint32_t j;
+    for (j = 0; j < n; j++)
+        if (i + j >= rh_n[0] || rh_nt[0][i + j] != want[j]) {
+            printf("      note %u: %d, wanted %d\n", j, i + j < rh_n[0] ? rh_nt[0][i + j] : 99, want[j]);
+            return 0;
+        }
+    return 1;
+}
+#define Q_BLK(q) ((uint32_t)((q) * 22050.0 / CTL))   /* q quarters at 120 BPM in blocks */
+
+/* one step tied over the bar: its arpeggio on the grid of a track at the arp's RATE, MODE UP over the chord */
+static void steps_grid_case(uint32_t r, int32_t bpm, int32_t swing)
+{
+    static const int8_t maj[9] = {0, 4, 7, 0, 4, 7, 0, 4, 7};
+    uint32_t s, f, bar = 4u * DIV_DEN[ARP_DIV[r]];   /* (the notes in the pattern's bar: then step 1 anew) */
+    char what[160];
+    steps_fresh(bpm, r, 2, 2);
+    song.g[G_SWING] = (int16_t)swing;
+    ref_track(ARP_DIV[r]);
+    step_on(0, 0);
+    for (s = 1; s < 16u; s++) {
+        step_on(s, 0);
+        trk[0].step[s].tie = 1;
+    }
+    transport_req = 1;
+    rh_run(3000);
+    f = rh_n[0] ? rh_at[0][0] : 0u;
+    snprintf(what, sizeof what, "STEPS, ARP %s at %d BPM%s: the tied step's arpeggio in the blocks a %s track plays, "
+             "C E G C ..", RATE_NAME[r], bpm, swing ? ", SWING 60" : "", RATE_NAME[r]);
+    if (bar > rh_n[0])
+        bar = rh_n[0];
+    if (!check(what, rh_n[0] >= (r ? 6u : 4u) && rh_same(0, 7, f, rh_blk, 0, r ? 6u : 3u) &&
+                     notes_are(0, maj, bar < 9u ? bar : 9u)))
+        for (s = 0; s < 6u; s++)
+            printf("      hit %u: T1 block %u note %d, T8 block %u\n", s, rh_at[0][s], rh_nt[0][s], rh_at[7][s]);
+}
+static void test_steps_grid(void)
+{
+    steps_grid_case(0, 120, 0);
+    steps_grid_case(1, 120, 0);
+    steps_grid_case(3, 120, 0);
+    steps_grid_case(5, 120, 0);
+    steps_grid_case(3, 97, 0);
+    steps_grid_case(4, 97, 0);
+    steps_grid_case(3, 120, 60);
+    steps_grid_case(1, 97, 60);
+}
+
+/* quarter steps, RATE 1/16: each step four notes from its own note (CHORD MIN, OCT 1: the root again on the 4th) */
+static void test_steps_length(void)
+{
+    static const int8_t want[16] = {0, 3, 7, 0, 2, 5, 9, 2, 5, 8, 12, 5, -5, -2, 2, -5};
+    static const int8_t want2[4] = {0, 3, 7, 0};
+    uint32_t b0;
+    steps_fresh(120, 3, 3, 0);
+    step_on(0, 0);
+    step_on(1, 2);
+    step_on(2, 5);
+    step_on(3, -5);
+    transport_req = 1;
+    rh_run(Q_BLK(4) + 4u);
+    check("STEPS: each quarter step four 1/16 notes over its own note (MIN: root, 3rd, 5th, root)",
+          rh_n[0] == 16u && notes_are(0, want, 16));
+    check(".. the notes start at the step: the step's hit and the arpeggio's first are one", rh_at[0][0] <= 1u);
+    steps_fresh(120, 3, 3, 0);                        /* a rest ends it, the next step begins anew */
+    step_on(0, 0);
+    step_on(2, 0);
+    transport_req = 1;
+    rh_run(Q_BLK(3) + 4u);
+    b0 = rh_n[0] > 4u ? rh_at[0][4] : 0u;
+    check("STEPS: a rest ends the arpeggio (nothing in it), the next step starts its pattern from the root",
+          rh_n[0] == 8u && rh_count(0, Q_BLK(1) + 2u, Q_BLK(2) - 2u) == 0u && notes_are(0, want2, 4) &&
+          notes_are(4, want2, 4) && b0 + 2u >= Q_BLK(2) && b0 <= Q_BLK(2) + 2u);
+}
+
+/* TIE: the arpeggio runs on through the tied step (its pattern going on); PROB 0 %: the step skipped ends it */
+static void test_steps_tie_prob(void)
+{
+    static const int8_t want[8] = {0, 4, 7, 0, 4, 7, 0, 4};
+    steps_fresh(120, 3, 2, 0);
+    step_on(0, 0);
+    step_on(1, 9);
+    trk[0].step[1].tie = 1;                           /* (a TIE's own NOTE: not used) */
+    transport_req = 1;
+    rh_run(Q_BLK(3) + 4u);
+    check("STEPS: a TIE step lets the arpeggio run on, its pattern going on (8 notes over two quarters, then a rest)",
+          rh_n[0] == 8u && notes_are(0, want, 8));
+    steps_fresh(120, 3, 2, 0);
+    step_on(0, 0);
+    step_on(1, 5);
+    trk[0].step[1].cond = 1;                          /* PROB 0 % */
+    step_on(2, 7);
+    transport_req = 1;
+    rh_run(Q_BLK(3) + 4u);
+    check("STEPS: a step its PROB skips plays nothing and ends the one before (4 + 0 + 4 notes)",
+          rh_n[0] == 8u && rh_nt[0][4] == 7 && rh_count(0, Q_BLK(1) + 2u, Q_BLK(2) - 2u) == 0u);
+}
+
+/* CHORD locked on a step: that step's arpeggio over it, the others over the track's; every CHORD's intervals */
+static void test_steps_chord(void)
+{
+    static const int8_t want[8] = {0, 4, 7, 0, 0, 3, 7, 10};
+    static const int8_t iv[9][5] = {{0, 0, 0, 0, 1}, {0, 7, 0, 7, 2}, {0, 4, 7, 0, 3}, {0, 3, 7, 0, 3}, {0, 2, 7, 0, 3},
+                                    {0, 5, 7, 0, 3}, {0, 4, 7, 11, 4}, {0, 3, 7, 10, 4}, {0, 4, 7, 10, 4}};
+    uint32_t c, ok = 1;
+    int16_t v;
+    steps_fresh(120, 3, 2, 0);
+    step_on(0, 0);
+    step_on(1, 0);
+    lock_set(0, 1, P_ACHORD, 7);                     /* MIN7 on step 2 */
+    transport_req = 1;
+    rh_run(Q_BLK(2) + 4u);
+    check("STEPS: a step's CHORD lock (MIN7) for its arpeggio, the track's CHORD (MAJ) for the others",
+          lock_get(0, 1, P_ACHORD, &v) && v == 7 && rh_n[0] == 8u && notes_are(0, want, 8));
+    {
+        static lk_bank_t b;
+        b = mo.b;
+        lk_seal(&b, 3);
+        check(".. a lock bank holding a CHORD lock is a valid one (saved and loaded)", b.count == 1u && lk_valid(&b, 3));
+    }
+    for (c = 0; c < 9u; c++) {
+        int8_t w[4];
+        uint32_t j;
+        steps_fresh(120, 3, c, 0);
+        arp_set(&trk[0], P_AOCT, 1);
+        step_on(0, 0);
+        transport_req = 1;
+        rh_run(Q_BLK(1) - 2u);
+        for (j = 0; j < 4u; j++)
+            w[j] = iv[c][j % (uint32_t)iv[c][4]];
+        ok &= rh_n[0] == 4u && notes_are(0, w, 4);
+    }
+    check("STEPS: CHORD OCT 5TH MAJ MIN SUS2 SUS4 MAJ7 MIN7 DOM7: their intervals, UP", ok);
+    steps_fresh(120, 3, 0, 0);
+    arp_set(&trk[0], P_AOCT, 2);
+    step_on(0, 0);
+    transport_req = 1;
+    rh_run(Q_BLK(1) - 2u);
+    {
+        static const int8_t oct[4] = {0, 12, 0, 12};
+        check("STEPS: CHORD OCT with OCT 2: the step's note and its octave", rh_n[0] == 4u && notes_are(0, oct, 4));
+    }
+}
+
+/* the step's accent: its notes at 127, the others' at 96 (ACCNT OFF); the keys do not reach a STEPS arp; armed, the
+ * steps stay as they are (no note recorded) */
+static void test_steps_acc_rec(void)
+{
+    uint32_t i, ok = 1;
+    step_t before[NSTEP];
+    steps_fresh(120, 3, 2, 0);
+    step_on(0, 0);
+    step_on(1, 0);
+    trk[0].step[1].acc = 1;
+    transport_req = 1;
+    rh_run(Q_BLK(2) + 4u);
+    for (i = 0; i < 8u && i < rh_n[0]; i++)
+        ok &= rh_vel[0][i] == (i < 4u ? 96u : 127u);
+    check("STEPS: an accented step's arpeggio at 127, a plain one's at 96 (ACCNT OFF)", rh_n[0] == 8u && ok);
+    steps_fresh(120, 3, 2, 2);
+    step_on(0, 0);
+    step_on(4, 5);
+    memcpy(before, trk[0].step, sizeof before);
+    song.rec = 1u;
+    transport_req = 1;
+    rh_run(Q_BLK(4));
+    check("STEPS, armed and playing: the steps unchanged (the arpeggios record nothing)",
+          rh_n[0] >= 2u && !memcmp(before, trk[0].step, sizeof before));
+    song.rec = 0;
+    keys(1u << C4 | 1u << G4);
+    rh_run(40);
+    check(".. keys held: no KEYS arp (the keys play as without the arp)", !arp[0].n && arp_at(0) == 0);
+    keys(0);
+    rh_run(4);
+    steps_fresh(120, 3, 2, 2);
+    step_on(0, 0);
+    transport_req = 1;
+    rh_run(10);
+    transport_req = 2;
+    rh_run(4);
+    check("STEPS: STOP ends the arpeggio", !sarp[0].n);
+}
+
+#ifndef __SANITIZE_ADDRESS__
+/* the STEPS arps' cost at their heaviest: every track SRC STEPS, DOM7 over OCT 4, UP-DN at 1/32 and 240 BPM, every
+ * 1/16 step on (each a new arpeggio): sarp_block timed alone (as test_cost), its note blocks' median */
+static void test_steps_cost(void)
+{
+    uint32_t b, k, s, n = 0, was;
+    uint64_t t0, d, all = 0, a = 0, amed, tmr = ~0ull, nb[256];
+    arp_fresh(240, DM_ACID, 3, 5);
+    for (k = 0; k < NTRK; k++) {
+        if (k)
+            old_set_model(&trk[k], k & 1u ? DM_ACID : DM_K909);
+        arp_set(&trk[k], P_AMODE, 3);
+        arp_set(&trk[k], P_ARATE, 5);
+        arp_set(&trk[k], P_AOCT, 4);
+        arp_set(&trk[k], P_ASRC, 1);
+        arp_set(&trk[k], P_ACHORD, 8);
+        trk[k].p[P_LEVEL] = 100;
+        for (s = 0; s < 16u; s++) {
+            trk[k].step[s].on = 1;
+            trk[k].step[s].nt = (int8_t)(s & 7u);
+        }
+    }
+    transport_req = 1;
+    rh_run(4);
+    for (b = 0; b < 1000u; b++) {
+        t0 = ns_now();
+        d = ns_now() - t0;
+        tmr = d < tmr ? d : tmr;
+    }
+    for (b = 0; b < 20000u; b++) {
+        for (k = 0, was = 0; k < NTRK; k++)
+            was += sarp[k].idx;
+        t0 = ns_now();
+        sarp_block(CTL / 2u);
+        d = ns_now() - t0 - tmr;
+        a += d;
+        for (k = 0; k < NTRK; k++)
+            was -= sarp[k].idx;
+        if (was && n < 256u)
+            nb[n++] = d;
+        t0 = ns_now();
+        render_mix(0, 0, CTL);
+        all += ns_now() - t0 - tmr;
+    }
+    for (b = 0; b < n; b++)
+        for (k = b + 1u; k < n; k++)
+            if (nb[k] < nb[b]) {
+                d = nb[b];
+                nb[b] = nb[k];
+                nb[k] = d;
+            }
+    amed = n ? nb[n / 2u] : 0;
+    printf("      host ns: sarp_block %llu a block on average, %llu a note's block (median), a whole block %llu; %u note "
+           "blocks\n", (unsigned long long)(a / 20000u), (unsigned long long)amed, (unsigned long long)(all / 20000u), n);
+    check("STEPS on all 8 tracks at their heaviest: sarp_block under 3 % of a block on average, a note's block under 40 %",
+          n > 100u && a * 33u < all && amed * 5u < all / 20000u * 2u);
+}
+#endif
+
 int main(void)
 {
     test_grid();
@@ -511,8 +768,14 @@ int main(void)
     test_slide_gate();
     test_record();
     test_clock();
+    test_steps_grid();
+    test_steps_length();
+    test_steps_tie_prob();
+    test_steps_chord();
+    test_steps_acc_rec();
 #ifndef __SANITIZE_ADDRESS__                          /* (timed: not under ASan) */
     test_cost();
+    test_steps_cost();
 #endif
     printf(fails ? "arp_test: %d FAILED\n" : "arp_test: all passed\n", fails);
     return fails != 0;

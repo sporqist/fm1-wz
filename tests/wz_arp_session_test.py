@@ -5,8 +5,10 @@ simulated link (wz_fullctl_test.Link).
 Each player's arp plays on both units from its inputs only: the settings (ARP ids as knobs, through EDIT / ACK and the
 replica) and the chord, stamped by the host and applied at its tick on both. Checked: the host's arp (track 0, UP) and the
 guest's (track 1, RND with random accents at 1/32) play the same steps on both units (each step's track, note and accent, by its arp
-step N), stopped and playing, through chord changes; a host chord lost on the air is repaired by the refresh. (Outside
-a session each unit's arp is its own: arp_test.c.)"""
+step N), stopped and playing, through chord changes; a host chord lost on the air is repaired by the refresh. SRC STEPS:
+the arpeggios the steps make (the host's track 0, UP over MAJ; the guest's track 1, RND over MAJ7 at 1/32, a step's
+CHORD locked by the guest) play alike on both units with no arp traffic on the air. (Outside a session each unit's arp
+is its own: arp_test.c.)"""
 from pathlib import Path
 import sys
 import tempfile
@@ -14,9 +16,10 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_pair import PLAY  # noqa: E402
 from session_replica_test import compile_pair  # noqa: E402
-from wz_fullctl_test import Link  # noqa: E402
+from wz_fullctl_test import FAM_SEQ, Link  # noqa: E402
 
-MODE, RATE, OCT, GATE, LATCH, ACC, SLIDE = range(7)
+MODE, RATE, OCT, GATE, LATCH, ACC, SLIDE, SRC, CHORD = range(9)
+P_ACHORD = 90                                # (core.h: the CHORD a step's lock holds)
 UP, RND = 1, 5
 RP_NOTE = 0xB4
 LIVE_ARP_HI, LIVE_ARP = 18, 19
@@ -33,6 +36,19 @@ def same_steps(link, o, label, window=24, need=6):
         assert a == b, (label, o, n, hex(a), hex(b))
         played += a != 0
     assert played >= need, (label, o, played, end)
+    return played
+
+
+def same_sarp(link, k, label, window=32, need=6):
+    """track k's STEPS arp: its last window steps, played by both units alike (and some played)"""
+    h, g = link.units
+    end = min(h.device_sarp_next(k), g.device_sarp_next(k)) - 2
+    played = 0
+    for n in range(max(end - window, 0), end):
+        a, b = h.device_sarp_log(k, n), g.device_sarp_log(k, n)
+        assert a == b, (label, k, n, hex(a), hex(b))
+        played += a != 0
+    assert played >= need, (label, k, played, end)
     return played
 
 
@@ -97,6 +113,34 @@ def run(folder, lib):
     link.until(lambda: not any(d.device_arp_notes(o) for d in (h, g) for o in (0, 1)), "chords end")
     link.converged("arps ended")
     done.append("ended")
+
+    # SRC STEPS (playing): the host's track 0 and the guest's track 1 arpeggiate their steps; a step's CHORD locked
+    h.device_arp_edit(0, SRC, 1)
+    h.device_arp_edit(0, CHORD, 2)
+    g.device_arp_edit(1, SRC, 1)
+    g.device_arp_edit(1, CHORD, 6)
+    link.until(lambda: all(h.device_arp_get(k, i) == g.device_arp_get(k, i) for k in (0, 1) for i in range(9)) and
+               h.device_arp_get(1, SRC) == 1 and h.device_arp_get(0, CHORD) == 2 and h.device_arp_get(1, CHORD) == 6,
+               "STEPS settings")
+    for dev, k in ((h, 0), (g, 1)):
+        dev.device_track_select(k)
+        dev.device_full_page(FAM_SEQ)
+        for step in (0, 5, 8, 13):
+            dev.device_step(step)
+    g.device_lock_set(1, 8, P_ACHORD, 3)
+    link.until(lambda: h.device_lock_held(1, 8, P_ACHORD) == g.device_lock_held(1, 8, P_ACHORD) == 3, "CHORD lock")
+    link.converged("STEPS steps")
+    assert h.playing() and g.playing()
+    sent = h.device_sarp_steps(), g.device_sarp_steps()
+    link.watch, link.seen = (RP_NOTE,), []
+    link.pump(4 * BLOCKS_A_SECOND)
+    assert h.device_sarp_steps() > sent[0] + 16 and g.device_sarp_steps() > sent[1] + 16
+    same_sarp(link, 0, "STEPS host track")
+    same_sarp(link, 1, "STEPS guest track")
+    assert not any(len(p) == 19 and p[11] in (LIVE_ARP_HI, LIVE_ARP) for _, p in link.seen), "STEPS: arp traffic"
+    link.watch = ()
+    link.converged("STEPS")
+    done.append("SRC STEPS alike, nothing on the air")
     return done
 
 

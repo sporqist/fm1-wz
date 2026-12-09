@@ -10,7 +10,7 @@
  * (2026-11-03) follow in xp2 (4 B a track, the same encoding) of the reserved area: 0 in every record before them, so
  * such a record loads with their power-on values; an FDRG firmware before them ignores them (the format unchanged).
  * PLAY CUT (1.0.0) in xp3 and the arpeggiator's 7 settings (1.4.0, MODE .. SLIDE) in xp4 follow the same way: a record
- * from before them loads with ARP OFF.
+ * from before them loads with ARP OFF; its SRC CHORD DEST (1.4.0, 2026-12-09) in xp5: before them KEYS, OCT, PITCH.
  * "FDRF" (the 15th, 2026-10-24 parameter locks): as "FDRE", but its motion block is gone: the motion and the
  * parameter locks are the slot's lock bank (lockbank.c), its own flash object (storage.c OBJ_LOCKS0 + slot), saved
  * just before the record; the record links it (lk_link: a hash of the bank, lk_n: its count), so a save torn by a
@@ -59,9 +59,12 @@ typedef struct {
 #define PROJ_XP (P_SATK - P_NSTORED)            /* the parameters past the block: 7 (KEYF, SRR, the INSERT) */
 #define PROJ_XP2 (P_SPLAY - P_SATK)             /* .. and after them (xp2: the SAMPLE model's ATK SUS REL LOOP) */
 #define PROJ_XP3 (P_COUNT - P_SPLAY)            /* .. (xp3: its PLAY CUT) */
-#define PROJ_XP4 ARP_NP                         /* the arpeggiator's MODE RATE OCT GATE LATCH ACCNT SLIDE (track_t.arp) */
-typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && PROJ_XP4 == 7 && P_NSTORED == 69 ? 1 : -1];
-                                                /* (FDRE's block: 69; xp 56 B, xp2 32 B, xp3 16 B, xp4 56 B of rsv_mo's) */
+#define PROJ_XP4 7u                             /* the arpeggiator's MODE RATE OCT GATE LATCH ACCNT SLIDE (track_t.arp) */
+#define PROJ_XP5 3u                             /* .. its SRC CHORD DEST (2026-12-09; DEST's byte 0 until it came) */
+typedef char proj_xp_fit[PROJ_XP == 7 && PROJ_XP2 == 4 && PROJ_XP3 == 2 && P_ASRC - P_AMODE == PROJ_XP4 &&
+                         ARP_NP <= PROJ_XP4 + PROJ_XP5 && P_NSTORED == 69 ? 1 : -1];
+                                                /* (FDRE's block: 69; xp 56 B, xp2 32 B, xp3 16 B, xp4 56 B, xp5 24 B of
+                                                 * rsv_mo's) */
 /* a parameter past the block as stored (0 = the power-on value) */
 static uint8_t proj_xp_enc(uint32_t id, int32_t v) { return (uint8_t)(clamp(v, -128, 255) - TP[id].def); }
 typedef struct {
@@ -80,7 +83,9 @@ typedef struct {
     uint8_t xp3[NTRK][PROJ_XP3];                /* FDRG (1.0.0): PLAY CUT (as xp2; 0 before them: KEY, OFF) */
     uint8_t xp4[NTRK][PROJ_XP4];                /* FDRG (1.4.0): the arpeggiator (as xp2; 0 before it: MODE OFF, the
                                                  * power-on settings; an older firmware ignores them) */
-    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3 + PROJ_XP4)];   /* FDRF: reserved, 0 */
+    uint8_t xp5[NTRK][PROJ_XP5];                /* FDRG (1.4.0, 2026-12-09): its SRC CHORD DEST (as xp2; 0 before them:
+                                                 * KEYS, OCT, the track's pitch; an older firmware ignores them) */
+    uint8_t rsv_mo[504 - NTRK * (PROJ_XP + PROJ_XP2 + PROJ_XP3 + PROJ_XP4 + PROJ_XP5)];   /* FDRF: reserved, 0 */
     chain_config_t song;                        /* FDR9: the song (song.c) */
     char name[NAME_LEN];                        /* FDR9: the name (NAME_SET, 0-padded; "" = none) */
     uint16_t pre[NTRK];                         /* FDRD: each track's preset: a factory one's uid, 0x8000 | a user
@@ -107,14 +112,14 @@ static uint32_t proj_arp_get(const project_t *p, uint32_t k)   /* track k's arpe
 {
     uint32_t w = 0, id;
     for (id = P_AMODE; id < P_NPARAM; id++)
-        w = arp_wset(w, id, TP[id].def + (int8_t)p->xp4[k][id - P_AMODE]);
+        w = arp_wset(w, id, TP[id].def + (int8_t)(id < P_ASRC ? p->xp4[k][id - P_AMODE] : p->xp5[k][id - P_ASRC]));
     return w;
 }
 static void proj_arp_set(project_t *p, uint32_t k, uint32_t w)   /* .. stored */
 {
     uint32_t id;
     for (id = P_AMODE; id < P_NPARAM; id++)
-        p->xp4[k][id - P_AMODE] = proj_xp_enc(id, arp_wget(w, id));
+        *(id < P_ASRC ? &p->xp4[k][id - P_AMODE] : &p->xp5[k][id - P_ASRC]) = proj_xp_enc(id, arp_wget(w, id));
 }
 /* an FDRF (or older) record's tracks as FDRG's: the parameters out of steps 0..6's spare bytes, every micro 0 */
 static void proj_xp_move(project_t *q)
