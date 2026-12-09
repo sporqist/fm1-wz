@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from session_pair import ALGO, HOME, K1, K2, OK, PLAY, device, take  # noqa: E402
+from session_pair import ALGO, BACK, ENV, HOME, K1, K2, OK, PLAY, device, take  # noqa: E402
 from session_replica_test import choose, compile_pair, select_row  # noqa: E402
 
 FAM_FX, FAM_SEQ = 3, 4
@@ -181,6 +181,42 @@ def run(folder, lib):
         link.until(lambda: h.device_lock_held(1, 3, p_fcut) == g.device_lock_held(1, 3, p_fcut) == -1000,
                    f"{state} lock clear")
         link.converged(f"{state} locks")
+        # the same by hand on the guest's panel (hardware fullctl step 9): ENV (STEPS), FILTER 1/2, step 6 held, CUT
+        # turned: a lock; OCT- tapped with the step held: cleared. (On a SEQ page a held step's K1 is its PROB.)
+        g.device_button(HOME)
+        g.device_track_select(1)
+        slot = knob_slot(g, FAM_FX, p_fcut)
+        g.device_button(ENV)                 # (off since the join: ws_guest_reset)
+        g.device_step_hold(5, 1)
+        g.device_turn(3 + slot, 3 if h.device_param(1, p_fcut) < 64 else -3)
+        g.device_step_hold(5, 0)
+        locked = g.device_lock_shown(1, 5, p_fcut)
+        assert locked != -1000 and g.device_lock_held(1, 5, p_fcut) == -1000, (state, locked)
+        link.until(lambda: h.device_lock_held(1, 5, p_fcut) == g.device_lock_held(1, 5, p_fcut) == locked,
+                   f"{state} lock by hand")
+        g.device_step_hold(5, 1)
+        g.device_button(BACK)                # OCT- let go at once: this page's locks of the step
+        g.device_step_hold(5, 0)
+        link.until(lambda: h.device_lock_held(1, 5, p_fcut) == g.device_lock_held(1, 5, p_fcut) == -1000,
+                   f"{state} lock by hand cleared")
+        g.device_button(ENV)
+        link.converged(f"{state} locks by hand")
+        # a list of names at its end (hardware fullctl steps 3 and 4 turned FILTER TYPE, K1, past it): the guest's turn
+        # clamps as on one unit, both units end on the same name, and a turn further past the end changes nothing
+        p_ftype = g.device_p_ftype()
+        g.device_button(HOME)
+        g.device_track_select(2)
+        tslot = knob_slot(g, FAM_FX, p_ftype)
+        g.device_turn(3 + tslot, 5)
+        link.until(lambda: h.device_param(2, p_ftype) == g.device_param(2, p_ftype) == 4, f"{state} TYPE to its end")
+        link.converged(f"{state} TYPE end")
+        g.device_turn(3 + tslot, 5)
+        link.converged(f"{state} TYPE past its end")
+        assert h.device_param(2, p_ftype) == g.device_param(2, p_ftype) == 4
+        g.device_turn(3 + tslot, -5)
+        link.until(lambda: h.device_param(2, p_ftype) == g.device_param(2, p_ftype) == 0, f"{state} TYPE back")
+        link.converged(f"{state} TYPE back")
+        g.device_button(HOME)
         results.append(state)
 
     # the song: rows added and set on the guest's SONG page (stopped: a playing song keeps its rows)

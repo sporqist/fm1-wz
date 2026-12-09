@@ -875,6 +875,14 @@ void device_mute(unsigned k) { track_mute_toggle(k); }
 void device_solo_set(unsigned k, unsigned on) { track_solo_set(k, on); }
 void device_lock_set(unsigned k, unsigned s, unsigned id, int v) { lock_set(k, s, id, v); }
 void device_lock_clear(unsigned k, unsigned s) { (void)lock_clear_step(k, s, 0); }
+/* a step key held down (1) or let go (0) on the panel, as a hand holds it: with ENV (STEPS) on a track page, a knob
+ * turned meanwhile locks it there; OCT- tapped meanwhile clears that page's locks of the step (ui_input.c) */
+void device_step_hold(unsigned i, int down)
+{
+    keys(down ? 1u << STEP_KEY[i] : 0u);
+    ui_input();
+}
+int device_p_ftype(void) { return P_FTYPE; }
 unsigned device_live_key(void) { return live_key(); }
 void device_song_page(void)
 {

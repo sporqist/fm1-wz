@@ -62,13 +62,13 @@ A diagnostics build on both units. A hosts, B joins; every step is a script comm
 
 1. Pair: on A `nav SESSION HOST`, on B `nav SESSION JOIN` and pick A's name, compare the digits and `tap OK` on both (as `pairtest` does), until B's screen shows TRACKS. Expect: B shows the normal pages (SYNCING until the probe answer arrives), within a second of READY (the probe answer, 250 ms repeat).
 2. Layout: on A `nav SESSION`, turn SELECT to LAYOUT. Expect SHARED on new settings, SPLIT 1-4 on a unit whose settings predate LAYOUT (turn K1 to SHARED once).
-3. FX, stopped: B `tap FX`, `turn K1 5`. Expect the value on B at once and on A's FX page of the same track; `screen` both.
-4. FX, playing: A `tap PLAY`; repeat 3 with `turn K1 -5` and listen: both outputs change together.
+3. FX, stopped: B `tap FX` (FX opens its family on FILTER 1/2: K1 TYPE, a list of 5 names, K2 CUT), `turn K2 5` away from CUT's nearer end. Expect the value on B at once and on A's FILTER page of the same track; `screen` both. (Turned past its end, TYPE stays where it is: no change to compare.)
+4. FX, playing: A `tap PLAY`; repeat 3 the other way (`turn K2 -5`) and listen: both outputs change together.
 5. Mute and solo: on B, the MUTE screen as on one unit; mute a track, then solo another. Expect both units to mute the same tracks.
 6. Steps, stopped then playing: B `tap SEQ`, `tap F3` (step 1; the white keys F3 .. G5 are the 16 steps). Expect the step on both grids; while playing, both units play the new step on the same pass.
 7. Same step on both: both `tap A3` within a second. Expect B to show CHANGED ON HOST once and both grids to agree.
-8. Same knob on both: both `turn K1 4` and `turn K1 -2` at once. Expect equal values on both screens.
-9. A parameter lock and its clear on B (hold a step, turn K1; clear as on one unit). Expect the lock mark on both grids.
+8. Same knob on both: on FILTER 1/2 both `turn K2 4` and `turn K2 -2` at once. Expect equal values on both screens (the track's knobs; the globals hold device settings, e.g. CLOCK is LINK on B).
+9. A parameter lock and its clear on B: `tap ENV` (STEPS), on FILTER 1/2 hold a step and `turn K2` (on a SEQ page a held step's K1 is its PROB, not a lock); clear with OCT- while the step is held; `tap ENV` again. Expect the lock mark on both grids, then gone on both.
 10. SONG on B: add a row and set its slot. Expect A's SONG page to show the same rows.
 11. PERFORM on B: hold FX, press a black key (an effect). Expect the effect on both outputs.
 12. Refusals on B: TOOLS, rename, CLEAR ALL. Expect TOOLS ON HOST UNIT, RENAME ON HOST UNIT, HOST UNIT ONLY.
