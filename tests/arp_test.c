@@ -284,22 +284,22 @@ static void test_latch(void)
     keys(0);
     n = rh_n[0];
     rh_run(1000);
-    check("ARP LATCH: the chord plays on after the keys are let go", rh_n[0] > n + 4u && arp.n == 2u);
+    check("ARP LATCH: the chord plays on after the keys are let go", rh_n[0] > n + 4u && arp[0].n == 2u);
     keys(1u << G4);
     rh_run(2);
     n = rh_n[0];
     rh_run(500);
     for (i = n; i < rh_n[0]; i++)
         ok &= rh_nt[0][i] == 7;
-    check("ARP LATCH: a new chord replaces it (G4 alone)", ok && rh_n[0] > n + 1u && arp.n == 1u);
+    check("ARP LATCH: a new chord replaces it (G4 alone)", ok && rh_n[0] > n + 1u && arp[0].n == 1u);
     keys(1u << G4 | 1u << C4);
     rh_run(2);
-    check("ARP LATCH: a key added while one is held joins the chord", arp.n == 2u);
+    check("ARP LATCH: a key added while one is held joins the chord", arp[0].n == 2u);
     keys(0);
     rh_run(10);
     arp_set(&trk[0], P_ALATCH, 0);
     rh_run(2);
-    check("ARP: LATCH turned off with no key held: the chord ends", arp.n == 0u);
+    check("ARP: LATCH turned off with no key held: the chord ends", arp[0].n == 0u);
     arp_set(&trk[0], P_ALATCH, 1);
     keys(1u << C4);
     rh_run(10);
@@ -308,10 +308,10 @@ static void test_latch(void)
     rh_run(2);
     n = rh_n[0];
     rh_run(500);
-    check("ARP: MODE OFF ends a latched chord", arp.n == 0u && rh_n[0] == n);
+    check("ARP: MODE OFF ends a latched chord", arp[0].n == 0u && rh_n[0] == n);
     keys(1u << D4);
     rh_run(2);
-    check("ARP OFF: the keys play the track as KEYS (D4 at once)", rh_n[0] == n + 1u && rh_nt[0][n] == 2 && arp.n == 0u);
+    check("ARP OFF: the keys play the track as KEYS (D4 at once)", rh_n[0] == n + 1u && rh_nt[0][n] == 2 && arp[0].n == 0u);
     keys(0);
 }
 
@@ -472,12 +472,12 @@ static void test_cost(void)
         tmr = d < tmr ? d : tmr;
     }
     for (b = 0; b < 20000u; b++) {
-        uint32_t was = arp.idx;
+        uint32_t was = arp[0].idx;
         t0 = ns_now();
         arp_block(CTL / 2u);                          /* (half a block each: the arp's time goes on as one block's) */
         d = ns_now() - t0 - tmr;
         a += d;
-        if (arp.idx != was && n < 256u)
+        if (arp[0].idx != was && n < 256u)
             nb[n++] = d;
         t0 = ns_now();
         render_mix(0, 0, CTL);                        /* (its own arp_block, the other half) */

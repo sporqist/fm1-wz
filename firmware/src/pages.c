@@ -141,7 +141,8 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
         return &GP[id];
     }
     if (id >= P_AMODE && id < P_NPARAM) {             /* the arpeggiator: a copy the knob turns (ui_input: arp_set) */
-        arp_ui = (int16_t)arp_get(TSEL, id);
+        arp_ui = (int16_t)session_value(LIVE_KNOB, song.sel, id, arp_get(TSEL, id));   /* (a guest's: its edit until
+                                                     * the host's echo) */
         arp_ui_id = (uint8_t)id;
         *valp = &arp_ui;
     } else {

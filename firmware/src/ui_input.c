@@ -769,9 +769,13 @@ static __attribute__((noinline)) void edit_param(uint32_t slot, int32_t steps)
 #endif
         if (queued) return;
     }
+    if (vp == &arp_ui) {                              /* the arpeggiator's (pages.c page_desc): in a session as a
+                                                     * knob (bt_arp.c) */
+        if (session_control(LIVE_KNOB, song.sel, arp_ui_id, v, 0))
+            return;
+        arp_set(TSEL, arp_ui_id, v);
+    }
     *vp = (int16_t)v;
-    if (vp == &arp_ui)
-        arp_set(TSEL, arp_ui_id, v);                  /* the arpeggiator's (pages.c page_desc) */
     if (pg->scope == SC_TRACK && vp >= TSEL->p && vp < TSEL->p + P_COUNT) {
         fm1_irq_off();
         smp_set_moved(TSEL, (uint32_t)(vp - TSEL->p));   /* presets.c: a SET keeps its SLOT inside its samples */

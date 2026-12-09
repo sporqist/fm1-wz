@@ -14,6 +14,9 @@ typedef struct {
     uint8_t published, mirror;
 #endif
 } session_note_t;
+#if WZ_WIFI_SESSION
+static void arp_event(const session_note_t *e);       /* (bt_arp.c: a chord's live events) */
+#endif
 static struct {
     session_note_t note[LIVE_COUNT];
     uint32_t epoch, heard, retry;
@@ -109,6 +112,9 @@ static void live_drain(int stopping)
         fm1_irq_off();
         if (e->action == LIVE_RELEASE || e->action == LIVE_KEY_OFF)
             live_voice(e->action, &trk[e->track], e->vel, e->nt, e->owner);
+#if WZ_WIFI_SESSION
+        else if (e->action == LIVE_ARP_HI || e->action == LIVE_ARP) arp_event(e);
+#endif
         else session_event(e->action, e->track, e->vel, e->owner, e->nt);
         fm1_irq_on();
     }
@@ -262,14 +268,25 @@ static uint32_t session_pending(unsigned action, unsigned track, unsigned id, ui
     return current;
 }
 
+/* A chord's events (bt_arp.c) come a block early: the arp applies it at its tick. */
+static int live_due(uint32_t time, unsigned n)
+{
+    int32_t ahead = (int32_t)(live.note[0].at - time);
+#if WZ_WIFI_SESSION
+    if (live.note[0].action == LIVE_ARP_HI || live.note[0].action == LIVE_ARP) return ahead <= (int32_t)(n * FML_TPS * 2);
+#endif
+    return ahead <= (int32_t)(n * FML_TPS / 2);
+}
+
 static void live_block(uint32_t time, unsigned n)
 {
+    if (ws.mode == WS_EDIT) time += (uint32_t)bt_fml.off;
 #if WZ_WIFI_SESSION
+    arp_tick = time;                                  /* (the arps' tick on the host's timeline) */
     live_project_sync();
     if (live.stopping) return;
 #endif
-    if (ws.mode == WS_EDIT) time += (uint32_t)bt_fml.off;
-    while (live.count && (int32_t)(time - live.note[0].at) >= -(int32_t)(n * FML_TPS / 2)) {
+    while (live.count && live_due(time, n)) {
         session_note_t e = live.note[0];
         --live.count;
         for (unsigned i = 0; i < live.count; ++i) live.note[i] = live.note[i+1];
@@ -279,6 +296,10 @@ static void live_block(uint32_t time, unsigned n)
         if (e.run != (uint8_t)live.scope && (e.action < LIVE_RELEASE ||
             (e.action == LIVE_PERF && e.owner) || e.action == LIVE_CUE)) continue;
 #endif
+#if WZ_WIFI_SESSION
+        if (e.action == LIVE_ARP_HI || e.action == LIVE_ARP) arp_event(&e);
+        else
+#endif
         if (e.action >= LIVE_CUE) session_event(e.action, e.track, e.vel, e.owner, e.nt);
         else live_voice(e.action, &trk[e.track], e.vel, e.nt, e.owner);
     }
@@ -287,7 +308,7 @@ static void live_block(uint32_t time, unsigned n)
 static void live_receive(const uint8_t *p, unsigned n)
 {
     if (n != 19 || ws.mode != WS_EDIT || !live.epoch || fml_rd32(p + 1) != live_key() ||
-        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_UNLOCK || p[12] >= NTRK || p[13] > 127)
+        !replica.ready || !bt_fml.off_ok || p[11] > LIVE_ARP || p[12] >= NTRK || p[13] > 127)
         return;
     uint16_t serial = (uint16_t)(p[5] | (uint16_t)p[6] << 8);
     int delta = (int16_t)(serial - live.newest);

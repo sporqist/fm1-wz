@@ -6724,14 +6724,14 @@ static void test_arp_page(void)
             notes++;
         }
     }
-    check("ARP UP, stopped: C4 E4 G4 in turn, a note a 1/16 (8 a second at 120 BPM)", ok && arp.n == 3u && notes >= 17u &&
+    check("ARP UP, stopped: C4 E4 G4 in turn, a note a 1/16 (8 a second at 120 BPM)", ok && arp[0].n == 3u && notes >= 17u &&
           notes <= 18u);
     snap_page("arp_chord");
     check("ARP page: the chord drawn (the pattern's pass at the right)", fb_lit(80, 180) > 300);
     keys(0);
     for (k = 0; k < 10u; k++)
         ui_frame();
-    check("ARP, LATCH off: the keys let go end the chord", arp.n == 0u);
+    check("ARP, LATCH off: the keys let go end the chord", arp[0].n == 0u);
     tap(B_SCL);                                      /* KEYS off on the ARP page */
     tap(B_ARP);
     check("KEYS off on the ARP page: ARP opens GRIDS", cur_page()->fam == FAM_GRIDS);

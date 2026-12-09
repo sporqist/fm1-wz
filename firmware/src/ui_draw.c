@@ -2058,7 +2058,8 @@ static void graph_chorus(void)
 static void graph_arp(void)
 {
     const track_t *t = TSEL;
-    uint32_t n = arp.n, mine = arp.trk == song.sel && n, pass, len, i, cur;   /* (n: the ISR may change it meanwhile) */
+    const arp_t *a = arp_at(song.sel);
+    uint32_t n = a ? a->n : 0u, mine = n != 0, pass, len, i, cur;   /* (n: the ISR may change it meanwhile) */
     int32_t lo, hi, x;
     char b[40];
     if (!arp_get(t, P_AMODE)) {
@@ -2066,10 +2067,10 @@ static void graph_arp(void)
         md_ink(4, 44, "MODE TURNS IT ON");
         return;
     }
-    md_text(4, 4, &MD_F3, 4, mine ? (note_text(b, 60 + arp.cur), b) : "--", C_INK);
+    md_text(4, 4, &MD_F3, 4, mine ? (note_text(b, 60 + a->cur), b) : "--", C_INK);
     b[0] = 0;
     for (i = 0; mine && i < n && i < 6u; i++) {    /* the chord low to high (2 lines) */
-        note_text(b + str_len(b), 60 + arp.up[i]);
+        note_text(b + str_len(b), 60 + a->up[i]);
         str_append(b, i == 2u ? "\n" : " ", sizeof b);
     }
     for (i = 0, x = 0; b[i]; i++)
@@ -2084,13 +2085,13 @@ static void graph_arp(void)
     cv_hdot(100, 235, 88, C_INK);
     if (!mine)
         return;
-    arp_pick(t, 0, &pass);
+    arp_pick(a, t, 0, &pass);
     len = pass < 32u ? pass : 32u;
-    lo = arp.up[0];
-    hi = arp.up[n - 1u] + 12 * (clamp(arp_get(t, P_AOCT), 1, 4) - 1);
-    cur = arp.idx ? (arp.idx - 1u) % pass : 0xFFFFFFFFu;
+    lo = a->up[0];
+    hi = a->up[n - 1u] + 12 * (clamp(arp_get(t, P_AOCT), 1, 4) - 1);
+    cur = a->idx ? (a->idx - 1u) % pass : 0xFFFFFFFFu;
     for (i = 0; i < len; i++) {
-        int32_t nt = arp_pick(t, i, &pass), x0 = 100 + (int32_t)(i * 136u / len), w = (int32_t)(136u / len) - 1;
+        int32_t nt = arp_pick(a, t, i, &pass), x0 = 100 + (int32_t)(i * 136u / len), w = (int32_t)(136u / len) - 1;
         int32_t y = 80 - (hi > lo ? (nt - lo) * 72 / (hi - lo) : 36);
         if (arp_get(t, P_AMODE) != 5 && i == cur)
             cv_ink(x0, y, w > 1 ? w : 1, 88 - y);     /* the note sounding: a bar to the floor */
@@ -2175,11 +2176,11 @@ static uint32_t graph_signature(void)
         h ^= (sl[song.sel].idx + 1u) * 2654435761u;
     if (pg->graph == GR_ARP) {                        /* the arp's chord and its note sounding (seq.c, the ISR's) */
         h ^= (uint32_t)keys_mode() * 99991u;
-        if (arp.trk == song.sel && arp.n) {
-            for (i = 0; i < arp.n; i++)
-                h = (h ^ (uint32_t)(uint8_t)arp.up[i]) * 16777619u;
-            h ^= (arp.idx + 1u) * 2654435761u + (uint32_t)(uint8_t)arp.cur * 389u;
-        }
+        const arp_t *a = arp_at(song.sel);
+        for (i = 0; a && i < a->n; i++)
+            h = (h ^ (uint32_t)(uint8_t)a->up[i]) * 16777619u;
+        if (a)
+            h ^= (a->idx + 1u) * 2654435761u + (uint32_t)(uint8_t)a->cur * 389u;
     }
     if (pg->graph == GR_SLOTS) {
         char nb[NAME_LEN + 1u];

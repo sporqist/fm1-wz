@@ -4,7 +4,7 @@
  * No object contains pointers, running voices, headset bonds or device settings. */
 enum { RP_QUERY = 0xb0, RP_INFO, RP_GET, RP_DATA, RP_NOTE, RP_LAST = RP_NOTE };
 enum { RP_GLOBAL = NTRK, RP_LOCKS, RP_SAMPLE, RP_PROJECT = RP_SAMPLE + SMP_USER_SLOTS, RP_BANK = RP_PROJECT + 4, RP_STAGE = RP_BANK + 4, RP_STAGE_LOCK, RP_PARTS };
-enum { RP_BYTES = 8, RP_VERSION = 3 };
+enum { RP_BYTES = 8, RP_VERSION = 4 };   /* (4: rp_track_t.arp) */
 enum { RP_WIDE = 0x80, RP_SPARSE = 0x40, RP_WIDE_BYTES = 11, RP_SPARSE_BYTES = 16 };
 /* A legacy host ignores the offset in a QUERY. GET offsets stay unchanged. */
 #define RP_WIDE_QUERY 0x31575052u
@@ -92,6 +92,7 @@ static unsigned rp_bulk_unpack(const uint8_t *p, unsigned n, uint8_t *dst, unsig
 typedef struct {
     int16_t p[P_COUNT];
     step_t step[NSTEP];
+    uint32_t arp;                                     /* (track_t.arp: the arpeggiator's settings) */
 } rp_track_t;
 typedef struct { int16_t g[G_COUNT]; uint8_t solo, fill; chain_config_t arrangement; } rp_global_t;
 /* RP_PARTS itself is a transient, checked position object. It never enters
@@ -157,6 +158,7 @@ static void rp_read_track(unsigned k, rp_track_t *out)
         out->p[i] = motion_rest(k, i);
     if (chain.running)
         for (unsigned j = 0; j < 4; ++j) out->p[CHAIN_TIMING[j]] = chain.keep[k][j];
+    out->arp = trk[k].arp;
     if (session_steps_on) {
         memcpy(out->step, session_steps[k], sizeof out->step);
         return;
@@ -190,6 +192,7 @@ static void rp_set_track(unsigned k, const rp_track_t *in)
     track_t *t = &trk[k];
     unsigned model = (unsigned)clamp(in->p[P_MODEL], 0, NMODELS - 1);
     if (model != (unsigned)t->p[P_MODEL]) drum_cut(t);
+    t->arp = in->arp;
     if (song.lfo_in) lfo_restore_track(t);
     for (unsigned i = 0; i < P_COUNT; ++i) {
         const param_desc_t *d = i >= P_E0 && i <= P_E7 ? model_edit(&DMODELS[model], i - P_E0) : &TP[i];
@@ -1269,6 +1272,8 @@ static void session_event(unsigned action, unsigned track, unsigned id, uint32_t
         } else if (session_steps_on) {
             session_steps[track][id] = step;
         }
+    } else if (action == LIVE_KNOB && id >= P_AMODE && id < P_NPARAM) {
+        arp_set(&trk[track], id, (int32_t)value);     /* (the arp's settings: seq.c, bt_arp.c) */
     } else if (action == LIVE_KNOB && id < P_COUNT) {
         track_t *t = &trk[track];
         int v = knob_in(track_desc(t, id), (int32_t)value);

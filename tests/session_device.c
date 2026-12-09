@@ -2,6 +2,7 @@
 /* One complete panel, project, RAM and flash image. The test loads a separate
  * copy for each player, and connects them only at the FM-Link packet boundary. */
 #define FELUCCA_FLASH 1
+#define ARP_TRACE 1                    /* (seq.c: the arps' steps logged) */
 #include <stdint.h>
 static uint8_t hflash[0x100000];
 #define SMP_USER_XIP(k) ((const uint8_t *)hflash + 0xA0000u + (k) * 0x14000u)
@@ -773,6 +774,29 @@ void replica_test_sample_install(unsigned k, unsigned seed)
 }
 #endif
 #if WZ_WIFI_SESSION
+/* The arpeggiators (seq.c, bt_arp.c): a setting as the ARP page writes it, the keys held into the selected track's arp,
+ * and what each player's arp played (its step N & 255: 0x8000 | track << 9 | accent << 8 | note). */
+void device_arp_edit(unsigned k, unsigned id, int v)
+{
+    song.sel = (uint8_t)k;
+    if (!session_control(LIVE_KNOB, k, P_AMODE + id, v, 0)) arp_set(&trk[k], P_AMODE + id, v);
+}
+int device_arp_get(unsigned k, unsigned id) { return arp_get(&trk[k], P_AMODE + id); }
+void device_arp_keys(unsigned k, unsigned mask)
+{
+    static unsigned held;
+    song.sel = (uint8_t)k;
+    if (held & ~mask) arp_keys_off(held & ~mask);
+    for (unsigned key = 0; key < 27u; ++key)
+        if ((mask & ~held) >> key & 1u) arp_key_on(key);
+    held = mask;
+}
+unsigned device_arp_log(unsigned o, unsigned n) { return arp_log[o][n & 255u]; }
+unsigned device_arp_next(unsigned o) { return arp[o].beat * arp[o].den + arp[o].sub; }
+unsigned device_arp_notes(unsigned o) { return arp[o].n; }
+unsigned device_arp_track(unsigned o) { return arp[o].trk; }
+unsigned device_arp_steps(void) { return arp_steps; }
+
 /* Full control on the guest (bt_edit.c): what each unit holds and shows. */
 int device_full_control(void) { return ws_full_control(); }
 int device_param(unsigned k, unsigned id) { return trk[k].p[id]; }
