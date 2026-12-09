@@ -12,8 +12,8 @@ released yet are listed under Unreleased.
   (TIE runs it on; a rest or a skipped step ends it); nothing is recorded back. DEST sends the notes to the track's
   pitch (as before), its LAYER TUNE, RESON TUNE or FILTER CUT (the track hit at the root), or another track's pitch.
   In a shared session STEPS arps play alike on both units with nothing extra on the air. Saved per track; older
-  projects load with SRC KEYS, CHORD OCT, DEST PITCH. An older firmware refuses a lock bank holding a CHORD lock (that
-  project's locks are lost there).
+  projects load with SRC KEYS, CHORD OCT, DEST PITCH. Projects with a CHORD lock lose their locks if loaded
+  by a firmware older than this one (it refuses the whole lock bank; everything else in the project loads).
 - **Headphone reconnects no longer break session pairing or a linked session**: with a remembered headset switched
   off, each unit tried it again every 32 s, and each try held the shared 2.4 GHz radio for about 8 s. A try during
   pairing kept the two units from exchanging keys until it ended, and once the pairing ran out of time (TIMED OUT on

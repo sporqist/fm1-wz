@@ -107,6 +107,12 @@ spec's budget is the measured peak + 25 %: the console's `ble` now prints `heap 
 blocks and headers), and 1b sizes the heap from the device's number. The task stacks are 2 KB (the device measured a
 1.5 KB high-water in fm1-lsdj; `ble` prints each task's unused bytes).
 
+**RAM left under the BLE gate, 2026-12-09 (arp-steps, user decision: accepted for now).** The Bluetooth build's static RAM (`.data + .bss`) is 93844 B against the gate `BLE_RAM_MAX` 94160: **316 B left** (the RAM code region has 20 B, no-init 32 B, the pool 3272 B above its 2 KiB reserve; the WZ_LINK_DIAG build keeps a 1 KiB pool reserve). **The next feature must reclaim static RAM first**, before it adds any. The three best reclaim candidates (not implemented; sizes from the link map):
+
+1. `lk_slot[4]` (`project.c`, 12832 B): the four project slots' lock banks resident in `.bss`. Keeping fewer banks resident or reading the others from flash on demand could free several KB; the biggest single target outside the audio buffers.
+2. `proj_old` + `st_buf` (3840 B each, 7680 B): staging copies of a project. They have the size of `rp_buf` (3840 B, in the pool) and `proj_old` already doubles as cue lock storage (`bt_replica.c`), so one shared buffer (a union) looks possible if their uses never overlap; to be checked.
+3. `cho_buf` (`fx.c`, 4096 B): the chorus line, kept in `.bss` only so the pool keeps its reserve beside the BT heap. The pool has just 3272 B above the reserve, so moving it needs about 0.8 KB reclaimed there too (the 4096 B `.bss` it frees would pay for it); alternatively halve `CHO_LEN` if the sound allows.
+
 ## Checks
 
 - Library pins: a changed pin in a copy of `tools/ble_libs.py` → `ble_libs: cpu/wl82/liba/btctrler.a sha256 … is

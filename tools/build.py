@@ -46,7 +46,7 @@ DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
 SDK_MOUNT = None                    # BLE builds: the JieLi BT SDK (tools/ble_libs.py), mounted read-only at /sdk
 CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
 BLE_RAM_MAX = 94160                 # the Bluetooth build's .data + .bss at most (web editor spec 2026-10-31, Numbers)
-POOL_RESERVE = int(os.environ.get("WZ_POOL_RESERVE", 2048))  # pool kept spare (a diagnostics build may lower it): 8 KiB until 2026-12-08, then 2 KiB for the frozen 1.x line
+POOL_RESERVE = int(os.environ.get("WZ_POOL_RESERVE", 1024 if os.environ.get("WZ_LINK_DIAG") == "1" else 2048))  # pool kept spare (the WZ_LINK_DIAG=1 diagnostics build keeps 1 KiB, the code it adds needs it; WZ_POOL_RESERVE overrides): 8 KiB until 2026-12-08, then 2 KiB for the frozen 1.x line
                                     # (user decision: the headphone SBC queue; growth goes to the new firmware)
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
