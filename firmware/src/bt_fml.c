@@ -268,7 +268,7 @@ static void bt_fml_rx(const uint8_t *p, uint32_t len, uint32_t t)
         ws_menu_receive(p, len);
         return;
     }
-    if (len && (p[0] == WS_READ || p[0] == WS_STATE || p[0] == WS_EDIT_STEPS)) {
+    if (len && p[0] == WS_READ) {
         ws_receive(p, len);
         return;
     }

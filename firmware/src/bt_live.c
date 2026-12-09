@@ -51,18 +51,21 @@ static void live_boundary(uint32_t scope)
         /* Neither a matching knob value nor an unchanged grid mask is
          * sufficient authority to write into the next project or run. */
         for (unsigned i = 0; i < 2; ++i) {
-            ws.peer[i].valid = 0;
             ++ws.peer[i].grant;
             ws.peer[i].last_token = 0;
         }
         if (ws.mode == WS_EDIT) {
             live.count = 0;
             replica.resume = 0;
-            if (ws.pending || ws.menu.op >= WS_TURN || ws_knobs.count) {
-                ws_knobs.active = ws_knobs.count = 0;
-                ++ws_knobs.request;
+#if WZ_WIFI_SESSION
+            if (ws.menu.op >= WS_TURN || ws_load.count) {
+                ws_load.active = ws_load.count = 0;
+                ++ws_load.request;
                 ws_menu_reset();
             }
+#else
+            if (ws.menu.op >= WS_TURN) ws_menu_reset();
+#endif
             if ((scope >> 8) != (live.scope >> 8) || replica.part == RP_PARTS) {
                 /* Retire even an INFO already in flight. A delayed DATA
                  * fragment must not enter the replacement project's buffer. */

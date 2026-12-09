@@ -337,6 +337,25 @@ static void bt_page_off(void)
 static uint8_t bt_auto_done;                        /* the 5 s point passed (.bss: 0 at power-on) */
 static uint8_t bt_boot_clean;                       /* bt_service's first pass: BT_BOOT_CLEAN (bootguard is cleared at
                                                      * 30 s) */
+static int ws_panel_open(void)
+{
+    if (!ws.mode) return 0;
+    if (ws.menu.op >= WS_TURN) {
+        ui_message("WAIT FOR EDIT");
+        return 0;
+    }
+    if (ui.menu == 3u) settings_save();
+    bt_devs_page(0);
+    btp.sel = BTR_HOME;
+    if (ws.menu.cursor.section != WS_PROJECT && ws.menu.cursor.section != WS_VARIATION)
+        ws.menu.cursor = (ws_cursor_t){song.sel, WS_PROJECT, 0, 0};
+    ws_menu_reset();
+    song.seq_mode = 4;
+    ui.menu = 4;
+    ui.force = 1;
+    return 1;
+}
+
 #if FELUCCA_HEADPHONE_AUDIO
 /* A pending USB Host survives a cable swap. A manual Join choice accepts a
  * first offer in this boot; later boots require a confirmed peer identity. */
@@ -405,25 +424,6 @@ static int bt_session_busy(int join)
 
 static int ws_guest_active(void) { return ws.mode == WS_EDIT; }
 
-static int ws_panel_open(void)
-{
-    if (!ws.mode) return 0;
-    if (ws.pending || ws.menu.op >= WS_TURN || ws.menu.queued) {
-        ui_message("WAIT FOR EDIT");
-        return 0;
-    }
-    if (ui.menu == 3u) settings_save();
-    bt_devs_page(0);
-    btp.sel = BTR_HOME;
-    ws.track = ws.menu.cursor.track;
-    ws.bank = ws.panel_bank;
-    ws_menu_reset();
-    song.seq_mode = 4;
-    ui.menu = 4;
-    ui.force = 1;
-    return 1;
-}
-
 static void bt_session_open(int editor)
 {
     int join = song.g[G_CLOCK] == CLK_LINK;
@@ -445,7 +445,7 @@ static void bt_session_open(int editor)
 #if WZ_WIFI_SESSION
         wz_guest_enter();
 #else
-        ws_native_enter();
+        ws_guest_reset();
 #endif
     }
     if (editor) ws_panel_open();
@@ -684,7 +684,7 @@ static void bt_page_input(uint32_t pressed)
         }
         break;
     case BTR_RECOVER:
-        if (ok && !ws.pending && ws.menu.op < WS_TURN && !ws.menu.queued) {
+        if (ok && ws.menu.op < WS_TURN) {
             ws.recovery_local = !ws.mode;
             ws.menu.cursor = (ws_cursor_t){song.sel, WS_PROJECT, WS_RECOVER_HOST, 0};
             ws.moving = 0;
@@ -742,12 +742,7 @@ static void bt_page_input(uint32_t pressed)
                 ws_mode(WS_OFF);
             else if (btp.on && ws_live()) {
                 ws_mode(song.g[G_CLOCK] == CLK_LINK ? WS_EDIT : WS_SHARE);
-                if (ws.mode == WS_EDIT) {
-                    bt_devs_page(0);
-                    song.seq_mode = 4;
-                    ui.menu = 4;
-                    ui.force = 1;
-                }
+                if (ws.mode == WS_EDIT) ws_panel_open();
             } else bt_say("CONNECT FM-LINK FIRST");
         }
 #endif
@@ -846,33 +841,8 @@ static void bt_page_input(uint32_t pressed)
     }
 }
 
-static int32_t bt_session_lights(void)
-{
-    if (btp.sel != BTR_HOME || !ws.mode)
-        return -1;
-    if (ws.menu.cursor.section)
-        return 0;
-    return ws.valid || ws.pending ? ws.view.mask : 0;
-}
-
-static void bt_session_keys(uint32_t notes)
-{
-    uint16_t bits = 0;
-    if (!notes || !ws.mode || !ws_live())
-        return;
-    if ((!ws.valid && !ws.pending) || fm1_ms - ws.heard >= 1000u) {
-        bt_say("WAIT FOR GRID");
-        return;
-    }
-    for (unsigned i = 0; i < ws.view.count; i++)
-        if (notes & (1u << STEP_KEY[i]))
-            bits |= (uint16_t)(1u << i);
-    if (ws.pending) ws.queued_steps ^= bits;
-    else if (bits) {
-        ws_refresh();
-        ws.pending = bits;
-    }
-}
+/* The project page lights no step keys. */
+static int32_t bt_session_lights(void) { return btp.sel != BTR_HOME || !ws.mode ? -1 : 0; }
 
 static uint32_t bt_hash(uint32_t h, const void *p, uint32_t n)
 {
@@ -1257,8 +1227,8 @@ static void bt_service(void)
     bt_st_poll();                                   /* the Bluetooth store written, once stopped */
 }
 
-#if FELUCCA_HEADPHONE_AUDIO
-#include "bt_session_native.c"
+#if WZ_WIFI_SESSION
+#include "wz_sounds.c"
 #endif
 #if WZ_WIFI_SESSION
 #include "wz_panel.c"

@@ -69,9 +69,6 @@ def split(folder, libs, latency=False):
     until(lambda: host.replica_test_live() and guest.replica_test_ready() and guest.device_split_base() == 4)
     for dev, base in ((host, 0), (guest, 4)):
         assert dev.device_split_base() == base
-        dev.device_turn(ALGO, 12)
-        assert dev.guest_track() == base + 3
-        dev.device_turn(ALGO, -12)
         assert dev.guest_track() == base
         dev.device_button(HOME)
         assert dev.device_native_page() == b"TRACKS"
@@ -89,7 +86,7 @@ def split(folder, libs, latency=False):
                 host.device_button(PLAY)
                 until(lambda: host.playing() and guest.playing())
             pump(600)
-            for user, track in ((host, 0), (guest, 4)):
+            for user, track in ((host, 0),):          # (a guest edits only with full control: wz_fullctl_test.py)
                 for change in ("step", "level", "lost step"):
                     pump(300)
                     start = stamp
@@ -115,23 +112,9 @@ def split(folder, libs, latency=False):
         return
     before = host.mixer_level(0), host.mixer_level(4)
     host.device_turn(K2, -2)
-    guest.device_turn(K2, -3)
-    until(lambda: host.mixer_level(0) == guest.mixer_level(0) == before[0] - 2 and
-          host.mixer_level(4) == guest.mixer_level(4) == before[1] - 3)
+    until(lambda: host.mixer_level(0) == guest.mixer_level(0) == before[0] - 2)
     until(lambda: all(host.device_track_hash(i) == guest.device_track_hash(i) for i in range(8)))
-    old = host.preset(4)
-    other = host.device_track_hash(5)
-    guest.device_turn(PRESETS, 1)
-    guest.device_turn(K1, 1)
-    until(lambda: host.preset(4) != old and host.device_track_hash(4) == guest.device_track_hash(4))
     first = host.preset(4)
-    assert guest.track() == 5 and host.device_track_hash(5) == other
-    guest.device_turn(K1, -1)
-    guest.device_turn(PRESETS, 3)
-    until(lambda: host.preset(4) != first and host.device_track_hash(4) == guest.device_track_hash(4))
-    guest.device_turn(PRESETS, -3)
-    until(lambda: host.preset(4) == first and host.device_track_hash(4) == guest.device_track_hash(4))
-    print("Guest PRESETS follows the selected row across navigation and reverse turns.", flush=True)
     bpm = host.tempo()
     assert not host.peer_turn() and not guest.peer_turn()
     faults.update(((b"P", 10), (b"Q", 11)))
@@ -169,8 +152,6 @@ def split(folder, libs, latency=False):
         pump(100, compare=True)
         icons.add(host.device_link_icon())
     assert icons == {2, 3}, icons
-    guest.device_turn(PRESETS, 1)
-    until(lambda: host.preset(4) != first and host.device_track_hash(4) == guest.device_track_hash(4))
     assert guest.playing() and host.playing()
     layout(guest, 1)
     assert guest.device_split_base() == 4
@@ -180,7 +161,7 @@ def split(folder, libs, latency=False):
     guest.device_button_state(OK, 0)
     assert guest.device_split_base() == 4 and guest.track() == 4
     pump(500, compare=True)
-    assert host.mixer_level(0) == before[0] - 2 and host.mixer_level(4) == before[1] - 3
+    assert host.mixer_level(0) == before[0] - 2
     drop = True
     layout(host, 1)
     pump(3000, compare=True)

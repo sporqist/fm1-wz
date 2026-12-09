@@ -279,7 +279,8 @@ int lock_value(unsigned track, unsigned step)
 }
 int section(void) { return ws.menu.cursor.section; }
 int field(void) { return ws.menu.cursor.field; }
-int guest_track(void) { return ws.track; }
+int guest_track(void) { return ws.menu.cursor.track; }
+unsigned device_ink(void) { return C_INK; }
 int ready(void) { return ws.menu.labelled && ws.menu.valued; }
 int status(void) { return ws.menu.status; }
 int permissions(void) { return ws.menu.flags; }

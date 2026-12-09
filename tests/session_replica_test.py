@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 from PIL import Image
 
-from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, K2, OK, PLAY,
-                          PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, device, select_shared, take)
+from session_pair import (ALGO, BACK, EDIT, EFFECT, FLASH, FX, HOME, K1, K2, K3, OK, PLAY,
+                          PROJECT, ROOT, SAVE, SELECT, SEQ, SOUND, VAR, device, select_shared, take)
 
 def compile_pair(folder, wifi=False):
     lib = folder / "local.so"
@@ -134,52 +134,6 @@ def monitor_alignment(folder, libs):
     print("Monitor alignment: panel, bounds, peer headset, calibration, disconnect, time sync and reboot passed")
 
 
-def native_knob_conflict(folder, libs):
-    host, guest = (device(folder, lib, f"knob-race-{i}", follower=bool(i)) for i, lib in enumerate(libs))
-    select_shared(host)
-    for dev in (host, guest):
-        dev.device_button(OK)
-        dev.device_button(HOME)
-    start = host.mixer_level(0)
-
-    def transfer(change_after_grant, lost_ms=0):
-        guest.device_turn(K1 + 1, -3)
-        wrote = False
-        before = host.mixer_level(0)
-        for turn in range(500):
-            for src, dst in ((guest, host), (host, guest)):
-                src.device_tick(4)
-                p = take(src)
-                if not p:
-                    continue
-                write = src == guest and p[0] == ord("j") and p[4] == 1 and p[13] == 2
-                if src == host and wrote and p[0] == ord("k") and turn * 4 < lost_ms:
-                    continue
-                dst.device_rx(p, len(p))
-                if write:
-                    if not wrote:
-                        first_value = host.mixer_level(0)
-                        if lost_ms:
-                            assert first_value < before, (before, first_value, p.hex())
-                    wrote = True
-                    # Re-delivery of this turn must produce the prior result.
-                    dst.device_rx(p, len(p))
-                if src == host and p[0] == ord("k") and p[9] & 128:
-                    if wrote:
-                        assert host.mixer_level(0) == first_value, (before, first_value, host.mixer_level(0))
-                        return (p[9] >> 4) & 7
-                    if change_after_grant:
-                        host.device_turn(K1 + 1, -5)
-        raise AssertionError("Native knob write was not acknowledged")
-
-    assert transfer(True) == 1  # WS_CHANGED
-    assert host.mixer_level(0) == start - 5
-    assert transfer(False) == 0
-    assert host.mixer_level(0) == start - 8
-    assert transfer(False, 1300) == 0
-    print("A stale guest TRACKS turn preserved the host's newer level; a retried fresh turn applied once.", flush=True)
-
-
 def home_navigation(folder, libraries):
     host, guest = (device(folder, lib, f"navigation-{k}") for k, lib in enumerate(libraries))
     choose(host, False)
@@ -256,26 +210,12 @@ def home_navigation(folder, libraries):
     assert host.panel_menu() == guest.panel_menu() == 4
     until(lambda: host.replica_test_live() and guest.replica_test_ready())
 
-    host.device_button(FX)
-    guest.device_button(EDIT)
-    assert host.section() == EFFECT and guest.section() == SOUND
-    guest.device_turn(ALGO, 2)
-    guest.device_turn(SELECT, 2)
+    until(lambda: guest.ready())
+    assert guest.section() == PROJECT
+    guest.device_turn(K3, -1)       # (VARIATIONS: the cursor to resume after the menu)
+    until(lambda: guest.ready() and guest.section() == VAR)
     host_cursor = host.section(), host.field(), host.guest_track()
     guest_cursor = guest.section(), guest.field(), guest.guest_track()
-    assert host_cursor != guest_cursor
-    until(lambda: host.ready() and guest.ready())
-    distortion, tone = host.distortion(0), host.knob(2)
-    host.device_turn(K1, 1)
-    guest.device_turn(K1, 1)
-    # Navigate before the first write can reach the host. Both turns must count
-    # and the in-flight SOUND edit must still address track 3.
-    guest.device_turn(ALGO, 1)
-    guest.device_turn(SELECT, 2)
-    until(lambda: guest.ready() and guest.guest_track() == 3 and guest.field() == 4)
-    guest_cursor = guest.section(), guest.field(), guest.guest_track()
-    until(lambda: host.distortion(0) == guest.distortion(0) == distortion + 1 and
-          host.knob(2) == guest.knob(2) == tone + 1)
     host.device_button(HOME)
     assert host.panel_menu() == 0 and host.device_native_page() == b"TRACKS"
     assert guest.panel_menu() == 4
@@ -304,30 +244,6 @@ def home_navigation(folder, libraries):
     guest.device_turn(ALGO, 3)
     assert host.device_native_page() == b"STEP" and host.track() == 5
     assert guest.device_native_page() == b"TRACKS" and guest.track() == 3
-    pump(500)
-    assert host.gate(3, 10) == guest.gate(3, 10) == 1
-    assert guest.device_tracks_gate_pixel(3, 10)
-    guest.device_step(10)
-    until(lambda: not host.gate(3, 10) and not guest.gate(3, 10))
-    pump(500)
-    assert not guest.device_tracks_gate_pixel(3, 10)
-
-    # Track-addressed LEVEL, LEN and PAN continue to their original target if
-    # the follower picks another row before any of the edits are delivered.
-    level = host.mixer_level(3)
-    length = host.pattern_length(3)
-    pan = host.mixer_pan(3)
-    other = host.mixer_level(4)
-    guest.device_turn(K1 + 1, -3)
-    guest.device_turn(K1 + 2, 2)
-    guest.device_turn(K1 + 3, 4)
-    guest.device_turn(K1, 1)
-    guest.device_turn(K1 + 1, -2)
-    guest.device_turn(K1, -1)
-    def mixer(dev):
-        return dev.mixer_level(3), dev.pattern_length(3), dev.mixer_pan(3), dev.mixer_level(4)
-    until(lambda: mixer(host) == mixer(guest) == (level - 3, length + 2, pan + 4, other - 2))
-
     hold_home(host)
     assert menu_pixels(host) == settings[0]
     assert guest.panel_menu() == 0 and guest.device_native_page() == b"TRACKS"
@@ -339,7 +255,7 @@ def home_navigation(folder, libraries):
         assert dev.panel_menu() == 4
     assert (host.section(), host.field(), host.guest_track()) == host_cursor
     assert (guest.section(), guest.field(), guest.guest_track()) == guest_cursor
-    assert host.track() == 5 and guest.track() == 3
+    assert host.track() == 5
     pump(500)
     assert sounding
 
@@ -1590,7 +1506,6 @@ if __name__ == "__main__":
         recovery_checkpoint_storage(folder, libs[0])
         automatic_checkpoint_panel(folder, libs)
         usb_radio_start(folder, libs[0])
-        native_knob_conflict(folder, libs)
         home_navigation(folder, libs)
         running_offer(folder, libs)
         menu_swap(folder, libs, args.project_backup, args.tracks_preview, args.wire_delay_ms)

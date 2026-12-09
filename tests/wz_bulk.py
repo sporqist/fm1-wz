@@ -85,7 +85,7 @@ class Link(wz_pair.Pair):
         self.wide = set()
         self.wire = Wire(root) if damage else None
         self.dropped = self.corrupt = self.recovered = self.large = False
-        self.hold_edits = False         # True: the guest's full-control EDITs never reach the host (an older host)
+        self.hold_edits = False         # True: the guest's full-control EDITs never reach the host (the guest stays SYNCING)
         with patch.object(wz_pair, "device", panel):
             super().__init__(folder, reverse, missing, 11, loss)
         # The Wi-Fi pairing flow returns to SESSION directly, while the

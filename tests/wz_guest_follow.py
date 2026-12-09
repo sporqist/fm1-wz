@@ -54,7 +54,7 @@ def main():
                 # The guest's full-control probe (bt_edit.c) is held back: this test's PLAY deadlines depend on the
                 # phase of the host's sends, and one more host answer moves the start burst into the starved window
                 # (the guest then started 4.69 s after its PLAY, simulated 2026-12-09). Full-control transport is
-                # wz_play_loss.py's; here the guest stays on the native panel of an older host.
+                # wz_play_loss.py's; here the guest stays unsynced (SYNCING) and only follows.
                 return b""
             if p and dev is h and p[0] in CLOCK and starve[0] is not None and ms(link.block - starve[0]) < STARVE:
                 lost[0] += 1

@@ -50,7 +50,7 @@ The guest reads the host's current preset, edited flag, USER engine list
 and selected USER record. The catalogue uses the session epoch, track
 and a request serial. Older peers cannot return a valid catalogue.
 The guest reports that both devices need updating and leaves the
-host unchanged. The ordinary guarded native TURN checks the patch
+host unchanged. The guarded TURN query (PRESET section) checks the patch
 fingerprint and USER record. The host stages the stable preset key and
 any USER data in a bounded Wi-Fi reply, waits for acknowledgement,
 then schedules a shared musical event. Retries carry the same stage

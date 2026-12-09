@@ -15,7 +15,6 @@ int wh_mask(void) { return wh.mask; }
 int wh_owner(unsigned t) { return ws_owned(t, 0); }
 int wh_other(void) { return ws_partner_track(); }
 int wh_param(void) { return ws_partner_param(); }
-int wh_knobs(void) { return ws_knobs.count; }
 int wh_first(void) { return ws_first_track(); }
 int wh_turn(int start, int by) { return ws_track_turn(start, by); }
 void wh_note(int track, int param) { ws_presence_note(track, param); }

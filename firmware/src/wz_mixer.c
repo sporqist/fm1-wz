@@ -36,10 +36,6 @@ static void desk_input(uint32_t pressed)
 #if WZ_HANDOVER
         ws_presence_note(i, id);
 #endif
-        if (ws_guest_active() && !ws_full_control()) {
-            if (replica.ready && ws_live()) ws_native_knob(k ? 3 : 1, delta);
-            continue;
-        }
         if (!k && session_value(LIVE_KNOB, i, P_MUTE, trk[i].p[P_MUTE])) {
             if (!session_control(LIVE_KNOB, i, P_MUTE, 0, 0)) trk[i].p[P_MUTE] = 0;
             continue;

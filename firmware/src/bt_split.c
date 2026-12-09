@@ -70,29 +70,24 @@ static void ws_split_invalidate(unsigned affected)
     for (unsigned i = 0; i < 2; i++) {
 #if WZ_HANDOVER
         if (affected < NTRK) {
-            if (ws.peer[i].view.track == affected) ws.peer[i].valid = 0;
             if (ws.peer[i].grant_cursor.track == affected) ++ws.peer[i].grant;
             continue;
         }
 #endif
-        ws.peer[i].valid = 0;
         ++ws.peer[i].grant;
     }
 #if WZ_HANDOVER
     if (affected < NTRK) {
-        /* Retire only this track's transactions. Keep another track's
-         * outstanding grant and queued deltas in their original order. */
-        if (ws_knobs.active && ws_knobs.queue[0].track == affected) {
-            ws_knobs.active = 0;
-            ++ws_knobs.request;
+        /* Retire only this track's transactions. Another track's outstanding grant survives. */
+#if WZ_WIFI_SESSION
+        if (ws_load.count && ws_load.track == affected) {
+            ws_load.active = ws_load.count = 0;
+            ++ws_load.request;
         }
-        unsigned keep = 0;
-        for (unsigned i = 0; i < ws_knobs.count; ++i)
-            if (ws_knobs.queue[i].track != affected) ws_knobs.queue[keep++] = ws_knobs.queue[i];
-        ws_knobs.count = (uint8_t)keep;
+#endif
         if (ws.moving && ws.next_cursor.track == affected) ws.moving = 0;
         if (!ws_local_track(song.sel)) track_select(ws_first_track());
-        if (ws.track != affected && ws.menu.cursor.track != affected) {
+        if (ws.menu.cursor.track != affected) {
             ui.force = 1;
             return;
         }
@@ -101,8 +96,11 @@ static void ws_split_invalidate(unsigned affected)
     (void)affected;
 #endif
     {
-        ws_knobs.active = ws_knobs.count = ws.moving = 0;
-        ++ws_knobs.request;
+#if WZ_WIFI_SESSION
+        ws_load.active = ws_load.count = 0;
+        ++ws_load.request;
+#endif
+        ws.moving = 0;
     }
 #if WZ_HANDOVER
     if (!ws_local_track(song.sel)) track_select(ws_first_track());
@@ -111,7 +109,6 @@ static void ws_split_invalidate(unsigned affected)
     if (!ws_local_track(song.sel)) track_select(song.sel ^ 4u);
     if (!ws_local_track(ws.menu.cursor.track)) ws.menu.cursor.track ^= 4u;
 #endif
-    ws.track = ui.menu == 4u ? ws.menu.cursor.track : song.sel;
     ws_menu_reset();
     ui.force = 1;
 }

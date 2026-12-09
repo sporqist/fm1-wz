@@ -27,8 +27,6 @@ static void con_session(const char *p)
         con_kv("clock_ok", bt_fml.off_ok);
         con_kv("step", trk[0].seq_idx);
         con_kv("steps_played", trk[0].seq_cnt);
-        con_kv("grid_valid", ws.mode == WS_SHARE ? ws.peer[0].valid : ws.valid);
-        con_kv("grid_mask", ws.mode == WS_SHARE ? ws.peer[0].view.mask : ws.view.mask);
         con_puts("radio_error "); con_puts(ble_ui_err(&code)); con_puts("\r\n");
         return;
     }

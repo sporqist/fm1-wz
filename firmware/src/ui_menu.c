@@ -21,15 +21,11 @@ static void bt_page_open(void);                     /* bt_page.c (after ble/ble_
 static void bt_page_close(void);
 static void bt_page_draw(void);
 static void bt_page_input(uint32_t pressed);
-static void bt_session_keys(uint32_t notes);
 #if FELUCCA_HEADPHONE_AUDIO
 static int ws_panel_open(void);
-static void ws_page_select(unsigned section);
-static int ws_native_address(unsigned track, unsigned bank);
-static void ws_native_keys(uint32_t notes);
-static int ws_native_open(unsigned button);
+static int ws_project_open(void);
 #endif
-static void ws_panel_input(uint32_t pressed,uint32_t notes,uint32_t home);
+static void ws_panel_input(uint32_t pressed,uint32_t home);
 static void ws_panel_draw(void);
 static int32_t bt_session_lights(void);
 static void bt_autostart(void);                     /* AUTOSTART: once, 5 s after power-on (ui_input only, gate 3) */

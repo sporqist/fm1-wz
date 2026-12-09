@@ -8,7 +8,7 @@ set -e
 cd "$(dirname "$0")/.."
 BT="firmware/src/ble firmware/src/core_ble_api.c firmware/src/bt_set.c firmware/src/bt_midi.c firmware/src/bt_fml.c
     firmware/src/fmlink.c firmware/src/bt_devs.c firmware/src/smc.c firmware/src/bt_page.c firmware/hal/fm1_ble_hal.h
-    firmware/src/bt_session.c firmware/src/bt_session_file.c firmware/src/bt_session_menu.c firmware/src/bt_session_native.c
+    firmware/src/bt_session.c firmware/src/bt_session_file.c firmware/src/bt_session_menu.c
     firmware/src/bt_session_panel.c firmware/src/bt_session_store.c firmware/src/bt_split.c firmware/src/bt_transport.c
     firmware/src/bt_live.c firmware/src/bt_replica.c
     firmware/hal/fm1_ctx.h firmware/hal/fm1_ctx.S firmware/app_ble.ld"
