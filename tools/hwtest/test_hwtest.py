@@ -33,6 +33,8 @@ import units as U  # noqa: E402
 
 FIX = json.loads((HERE / "fixtures" / "diag_replies.json").read_text())
 A_MAC, B_MAC = "f2:0e:cc:24:21:d4", "ee:bb:25:b1:31:d2"
+A_FLASH, B_FLASH = "856014", "B36014"
+import fm1_ident  # noqa: E402
 
 
 # ---- builders: replies as the firmware writes them (EDITOR_PROTOCOL.md, remote_panel.c)
@@ -95,20 +97,34 @@ def remote_frame(text):
 
 
 # ---- fake MIDI
+def hs_reply(product="FM-1_900", flash=None, serial=None):
+    """the update handshake's reply: product, NUL, flash id, serial (fm1_ident.parse_identity reads it)"""
+    body = product.encode() + b"\0" + (bytes.fromhex(flash) + (bytes.fromhex(serial) if serial else b"") if flash else b"")
+    body = body.ljust(27, b"\0")
+    msg = bytes([0, 0x59, 0x11, 27, 0, 0]) + body + bytes([~sum(body) & 0xFF])
+    return b"\xF0" + fm1_ident.pack7(msg) + b"\xF7"
+
+
 class FakeDev:
-    def __init__(self, name, in_index, out_index, mac=A_MAC, firmware="1.4.0", pcount=89, now=100000, diag="A_linked"):
+    def __init__(self, name, in_index, out_index, mac=A_MAC, firmware="1.4.0", pcount=89, now=100000, diag="A_linked",
+                 flash="auto", serial=None):
         self.name, self.i, self.j = name, in_index, out_index
         self.firmware, self.pcount, self.now, self.diag, self.mac = firmware, pcount, now, diag, mac
         self.received = []
         self.screen = None                      # None: AUDIO_OUT_OK with the transport state
         self.seq = 0
         self.answer_info = True
+        self.answer_hs = True                   # the update handshake (every build answers it)
+        self.flash = (A_FLASH if mac == A_MAC else B_FLASH) if flash == "auto" else flash   # None: a firmware before the ident build
+        self.serial = serial
         self.state = state_block()
         self.ed_override = {}                   # cmd -> reply builder(seq)
         self.phones_active = 0                  # the diagnostics' headphone section: nobody is streaming
 
     def on(self, data):
         self.received.append(bytes(data))
+        if bytes(data) == fm1_ident.HS_QUERY:
+            return [hs_reply("FM-1_900", self.flash, self.serial)] if self.answer_hs else []
         e = edproto.parse(data[:-1] + b"\xF7") if data[1:4] == bytes([0x7D, 0x48, 0x54]) else None
         if data[1:4] == bytes([0x7D, 0x48, 0x54]):
             cmd, seq = data[4], data[5]
@@ -173,6 +189,7 @@ def two_unit_midi(swap_numbers=True):
 
 
 # ---- tests
+U.HUSH_S = 0
 DISC = lambda midi: U.discover(midi, timeout=0.05, settle=0.0)  # noqa: E731
 
 
@@ -184,6 +201,27 @@ class Pairing(unittest.TestCase):
         self.assertEqual(got, {(0, 2), (1, 1)})                    # not (0,1) and (1,2), which the numbers suggest
         self.assertEqual(midi.sent_to(0), [])                      # the GS Wavetable synth never gets a byte
         self.assertTrue(all(p.info["magic"] == "HORTATOR" for p in pairs))
+
+    def test_pairing_is_by_the_handshake(self):
+        midi, x, y = two_unit_midi()
+        pairs = DISC(midi)
+        self.assertTrue(all(m[1] == fm1_ident.HS_QUERY or m[1][:4] == bytes([0xF0, 0x7D, 0x48, 0x54]) for m in midi.log))
+        self.assertEqual({p.identity.flash_id for p in pairs}, {A_FLASH, B_FLASH})
+        by_unit = {p.identity.flash_id: (p.in_index, p.out_index) for p in pairs}
+        self.assertEqual(by_unit[A_FLASH], (0, 2))                 # X is A: input 0, output 2 (not the numbers' 1)
+        self.assertEqual(by_unit[B_FLASH], (1, 1))
+
+    def test_a_unit_that_does_not_answer_the_handshake_is_absent(self):
+        midi, x, y = two_unit_midi()
+        y.answer_hs = False
+        self.assertEqual([(p.in_index, p.out_index) for p in DISC(midi)], [(0, 2)])
+
+    def test_an_old_firmware_unit_is_paired_and_has_no_id(self):
+        midi, x, y = two_unit_midi()
+        x.flash = None
+        pairs = {(p.in_index, p.out_index): p for p in DISC(midi)}
+        self.assertEqual(set(pairs), {(0, 2), (1, 1)})
+        self.assertIsNone(pairs[(0, 2)].identity.flash_id)
 
     def test_a_unit_that_does_not_answer_is_absent(self):
         midi, x, y = two_unit_midi()
@@ -215,59 +253,104 @@ class Identity(unittest.TestCase):
             U.read_identity(u, bring_up_radio=False)
         return units
 
-    def test_roles_by_radio_address_whatever_the_port_order(self):
+    def roles(self, **kw):
+        return U.load_roles(str(HERE / "no-such-roles.json"), **kw)
+
+    def test_roles_by_flash_id_whatever_the_port_order(self):
         for swap in (False, True):
             midi, x, y = two_unit_midi()
             if swap:                                               # the units re-enumerate under each other's numbers
                 x.i, y.i, x.j, y.j = y.i, x.i, y.j, x.j
             units = self.rig(midi)
-            roles = U.load_roles(None, A_MAC, B_MAC)
-            m = U.assign_roles(units, roles)
+            m = U.assign_roles(units, self.roles(a_flash=A_FLASH, b_flash=B_FLASH))
+            self.assertEqual(m["A"].ident["flash_id"], A_FLASH)
+            self.assertEqual(m["B"].ident["flash_id"], B_FLASH)
+            self.assertEqual(m["A"].pp.out_index, 2 if not swap else 1)   # A's own output, found by measurement
+
+    def test_roles_by_radio_address_when_the_firmware_has_no_flash_id(self):
+        for swap in (False, True):
+            midi, x, y = two_unit_midi()
+            x.flash = y.flash = None                               # builds before the ident build
+            if swap:
+                x.i, y.i, x.j, y.j = y.i, x.i, y.j, x.j
+            units = self.rig(midi)
+            m = U.assign_roles(units, self.roles(a_mac=A_MAC, b_mac=B_MAC))
             self.assertEqual(m["A"].ident["mac"], A_MAC)
             self.assertEqual(m["B"].ident["mac"], B_MAC)
-            self.assertEqual(m["A"].pp.out_index, 2 if not swap else 1)   # A's own output, found by measurement
+
+    def test_old_firmware_without_a_radio_address_is_unknown_not_the_leftover(self):
+        midi, x, y = two_unit_midi()
+        x.flash = None
+        x.diag = "zero"                                            # no flash id and the radio is down
+        units = self.rig(midi)
+        with self.assertRaises(ValueError) as e:
+            U.assign_roles(units, self.roles(a_flash=A_FLASH, b_flash=B_FLASH))
+        self.assertIn("unknown", str(e.exception))                 # B has its id; A is NOT assumed to be "the other one"
 
     def test_a_third_unit_is_an_error_not_a_guess(self):
         midi, x, y = two_unit_midi()
         units = self.rig(midi)
         with self.assertRaises(ValueError):
-            U.assign_roles(units, {"A": "11:22:33:44:55:66", "B": None, "file": "x"})
+            U.assign_roles(units, self.roles(a_flash="123456", b_flash=B_FLASH))
 
-    def test_b_is_the_other_unit_when_no_b_address_is_listed(self):
+    def test_b_is_not_assumed_when_no_b_id_is_listed(self):
         midi, x, y = two_unit_midi()
-        m = U.assign_roles(self.rig(midi), {"A": A_MAC, "B": None, "file": "x"})
-        self.assertEqual(m["B"].ident["mac"], B_MAC)
+        with self.assertRaises(ValueError):
+            U.assign_roles(self.rig(midi), self.roles(a_mac=A_MAC))
 
-    def test_zero_radio_address_is_refused_when_the_radio_may_not_be_started(self):
+    def test_flash_id_and_radio_address_that_disagree_are_a_conflict(self):
         midi, x, y = two_unit_midi()
+        units = self.rig(midi)
+        with self.assertRaises(ValueError) as e:
+            U.assign_roles(units, self.roles(a_flash=A_FLASH, a_mac="11:22:33:44:55:66", b_flash=B_FLASH, b_mac=B_MAC))
+        self.assertIn("conflict", str(e.exception))
+
+    def test_the_host_page_is_not_opened_when_the_flash_id_says_who_it_is(self):
+        midi, x, y = two_unit_midi()
+        x.diag = "zero"
+        roles = self.roles(a_flash=A_FLASH, b_flash=B_FLASH)
+        pairs = DISC(midi)
+        u = U.Unit(midi, [p for p in pairs if p.identity.flash_id == A_FLASH][0])
+        U.read_identity(u, roles=roles)                            # bring_up_radio defaults to True
+        self.assertEqual(u.ident["how"], "diagnostics")
+        self.assertIsNone(u.ident["mac"])
+        self.assertFalse(any(b"HOST" in m for _, m in midi.log))
+
+    def test_zero_radio_address_is_refused_when_nothing_else_tells_the_unit(self):
+        midi, x, y = two_unit_midi()
+        x.flash = None
         x.diag = "zero"
         units = self.rig(midi)
         with self.assertRaises(ValueError):
-            U.assign_roles(units, U.load_roles(None, A_MAC, B_MAC))
+            U.assign_roles(units, self.roles(a_mac=A_MAC, b_mac=B_MAC))
 
     def test_roles_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "r.json"
-            p.write_text(json.dumps({"A": A_MAC.upper(), "B": None}))
+            p.write_text(json.dumps({"A": A_MAC.upper(), "B": None}))                   # the old form
             r = U.load_roles(str(p))
-            self.assertEqual((r["A"], r["B"]), (A_MAC, None))
-            self.assertEqual(U.load_roles(str(p), b_mac=B_MAC)["B"], B_MAC)
+            self.assertEqual((r.table["A"].mac, r.table["B"].mac), (A_MAC.replace(":", "").upper(), None))
+            self.assertEqual(U.load_roles(str(p), b_mac=B_MAC).table["B"].mac, B_MAC.replace(":", "").upper())
+            p.write_text(json.dumps({"A": {"flash_id": "0x856014"}, "B": {"flash_id": "B36014", "serial": "EEBB25B131D2"}}))
+            r = U.load_roles(str(p), a_mac=A_MAC)
+            self.assertEqual((r.table["A"].flash_id, r.table["A"].mac, r.table["B"].serial),
+                             (A_FLASH, A_MAC.replace(":", "").upper(), "EEBB25B131D2"))
         ex = json.loads((HERE / "roles.example.json").read_text())
-        self.assertEqual(ex["A"], A_MAC)
+        self.assertEqual((ex["A"]["mac"], ex["A"]["flash_id"], ex["B"]["flash_id"]), (A_MAC, "0x856014", "0xB36014"))
 
     def test_firmware_compatibility(self):
         midi, x, y = two_unit_midi()
         u = self.rig(midi)
-        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        m = U.assign_roles(u, U.load_roles(str(HERE / "no-such-roles.json"), a_mac=A_MAC, b_mac=B_MAC, a_flash=A_FLASH, b_flash=B_FLASH))
         self.assertTrue(U.compat(list(m.values()))["ok"])
         y.pcount = 82                                              # one unit from before the arp merge
         u = self.rig(midi)
-        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        m = U.assign_roles(u, U.load_roles(str(HERE / "no-such-roles.json"), a_mac=A_MAC, b_mac=B_MAC, a_flash=A_FLASH, b_flash=B_FLASH))
         c = U.compat(list(m.values()))
         self.assertFalse(c["ok"])
         self.assertTrue(any("pcount" in p for p in c["problems"]), c["problems"])
         y.pcount, y.firmware = 89, "1.3.0"
-        m = U.assign_roles(self.rig(midi), U.load_roles(None, A_MAC, B_MAC))
+        m = U.assign_roles(self.rig(midi), U.load_roles(str(HERE / "no-such-roles.json"), a_mac=A_MAC, b_mac=B_MAC, a_flash=A_FLASH, b_flash=B_FLASH))
         self.assertTrue(any("firmware" in p for p in U.compat(list(m.values()))["problems"]))
         self.assertTrue(any("expected" in p for p in U.compat(list(m.values()), expect_firmware="1.4.0")["problems"]))
 
@@ -277,7 +360,7 @@ class Identity(unittest.TestCase):
         u = self.rig(midi)
         for q in u:
             q.ident["mac"] = q.ident["mac"] or (A_MAC if q.pp.in_index == 0 else B_MAC)
-        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        m = U.assign_roles(u, U.load_roles(str(HERE / "no-such-roles.json"), a_mac=A_MAC, b_mac=B_MAC, a_flash=A_FLASH, b_flash=B_FLASH))
         self.assertTrue(any("different builds" in p for p in U.compat(list(m.values()))["problems"]))
 
 

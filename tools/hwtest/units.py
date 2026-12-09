@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Which MIDI port is which FM-1. Every hardware test gets its units from here and from nowhere else.
 
-A port's name says nothing. On Windows two units both appear as "WZ FM-1"; the inputs are numbered "WZ FM-1 0/1" and
-the outputs "WZ FM-1 1/2" because the GS Wavetable synth takes an output slot, so "the output with the same name"
-is the wrong unit. So:
+The identification itself is tools/fm1_ident.py, shared with the installer (tools/fm1_install.py); read its docstring. In short:
 
-1. PAIRING. Every candidate input is opened with every candidate output, one pair at a time, and an editor INFO with a
-   fresh sequence number is sent on the output. The input that answers with that number is the output's partner. The
-   pairing is measured, never inferred from names or indices. (Only ports whose names look like an FM-1 are tried;
-   the GS Wavetable synth and other gear never get a byte.)
-2. IDENTITY. The INFO answer says what firmware it is (version, protocol minor, capability bits, knob counts); the
-   diagnostics record (WZ_LINK_DIAG builds) gives the radio address. That address is the Bluetooth address, a property
-   of the unit; it reads 00:00:00:00:00:00 while the radio is down, so a unit that shows zeros is made to open a
-   HOST page for a moment (nothing is sent over the air that pairing would not send) and cancelled again.
-3. ROLES. The roles file maps A and B to those addresses (tools/hwtest/roles.json, else roles.example.json). A is the
-   unit whose address is listed; B is the other one. Port names and indices play no part, so a re-enumeration that
-   swaps them changes nothing.
-
-Flash JEDEC ids (A = 0x856014, B = 0xB36014) are the other fingerprint the project knows, but no protocol reports them
-(only the loader does), so they are not used here.
+1. PAIRING. Every candidate input is opened with every candidate output, one pair at a time, and the update handshake is sent
+   on the output; the input that answers is the output's partner. Measured, never inferred from names or indices (on Windows
+   two units are both "WZ FM-1", the inputs numbered 0/1 and the outputs 1/2 behind the GS Wavetable synth). Only ports whose
+   names look like an FM-1 are tried. The paired port then gets an editor INFO (the Hortator check, firmware, capability bits).
+   An older firmware treats the handshake as update traffic and keeps the editor silent for 10 s, so for units whose reply
+   has no id the INFO waits that out (hush_wait).
+2. IDENTITY. The handshake reply carries the product and, from the `ident` build on (release and WZ_LINK_DIAG alike), the
+   flash JEDEC id (A 0x856014, B 0xB36014) and the unit serial; WZ_LINK_DIAG builds also give the radio address (the
+   diagnostics record; it reads 00:00:00:00:00:00 while the radio is down, so a unit that has no other id and shows zeros
+   is made to open a HOST page for a moment and cancelled again). A unit whose id says which role it is does not need that.
+3. ROLES. The roles file maps A and B to ids (tools/hwtest/roles.json, else roles.example.json): flash id and/or serial and/or
+   radio address. A unit has the role whose entry agrees with it on every id it shares. A unit that fits no role, or two, is an
+   error: the leftover role is NOT assumed (guessing which unit is which is how the wrong one gets written to). Port names
+   and indices play no part, so a re-enumeration that swaps them changes nothing.
 
 Unit extends fm1_remote.Remote with the editor protocol on the same port and with the silence rule: anything that can
 make the unit render sound goes through audible_tap() / audible_down(), which refuse unless silence.ensure_silent()
@@ -35,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import edproto  # noqa: E402
+import fm1_ident as ID  # noqa: E402
 import fm1_remote  # noqa: E402
 import handsoff  # noqa: E402
 import linkdiag  # noqa: E402
@@ -59,7 +58,12 @@ def looks_like_fm1(name):
     return any(m in n for m in MATCH) and not UPDATE_NAME.search(n)
 
 
-PortPair = namedtuple("PortPair", "in_index in_name out_index out_name info")
+PortPair = namedtuple("PortPair", "in_index in_name out_index out_name info identity", defaults=[None])
+HUSH_S = 10.5          # editor silence after update traffic on a firmware that answers the handshake in ota.c (ED_SILENCE_MS 10 s)
+
+
+class _Match:
+    search = staticmethod(looks_like_fm1)           # the port filter fm1_ident.discover takes: an FM-1's name, not an update port
 
 
 # ---- 1. pairing
@@ -85,43 +89,39 @@ def probe(midi, in_index, out_index, seq, timeout=0.8):
     return got[0] if got else None
 
 
-def discover(midi, log=lambda m: None, timeout=0.8, settle=0.15):
-    """[PortPair], by measurement. Each output is claimed by the first input that answers a query sent on it."""
-    ins, outs = midi.ports()
-    cin = [i for i, n in enumerate(ins) if looks_like_fm1(n)]
-    cout = [j for j, n in enumerate(outs) if looks_like_fm1(n)]
-    log(f"candidate inputs {[ins[i] for i in cin]}, outputs {[outs[j] for j in cout]}; "
-        f"ignored: {[n for n in ins + outs if not looks_like_fm1(n)]}")
-    pairs, claimed, seq = [], set(), 0
-    for i in cin:
-        for j in cout:
-            if j in claimed:
-                continue
-            seq = seq % 126 + 1                                  # a different number for every probe
-            try:
-                r = probe(midi, i, j, seq, timeout)
-            except Exception as e:                               # a port that cannot be opened (busy: close the editor)
-                log(f"  in {i} {ins[i]!r} / out {j} {outs[j]!r}: cannot open ({e})")
-                continue
-            time.sleep(settle)
-            if r is None:
-                log(f"  in {i} {ins[i]!r} / out {j} {outs[j]!r}: no answer")
-                continue
-            if r.rc != 0:
-                log(f"  in {i} {ins[i]!r} / out {j} {outs[j]!r}: INFO refused rc {r.rc}")
-                continue
-            try:
-                info = edproto.parse_info(r.body)
-            except ValueError as e:
-                log(f"  in {i} / out {j}: INFO unreadable ({e})")
-                continue
-            if info["magic"] != "HORTATOR":
-                log(f"  in {i} / out {j}: not a Hortator ({info['magic']!r})")
-                continue
-            log(f"  in {i} {ins[i]!r} <-> out {j} {outs[j]!r}: Hortator {info['firmware']}")
-            pairs.append(PortPair(i, ins[i], j, outs[j], info))
-            claimed.add(j)
-            break
+def discover(midi, log=lambda m: None, timeout=0.8, settle=0.15, hush_wait=None):
+    """[PortPair], by measurement: fm1_ident.discover pairs the ports by the update handshake (and reads product and ids);
+    each pair then answers an editor INFO, which must say Hortator. A unit that does not is absent."""
+    found = [f for f in ID.discover(midi, _Match, log, timeout=timeout, tries=2, settle=settle) if not f.identity.loader]
+    hush_wait = HUSH_S if hush_wait is None else hush_wait
+    if any(not f.identity.id.known for f in found) and hush_wait:
+        log(f"a unit without an id (older firmware) keeps the editor silent for {hush_wait} s after the handshake; waiting")
+        time.sleep(hush_wait)
+    pairs, seq = [], 0
+    for f in found:
+        seq = seq % 126 + 1                                      # a different number for every probe
+        try:
+            r = probe(midi, f.in_index, f.out_index, seq, timeout)
+        except Exception as e:                                   # a port that cannot be opened (busy: close the editor)
+            log(f"  in {f.in_index} {f.in_name!r} / out {f.out_index} {f.out_name!r}: cannot open ({e})")
+            continue
+        time.sleep(settle)
+        if r is None:
+            log(f"  in {f.in_index} {f.in_name!r} / out {f.out_index} {f.out_name!r}: no editor answer")
+            continue
+        if r.rc != 0:
+            log(f"  in {f.in_index} {f.in_name!r} / out {f.out_index} {f.out_name!r}: INFO refused rc {r.rc}")
+            continue
+        try:
+            info = edproto.parse_info(r.body)
+        except ValueError as e:
+            log(f"  in {f.in_index} / out {f.out_index}: INFO unreadable ({e})")
+            continue
+        if info["magic"] != "HORTATOR":
+            log(f"  in {f.in_index} / out {f.out_index}: not a Hortator ({info['magic']!r})")
+            continue
+        log(f"  in {f.in_index} {f.in_name!r} <-> out {f.out_index} {f.out_name!r}: Hortator {info['firmware']}  {f.identity.id}")
+        pairs.append(PortPair(f.in_index, f.in_name, f.out_index, f.out_name, info, f.identity))
     return pairs
 
 
@@ -284,15 +284,19 @@ class Unit(fm1_remote.Remote):
 
 
 # ---- 2. identity
-def read_identity(u, log=lambda m: None, bring_up_radio=True):
-    """fill u.ident: firmware (INFO), the diagnostics fingerprint and the radio address; the unit's HOST page is opened
-    for a moment when the radio is down, and cancelled"""
+def read_identity(u, log=lambda m: None, bring_up_radio=True, roles=None):
+    """fill u.ident: firmware (INFO), the ids from the handshake (flash id, serial), the diagnostics fingerprint and the radio
+    address. The unit's HOST page is opened for a moment (and cancelled) only when the radio is down AND the roles cannot tell
+    this unit without the address (roles: an ID.Roles; None = they cannot)."""
     info = u.info()
     d = u.diag()
     scr = u.screen()
     mac = d["mac"]
     how = "diagnostics"
-    if mac == NO_MAC and bring_up_radio:
+    idn = u.pp.identity
+    have = ID.UnitId(idn.flash_id, idn.serial) if idn else ID.UnitId()
+    role_known = roles is not None and bool(roles.table) and roles.role_of(have)[0] is not None
+    if mac == NO_MAC and bring_up_radio and not role_known:
         how = "HOST page"
         try:
             fm1_remote.leave_session(u)
@@ -308,6 +312,8 @@ def read_identity(u, log=lambda m: None, bring_up_radio=True):
             except Exception as e:
                 log(f"{u.name}: could not cancel HOST ({e})")
     u.ident = {"mac": None if mac == NO_MAC else mac, "how": how, "firmware": info["firmware"], "info": info,
+               "flash_id": idn.flash_id if idn else None, "serial": idn.serial if idn else None,
+               "product": idn.text if idn else None,
                "diag_version": d["version"], "diag_flags": d["flags"], "reset_fields": len(d.get("reset", {})),
                "phones_fields": len(d.get("phones", {})), "boots": d.get("reset", {}).get("boots"),
                "uptime_ms": d["now"], "remote_ack": scr.get("ack") or None}
@@ -315,48 +321,43 @@ def read_identity(u, log=lambda m: None, bring_up_radio=True):
     return u.ident
 
 
+def unit_id(u):
+    """the UnitId of a read unit: flash id, serial, radio address"""
+    return ID.UnitId(u.ident.get("flash_id"), u.ident.get("serial"), u.ident.get("mac"))
+
+
 # ---- 3. roles
 DEFAULT_ROLES = HERE / "roles.json"
 EXAMPLE_ROLES = HERE / "roles.example.json"
 
 
-def load_roles(path=None, a_mac=None, b_mac=None):
-    """{'A': mac, 'B': mac or None}; the file (or the example next to this module), then --a-mac / --b-mac"""
+def load_roles(path=None, a_mac=None, b_mac=None, a_flash=None, b_flash=None):
+    """ID.Roles: the file (or the example next to this module; both the {"A": {"flash_id", "serial", "mac"}} form and the old
+    {"A": mac} form read), then --a-mac / --b-mac / --a-flash-id / --b-flash-id added to the role's entry"""
     p = Path(path) if path else (DEFAULT_ROLES if DEFAULT_ROLES.exists() else EXAMPLE_ROLES)
-    roles = {"A": None, "B": None}
-    if p.exists():
-        roles.update({k: (v.lower() if v else None) for k, v in json.loads(p.read_text()).items() if k in roles})
-    if a_mac:
-        roles["A"] = a_mac.lower()
-    if b_mac:
-        roles["B"] = b_mac.lower()
-    roles["file"] = str(p)
+    roles = ID.load_roles(p if p.exists() else None)
+    roles.source = str(p)
+    for role, mac, flash in (("A", a_mac, a_flash), ("B", b_mac, b_flash)):
+        if mac or flash:
+            old = roles.table.get(role, ID.UnitId())
+            roles.table[role] = ID.UnitId(flash or old.flash_id, old.serial, mac or old.mac)
     return roles
 
 
 def assign_roles(units, roles):
-    """{'A': unit, 'B': unit} by radio address. A is the unit whose address the roles file gives for A; B is the one with
-    B's address or, when no B address is listed, the single other unit. A unit that fits neither is an error: guessing
-    which unit is which is how the wrong one gets hosted. Raises ValueError."""
-    by_mac = {}
-    for u in units:
-        m = u.ident.get("mac")
-        if not m:
-            raise ValueError(f"{u.pp.in_name}: no radio address (the HOST page did not bring the radio up)")
-        if m in by_mac:
-            raise ValueError(f"two units report {m}")
-        by_mac[m] = u
+    """{'A': unit, 'B': unit}: a unit has the role whose entry agrees with its ids (flash id, serial, radio address; at least one
+    shared, none differing). A unit that fits no role or two, or two units with one role: ValueError. Nothing is guessed, in
+    particular the leftover role is not given to the leftover unit. Raises ValueError."""
     out = {}
-    if roles.get("A") in by_mac:
-        out["A"] = by_mac.pop(roles["A"])
-    if roles.get("B") and roles["B"] in by_mac:
-        out["B"] = by_mac.pop(roles["B"])
-    rest = list(by_mac.values())
-    if rest and "A" in out and "B" not in out and not roles.get("B") and len(rest) == 1:
-        out["B"] = rest.pop()
-    if rest:
-        raise ValueError(f"cannot assign {[u.ident['mac'] for u in rest]} to a role (roles file {roles.get('file')}: "
-                         f"A {roles.get('A')}, B {roles.get('B')}); use --a-mac / --b-mac")
+    for u in units:
+        role, why = roles.role_of(unit_id(u))
+        if role is None:
+            raise ValueError(f"{u.pp.in_name} ({u.ident.get('product')}, {unit_id(u)}): {why}; "
+                             f"roles file {roles.source}: " + ", ".join(f"{r} {i}" for r, i in roles.table.items())
+                             + "; use --a-mac / --b-mac / --a-flash-id / --b-flash-id")
+        if role in out:
+            raise ValueError(f"two units are {role}: {unit_id(out[role])} and {unit_id(u)}")
+        out[role] = u
     for r, u in out.items():
         u.role = r
         u.name = f"{r}:{u.pp.in_name}"
@@ -401,7 +402,8 @@ def compat(units, expect_firmware=None, expect_pcount=None):
         if expect_pcount and idn["info"]["pcount"] != expect_pcount:
             problems.append(f"{role}: pcount {idn['info']['pcount']}, expected {expect_pcount}")
     return {"ok": not problems, "problems": problems, "repo_pcount": repo_pcount(),
-            "info": {r: dict({k: i["info"][k] for k in edproto.INFO_SAME}, mac=i["mac"], boots=i["boots"])
+            "info": {r: dict({k: i["info"][k] for k in edproto.INFO_SAME}, mac=i["mac"], flash_id=i.get("flash_id"),
+                                  serial=i.get("serial"), boots=i["boots"])
                      for r, i in rows.items()},
             "note": "RP_VERSION (4 after the arp merge) is not readable; equal INFO and diagnostics layout, and "
                     "fml=1 once linked, are the proof"}
@@ -448,7 +450,7 @@ class Rig:
 
 
 def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True, gate=True, own=None):
-    """discover, pair ports with outputs by measurement, HANDS-OFF GATE, identify, assign roles. Raises SystemExit with a
+    """discover (pair ports by the handshake), HANDS-OFF GATE, identify, assign roles. Raises SystemExit with a
     reason. The gate (handsoff.check_units) is read-only and runs before identity, because identity may open a HOST page on a
     unit whose radio is down. gate=False only for finding the units again after a restart in a run that already passed it."""
     midi = midi or linkdiag.backend("auto")
@@ -460,9 +462,10 @@ def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True, gate=Tru
     try:
         if gate:
             handsoff.check_units(units, units_free=bool(getattr(args, "units_free", False)), log=log, rec=rec)
+        roles = load_roles(getattr(args, "roles", None), getattr(args, "a_mac", None), getattr(args, "b_mac", None),
+                           getattr(args, "a_flash_id", None), getattr(args, "b_flash_id", None))
         for u in units:
-            read_identity(u, log, bring_up_radio)
-        roles = load_roles(getattr(args, "roles", None), getattr(args, "a_mac", None), getattr(args, "b_mac", None))
+            read_identity(u, log, bring_up_radio, roles)
         mapping = assign_roles(units, roles)
     except Exception as e:
         for u in units:
@@ -473,7 +476,7 @@ def open_rig(args, rec=None, log=print, midi=None, bring_up_radio=True, gate=Tru
         raise SystemExit(str(e) if isinstance(e, handsoff.Busy) else f"units: {e}")
     rig = Rig(midi, mapping, roles, rec, log, args, own)
     for r, u in mapping.items():
-        log(f"{r}: {u.pp.in_name!r} -> out {u.pp.out_name!r}  radio {u.ident['mac']}  firmware {u.ident['firmware']}")
+        log(f"{r}: {u.pp.in_name!r} -> out {u.pp.out_name!r}  {unit_id(u)}  firmware {u.ident['firmware']}")
     return rig
 
 
@@ -490,7 +493,7 @@ def open_any(rec=None, log=print, midi=None):
 
 def reopen_rig(rig, timeout=150, wait_s=3.0):
     """after a restart (the USB devices left and came back, maybe under other port indices): close what is open and
-    find the units again by measurement. SystemExit if they do not come back within timeout seconds."""
+    find the units again: ports paired by the handshake, roles by id (never by name or index). SystemExit if they do not come back within timeout seconds."""
     rig.close()
     end, last = time.time() + timeout, None
     while time.time() < end:

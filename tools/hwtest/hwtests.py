@@ -131,10 +131,10 @@ def t_preflight(ctx):
     ctx.step("units and ports")
     for u in ctx.units:
         ctx.info(unit=u.role, in_port=u.pp.in_name, in_index=u.pp.in_index, out_port=u.pp.out_name, out_index=u.pp.out_index,
-                 radio=u.ident["mac"], how=u.ident["how"], firmware=u.ident["firmware"], pcount=u.ident["info"]["pcount"],
+                 radio=u.ident["mac"], flash_id=u.ident.get("flash_id"), serial=u.ident.get("serial"), how=u.ident["how"], firmware=u.ident["firmware"], pcount=u.ident["info"]["pcount"],
                  boots=u.ident["boots"], uptime_ms=u.ident["uptime_ms"])
     ctx.check("units found", len(ctx.units) == 2, limit="2 (A and B)", found=sorted(u.role for u in ctx.units))
-    ctx.check("ports paired by measurement", all(u.pp.info["magic"] == "HORTATOR" for u in ctx.units),
+    ctx.check("ports paired by measurement (handshake, then INFO)", all(u.pp.info["magic"] == "HORTATOR" for u in ctx.units),
               pairs={u.role: [u.pp.in_name, u.pp.out_name] for u in ctx.units})
     ctx.step("firmware compatibility")
     if len(ctx.units) == 2:

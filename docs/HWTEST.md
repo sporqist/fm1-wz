@@ -31,16 +31,22 @@ python tools/hwtest/test_hwtest.py           # the offline tests
 On Windows both units are "WZ FM-1", the inputs are "WZ FM-1 0/1" and the outputs "WZ FM-1 1/2" (the GS Wavetable synth takes
 a slot), so a name or an index says nothing. `units.py` (used by every script):
 
-1. **Pairs ports by measurement.** For each FM-1-looking input and output it opens the pair, sends an editor INFO with a
-   fresh sequence number on the output and keeps the pair whose input answers with that number. Other gear (the GS synth,
-   loopMIDI, a port named "Update") gets no byte.
-2. **Identifies the unit** from the INFO answer (firmware, protocol minor, capability bits, knob and model counts) and the
-   diagnostics record's radio address, the unit's Bluetooth address (A `f2:0e:cc:24:21:d4`, B `ee:bb:25:b1:31:d2` in
-   `roles.example.json`, as the logs of 2026-12-09 show). The address reads 00:00:00:00:00:00 while the radio is down; then the
-   unit's SESSION > HOST page is opened for a moment (what pairing does anyway) and cancelled. Flash JEDEC ids (A 0x856014,
-   B 0xB36014) are not on any protocol, so they are not used.
-3. **Maps A and B** from `tools/hwtest/roles.json` (else `roles.example.json`; `--a-mac`, `--b-mac` override). A unit that
-   matches neither is an error, never a guess.
+1. **Pairs ports by measurement.** For each FM-1-looking input and output it opens the pair (exclusively, closing it again),
+   sends the update handshake (the message every build answers, the installer's) on the output and keeps the pair whose input
+   answers. The paired port then gets an editor INFO, which must say Hortator. Other gear (the GS synth, loopMIDI, a port named
+   "Update") gets no byte. This is `tools/fm1_ident.py`, the module `tools/fm1_install.py` uses too.
+2. **Identifies the unit** from the handshake reply: the product and, from the `ident` build on (release and diagnostics builds
+   alike), the flash JEDEC id (A 0x856014, B 0xB36014) and the unit serial (the stock Bluetooth address of the USB serial
+   number); from the INFO answer (firmware, protocol minor, capability bits, knob and model counts); and from the diagnostics
+   record's radio address, the unit's Bluetooth address (A `f2:0e:cc:24:21:d4`, B `ee:bb:25:b1:31:d2` in
+   `roles.example.json`, as the logs of 2026-12-09 show). The address reads 00:00:00:00:00:00 while the radio is down; then, only
+   if nothing else says which unit it is (an older firmware without the id), the unit's SESSION > HOST page is opened for a moment
+   (what pairing does anyway) and cancelled. An older firmware also keeps the editor silent for 10 s after the handshake, which
+   discovery waits out.
+3. **Maps A and B** from `tools/hwtest/roles.json` (else `roles.example.json`; `--a-mac`, `--b-mac`, `--a-flash-id`,
+   `--b-flash-id` override). A unit has the role whose entry agrees with its ids (flash id, serial, radio address) in every field
+   they share. A unit that matches neither or both, or whose ids disagree with the file, is an error, never a guess: the
+   leftover role is not given to the leftover unit.
 
 `discover` prints the table: role, input and output port, address, firmware, knob count. `--expect-firmware 1.4.0` and
 `--expect-pcount N` pin what the units must report. Both units must agree on every INFO field and on the diagnostics layout
@@ -149,10 +155,10 @@ shows its personal project would); that K1 on the HEADPHONES page lowers the vol
 
 ## Offline tests
 
-`python tools/hwtest/test_hwtest.py` (102 tests, about 55 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
+`python tools/hwtest/test_hwtest.py` (109 tests, about 65 s, no device): the hands-off gate on mocked unit states (playing, session, headset,
 panel, unreadable, `--units-free`, nothing but reads sent, no write on a busy rig, ownership of playback and sessions); port pairing with the swapped numbering of Windows,
-a unit that does not answer, stale sequence numbers, the GS synth receiving nothing; roles by address whatever the port order,
-a third unit, a unit from before the arp merge, a different diagnostics layout; the silence verdict and guard on recorded-style
+a unit that does not answer, stale sequence numbers, the GS synth receiving nothing; roles by flash id or radio address whatever the port order,
+an old firmware without an id (unknown, never the leftover role), a conflicting id, a third unit, a unit from before the arp merge, a different diagnostics layout; the silence verdict and guard on recorded-style
 screens (wrong route, status not confirming, headset loud, N/A, will not go down); that nothing audible is sent to an
 unverified or restarted unit; the editor codec (pack7 round trip, INFO, state, DUMP, STEPS, LOCKS, backup list, restore
 frames); slot C backup, restore, refusals, no SAVE in the sources; onset detection, offsets, drift, jitter and device

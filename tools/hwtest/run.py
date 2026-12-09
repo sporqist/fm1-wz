@@ -49,10 +49,10 @@ Spec = namedtuple("Spec", "name summary proves minutes needs buds edits steps fn
 SPECS = [
     Spec("preflight", "ports, identity, firmware, silence guard, slot C", "the rig is what the other tests assume",
          lambda a: 1.0, "1", False, False,
-         ["pair every FM-1 input with the output that answers it (editor INFO with a fresh sequence number)",
+         ["pair every FM-1 input with the output that answers it (the update handshake, then an editor INFO)",
           "HANDS-OFF GATE, read only: refuse the run if a unit is playing, in a session, streaming to a headset or in use",
           "identify each unit: INFO firmware, diagnostics record, radio address (HOST page for a moment if the radio is down)",
-          "assign roles A and B from the roles file by radio address",
+          "assign roles A and B from the roles file by flash id, serial and radio address (never by port name, never the leftover)",
           "compare the two units' INFO fields and diagnostics layout (same firmware, RP_VERSION 4 builds)",
           "silence guard on each unit (AUDIO OUTPUT DIGITAL ONLY, headset volume 0)",
           "read slot C's backup listing and the units' unsaved flags"], hwtests.t_preflight),
@@ -118,6 +118,8 @@ def add_common(p):
     g.add_argument("--roles", help="roles file (default tools/hwtest/roles.json, else roles.example.json)")
     g.add_argument("--a-mac", help="radio address of unit A (overrides the roles file)")
     g.add_argument("--b-mac", help="radio address of unit B")
+    g.add_argument("--a-flash-id", help="flash JEDEC id of unit A, 6 hex digits (856014); overrides the roles file")
+    g.add_argument("--b-flash-id", help="flash JEDEC id of unit B (B36014)")
     g.add_argument("--units-free", action="store_true", dest="units_free",
                    help="the owner confirmed the units are free: the test may leave a stale session and ignores panel activity. "
                         "A unit that is playing or streaming to a headset is refused regardless")
@@ -187,9 +189,9 @@ def dry_run(args):
         out(f"\nabout {total:.0f} min in all; each test's cleanup stops only what it started, the hands-off gate and the silence guard runs at the "
             f"start of every test")
     elif args.cmd == "discover":
-        out("discover: every input/output whose name looks like an FM-1 is paired by sending an editor INFO; each unit is "
-            "identified (firmware, radio address; its HOST page is opened for a moment when the radio address reads zero) and "
-            "mapped to A or B by the roles file")
+        out("discover: every input/output whose name looks like an FM-1 is paired by sending the update handshake; each unit is "
+            "identified (product, flash id, serial, firmware, radio address; its HOST page is opened for a moment only when the "
+            "radio address reads zero and nothing else says which unit it is) and mapped to A or B by the roles file")
     elif args.cmd == "stop":
         out("stop: PLAY is pressed on any unit that runs, keys are released; no roles, no guard (stopping is silent)")
     elif args.cmd == "seed-c":
@@ -213,7 +215,7 @@ def run_test(spec, args):
             detail = str(e)
             raise harness.Abort(detail)
         ctx = harness.Ctx(spec.name, args, rig, log)
-        log.write("start", args={k: v for k, v in vars(args).items()}, roles=rig.roles,
+        log.write("start", args={k: v for k, v in vars(args).items()}, roles={r: str(i) for r, i in rig.roles.table.items()} if hasattr(rig.roles, "table") else rig.roles,
                   units={u.role: {"in": u.pp.in_name, "out": u.pp.out_name, "radio": u.ident.get("mac"),
                                   "firmware": u.ident.get("firmware")} for u in rig.all()})
         units = ctx.units
@@ -285,7 +287,7 @@ def cmd_discover(args):
     try:
         for u in rig.all():
             row = {"role": u.role, "in": [u.pp.in_index, u.pp.in_name], "out": [u.pp.out_index, u.pp.out_name],
-                   "radio": u.ident["mac"], "how": u.ident["how"], "firmware": u.ident["firmware"],
+                   "radio": u.ident["mac"], "flash_id": u.ident.get("flash_id"), "serial": u.ident.get("serial"), "how": u.ident["how"], "firmware": u.ident["firmware"],
                    "pcount": u.ident["info"]["pcount"], "caps": hex(u.ident["info"]["caps"]), "boots": u.ident["boots"]}
             log.write("unit", **row)
             print(json.dumps(row))
@@ -350,6 +352,7 @@ def cmd_seed(args):
 def common_argv(args):
     out = ["--log-dir", str(log_dir(args))]
     for flag, val in (("--roles", args.roles), ("--a-mac", args.a_mac), ("--b-mac", args.b_mac),
+                      ("--a-flash-id", args.a_flash_id), ("--b-flash-id", args.b_flash_id),
                       ("--expect-firmware", args.expect_firmware), ("--expect-pcount", args.expect_pcount),
                       ("--audio-devices", args.audio_devices), ("--audio-api", args.audio_api)):
         if val is not None:
