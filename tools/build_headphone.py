@@ -73,6 +73,10 @@ def host_test(codec, sources, sanitize=False):
     subprocess.run([*cc, "-I" + str(codec / "include"), "tests/wz_audio_queue.c",
                     *sources[1:], "-lm", "-o", queue], check=True)
     subprocess.run([queue], check=True)
+    # the encoder in its software interrupt (headphone_audio.h HP_SWI, the device's default): the preemptive model
+    subprocess.run([*cc, "-DHP_SWI=1", "-I" + str(codec / "include"), "tests/wz_audio_queue.c",
+                    *sources[1:], "-lm", "-o", queue], check=True)
+    subprocess.run([queue], check=True)
     extra = os.environ.get("WZ_HP_EXTRA", "0")
     if extra != "0":                     # the startup threshold the package is built with (headphone_audio.h)
         subprocess.run([*cc, f"-DHP_EXTRA_START={int(extra)}", "-I" + str(codec / "include"),
