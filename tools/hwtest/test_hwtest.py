@@ -1,0 +1,898 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Offline tests of the hardware test tooling: no MIDI device, no USB. Fake ports and fake units answer with replies built
+to EDITOR_PROTOCOL.md or recorded from real units (fixtures/diag_replies.json: three diagnostics answers, one with the
+radio down, two linked, 2026-12-09).
+
+    python tools/hwtest/test_hwtest.py          (or: python -m unittest discover -s tools/hwtest -p "test_*.py")"""
+import io
+import json
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import audio  # noqa: E402
+import edproto  # noqa: E402
+import fm1_remote  # noqa: E402
+import harness  # noqa: E402
+import run as hwtest  # noqa: E402
+import linkdiag  # noqa: E402
+import silence  # noqa: E402
+import slotc  # noqa: E402
+import units as U  # noqa: E402
+
+FIX = json.loads((HERE / "fixtures" / "diag_replies.json").read_text())
+A_MAC, B_MAC = "f2:0e:cc:24:21:d4", "ee:bb:25:b1:31:d2"
+
+
+# ---- builders: replies as the firmware writes them (EDITOR_PROTOCOL.md, remote_panel.c)
+def u14(v):
+    return bytes(edproto.u14(v))
+
+
+def state_block(playing=0, slot=2, var=0, dirty=0, flags=0, sel=0):
+    return bytes([playing, slot, var, 0x7F, 0x7F, sel, flags, 0x0F, dirty]) + b"".join(u14(1) for _ in range(4))
+
+
+def info_reply(seq, firmware="1.4.0", pcount=89, state=None, minor=3, caps=0xFF):
+    body = b"HORTATOR\0" + firmware.encode() + b"\0" + bytes([1, minor]) + u14(caps) + bytes([8, 64, pcount, 42, 45]) \
+        + u14(151) + u14(96) + bytes([3, 4, 8]) + u14(640) + bytes([1]) + (state or state_block())
+    return bytes([0xF0, 0x7D, 0x48, 0x54, edproto.INFO, seq, 0]) + body + b"\xF7"
+
+
+def ed_error(cmd, seq, rc, detail, msg=""):
+    return bytes([0xF0, 0x7D, 0x48, 0x54, cmd, seq, rc, detail]) + msg.encode() + b"\0\xF7"
+
+
+def diag_reply(kind, now=None):
+    """a recorded diagnostics answer; now patched (u32 at offset 28 of the body) and the frame re-checked"""
+    sysex = bytes.fromhex(FIX[kind])
+    if now is None:
+        return sysex
+    body = bytearray(linkdiag.answer(sysex))
+    struct.pack_into("<I", body, 28, now)
+    return linkdiag.frame(linkdiag.CMD, bytes(body))
+
+
+def screen_text(rows=None, title="", status="", seq=0, linked=0, fml=0, stream=0, media=0, toast="", sel=0, menu=1):
+    lines = [f"RP1 t=1000 cmds=3 ack=ok", f"menu={menu} home=0 page=0 play={seq} seq={seq} lead=-1 busy=0 route=2(OUTPUT)",
+             f"fresh=1 input=-------------- notes=0 turning=-------", f"toast={toast}", "btmsg=",
+             "guide=0 fail=0 sas_state=0 sas=- name=X mode=-1", f"linked={linked} fml={fml} hp=- media={media} stream={stream}"]
+    if rows is None:
+        lines.append("K=NONE")
+    else:
+        lines += ["K=LIST", f"T={title}", f"S={status}", "H=K1 EDIT", f"N={len(rows)} TOP=0 SEL={sel}"]
+        lines += [f"R{i} {'>' if i == sel else ' '} {lab}" + (f" | {val}" if val else "") for i, (lab, val) in enumerate(rows)]
+    return "\n".join(lines) + "\n"
+
+
+AUDIO_OUT_OK = screen_text([("ROUTE", "DIGITAL ONLY"), ("SPEAKER EQ", "FLAT"), ("USB LEVEL", "MASTER"),
+                            ("LIMITER", "CLASSIC"), ("MONITOR ALIGNMENT", "")], "AUDIO OUTPUT", "USB + BT / ANALOGUE OFF")
+AUDIO_OUT_BAD = screen_text([("ROUTE", "PLAY WITH BT"), ("SPEAKER EQ", "FLAT")], "AUDIO OUTPUT", "ANALOGUE ENABLED")
+
+
+def remote_frame(text):
+    return linkdiag.frame(fm1_remote.CMD, text.encode())
+
+
+# ---- fake MIDI
+class FakeDev:
+    def __init__(self, name, in_index, out_index, mac=A_MAC, firmware="1.4.0", pcount=89, now=100000, diag="A_linked"):
+        self.name, self.i, self.j = name, in_index, out_index
+        self.firmware, self.pcount, self.now, self.diag, self.mac = firmware, pcount, now, diag, mac
+        self.received = []
+        self.screen = None                      # None: AUDIO_OUT_OK with the transport state
+        self.seq = 0
+        self.answer_info = True
+        self.state = state_block()
+        self.ed_override = {}                   # cmd -> reply builder(seq)
+
+    def on(self, data):
+        self.received.append(bytes(data))
+        e = edproto.parse(data[:-1] + b"\xF7") if data[1:4] == bytes([0x7D, 0x48, 0x54]) else None
+        if data[1:4] == bytes([0x7D, 0x48, 0x54]):
+            cmd, seq = data[4], data[5]
+            if cmd in self.ed_override:
+                return [self.ed_override[cmd](seq)]
+            if cmd == edproto.INFO and self.answer_info:
+                return [info_reply(seq, self.firmware, self.pcount, self.state)]
+            return []
+        body = linkdiag.answer(data)
+        if body is not None:
+            self.now += 50
+            sysex = diag_reply(self.diag, self.now)
+            return [sysex]
+        body = fm1_remote.reply_body(data, fm1_remote.CMD)
+        if body is not None:
+            if body[0] == 3 and body[1] == 10:                      # TAP PLAY
+                self.seq ^= 1
+            text = self.screen or screen_text([("ROUTE", "DIGITAL ONLY"), ("SPEAKER EQ", "FLAT"), ("USB LEVEL", "MASTER"),
+                                               ("LIMITER", "CLASSIC"), ("MONITOR ALIGNMENT", "")], "AUDIO OUTPUT",
+                                              "USB + BT / ANALOGUE OFF", seq=self.seq)
+            return [remote_frame(text)]
+        return []
+
+
+class FakeMidi:
+    def __init__(self, ins, outs, devs):
+        self.ins, self.outs, self.devs = ins, outs, devs
+        self.log = []
+        self.open_count = 0
+
+    def ports(self):
+        return list(self.ins), list(self.outs)
+
+    def open(self, i, j, sink):
+        self.open_count += 1
+        return (i, j, sink)
+
+    def send(self, handle, data):
+        i, j, sink = handle
+        self.log.append((j, bytes(data)))
+        for d in self.devs:
+            if d.j == j:
+                for r in d.on(data):
+                    if d.i == i:
+                        sink(r)
+
+    def close(self, handle):
+        pass
+
+    def sent_to(self, j):
+        return [m for k, m in self.log if k == j]
+
+
+def two_unit_midi(swap_numbers=True):
+    """the Windows picture: inputs 'WZ FM-1 0/1', outputs 'WZ FM-1 1/2' behind the GS Wavetable synth. Device X is on
+    input 0 and output 2 ('WZ FM-1 2'), Y on input 1 and output 1: the name numbers say the opposite pairing."""
+    ins = ["WZ FM-1 0", "WZ FM-1 1", "MIDI Through"]
+    outs = ["Microsoft GS Wavetable Synth 0", "WZ FM-1 1", "WZ FM-1 2"]
+    x = FakeDev("X", 0, 2, mac=A_MAC, diag="A_linked")
+    y = FakeDev("Y", 1, 1, mac=B_MAC, diag="B_linked")
+    return FakeMidi(ins, outs, [x, y]), x, y
+
+
+# ---- tests
+DISC = lambda midi: U.discover(midi, timeout=0.05, settle=0.0)  # noqa: E731
+
+
+class Pairing(unittest.TestCase):
+    def test_ports_are_paired_by_answer_not_by_name(self):
+        midi, x, y = two_unit_midi()
+        pairs = DISC(midi)
+        got = {(p.in_index, p.out_index) for p in pairs}
+        self.assertEqual(got, {(0, 2), (1, 1)})                    # not (0,1) and (1,2), which the numbers suggest
+        self.assertEqual(midi.sent_to(0), [])                      # the GS Wavetable synth never gets a byte
+        self.assertTrue(all(p.info["magic"] == "HORTATOR" for p in pairs))
+
+    def test_a_unit_that_does_not_answer_is_absent(self):
+        midi, x, y = two_unit_midi()
+        y.answer_info = False
+        self.assertEqual([(p.in_index, p.out_index) for p in DISC(midi)], [(0, 2)])
+
+    def test_stale_answer_with_another_sequence_number_is_ignored(self):
+        midi, x, y = two_unit_midi()
+        x.ed_override[edproto.INFO] = lambda seq: info_reply(seq % 126 + 1)       # an answer to someone else's query
+        self.assertEqual([(p.in_index, p.out_index) for p in DISC(midi)], [(1, 1)])
+
+    def test_update_mode_port_is_not_asked(self):
+        midi, x, y = two_unit_midi()
+        midi.outs[2] = "Felucca Update 2"
+        self.assertEqual([(p.in_index, p.out_index) for p in DISC(midi)], [(1, 1)])
+        self.assertEqual(midi.sent_to(2), [])
+
+    def test_not_a_hortator(self):
+        midi, x, y = two_unit_midi()
+        x.ed_override[edproto.INFO] = lambda seq: bytes([0xF0, 0x7D, 0x48, 0x54, 1, seq, 0]) + b"FELUCCA\0" + b"1\0" + b"\xF7"
+        self.assertEqual([(p.in_index, p.out_index) for p in DISC(midi)], [(1, 1)])
+
+
+class Identity(unittest.TestCase):
+    def rig(self, midi):
+        pairs = DISC(midi)
+        units = [U.Unit(midi, pp) for pp in pairs]
+        for u in units:
+            U.read_identity(u, bring_up_radio=False)
+        return units
+
+    def test_roles_by_radio_address_whatever_the_port_order(self):
+        for swap in (False, True):
+            midi, x, y = two_unit_midi()
+            if swap:                                               # the units re-enumerate under each other's numbers
+                x.i, y.i, x.j, y.j = y.i, x.i, y.j, x.j
+            units = self.rig(midi)
+            roles = U.load_roles(None, A_MAC, B_MAC)
+            m = U.assign_roles(units, roles)
+            self.assertEqual(m["A"].ident["mac"], A_MAC)
+            self.assertEqual(m["B"].ident["mac"], B_MAC)
+            self.assertEqual(m["A"].pp.out_index, 2 if not swap else 1)   # A's own output, found by measurement
+
+    def test_a_third_unit_is_an_error_not_a_guess(self):
+        midi, x, y = two_unit_midi()
+        units = self.rig(midi)
+        with self.assertRaises(ValueError):
+            U.assign_roles(units, {"A": "11:22:33:44:55:66", "B": None, "file": "x"})
+
+    def test_b_is_the_other_unit_when_no_b_address_is_listed(self):
+        midi, x, y = two_unit_midi()
+        m = U.assign_roles(self.rig(midi), {"A": A_MAC, "B": None, "file": "x"})
+        self.assertEqual(m["B"].ident["mac"], B_MAC)
+
+    def test_zero_radio_address_is_refused_when_the_radio_may_not_be_started(self):
+        midi, x, y = two_unit_midi()
+        x.diag = "zero"
+        units = self.rig(midi)
+        with self.assertRaises(ValueError):
+            U.assign_roles(units, U.load_roles(None, A_MAC, B_MAC))
+
+    def test_roles_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.json"
+            p.write_text(json.dumps({"A": A_MAC.upper(), "B": None}))
+            r = U.load_roles(str(p))
+            self.assertEqual((r["A"], r["B"]), (A_MAC, None))
+            self.assertEqual(U.load_roles(str(p), b_mac=B_MAC)["B"], B_MAC)
+        ex = json.loads((HERE / "roles.example.json").read_text())
+        self.assertEqual(ex["A"], A_MAC)
+
+    def test_firmware_compatibility(self):
+        midi, x, y = two_unit_midi()
+        u = self.rig(midi)
+        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        self.assertTrue(U.compat(list(m.values()))["ok"])
+        y.pcount = 82                                              # one unit from before the arp merge
+        u = self.rig(midi)
+        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        c = U.compat(list(m.values()))
+        self.assertFalse(c["ok"])
+        self.assertTrue(any("pcount" in p for p in c["problems"]), c["problems"])
+        y.pcount, y.firmware = 89, "1.3.0"
+        m = U.assign_roles(self.rig(midi), U.load_roles(None, A_MAC, B_MAC))
+        self.assertTrue(any("firmware" in p for p in U.compat(list(m.values()))["problems"]))
+        self.assertTrue(any("expected" in p for p in U.compat(list(m.values()), expect_firmware="1.4.0")["problems"]))
+
+    def test_different_diagnostics_layout_is_a_different_build(self):
+        midi, x, y = two_unit_midi()
+        x.diag = "zero"                                            # 1279 B, with the reset section; the linked ones have none
+        u = self.rig(midi)
+        for q in u:
+            q.ident["mac"] = q.ident["mac"] or (A_MAC if q.pp.in_index == 0 else B_MAC)
+        m = U.assign_roles(u, U.load_roles(None, A_MAC, B_MAC))
+        self.assertTrue(any("different builds" in p for p in U.compat(list(m.values()))["problems"]))
+
+
+class SilenceRule(unittest.TestCase):
+    def S(self, text):
+        return fm1_remote.Screen(text)
+
+    def test_route_verdict(self):
+        self.assertTrue(silence.route_verdict(self.S(AUDIO_OUT_OK))["ok"])
+        v = silence.route_verdict(self.S(AUDIO_OUT_BAD))
+        self.assertFalse(v["ok"])
+        self.assertIn("PLAY WITH BT", v["why"])
+        # DIGITAL ONLY but the status line does not confirm the analogue output off: not accepted
+        t = screen_text([("ROUTE", "DIGITAL ONLY")], "AUDIO OUTPUT", "ANALOGUE ENABLED")
+        self.assertFalse(silence.route_verdict(self.S(t))["ok"])
+        # the wrong page
+        self.assertFalse(silence.route_verdict(self.S(screen_text([("ROUTE", "DIGITAL ONLY")], "SESSION", "ANALOGUE OFF")))["ok"])
+        # an unreadable screen
+        self.assertFalse(silence.route_verdict(self.S(screen_text(None)))["ok"])
+
+    def test_phones_verdict(self):
+        off = screen_text([("CONNECT", "AB12"), ("PAIR NEW", ""), ("BLUETOOTH", "ON")], "HEADPHONES", "DISCONNECTED")
+        self.assertEqual(silence.phones_verdict(self.S(off)), dict(live=False, volume=None, ok=True, why="", stream="0", media="0"))
+        loud = screen_text([("K1 VOLUME", "64/127"), ("DISCONNECT", "")], "BUDS", "AUDIO SENDING", stream=1)
+        v = silence.phones_verdict(self.S(loud))
+        self.assertEqual((v["live"], v["volume"], v["ok"]), (True, 64, False))
+        zero = screen_text([("K1 VOLUME", "0/127"), ("DISCONNECT", "")], "BUDS", "AUDIO SENDING", stream=1)
+        self.assertTrue(silence.phones_verdict(self.S(zero))["ok"])
+        na = screen_text([("K1 VOLUME", "N/A")], "BUDS", "AUDIO SENDING", stream=1)
+        v = silence.phones_verdict(self.S(na))
+        self.assertFalse(v["ok"])
+        self.assertEqual(v["volume"], "N/A")
+        # streaming but no volume row anywhere on the page: not silent
+        self.assertFalse(silence.phones_verdict(self.S(screen_text([("DISCONNECT", "")], "BUDS", "x", stream=1)))["ok"])
+
+
+class StubUnit:
+    """what ensure_silent() needs from a unit, and a record of what it did"""
+    role, name = "A", "A:stub"
+
+    def __init__(self, route_text=AUDIO_OUT_OK, volume=None, fixable=False):
+        self.route_text, self.volume, self.fixable = route_text, volume, fixable
+        self.page, self.calls, self.silent_ok, self.last_now = "", [], False, None
+        self.seq = 0
+
+    def stop_if_playing(self):
+        self.calls.append("stop")
+        return fm1_remote.Screen(screen_text(None, seq=self.seq))
+
+    def nav(self, rows):
+        self.page = rows[0]
+        self.calls.append(("nav", rows[0]))
+        return self.settle()
+
+    def home(self):
+        self.calls.append("home")
+
+    def select(self, label):
+        return self.settle()
+
+    def turn(self, knob, n):
+        self.calls.append(("turn", knob, n))
+        if self.page == "HEADPHONES" and knob == "K1" and self.volume is not None:
+            self.volume = max(0, self.volume + n // 2)
+        if self.page == "AUDIO OUTPUT" and self.fixable:
+            self.route_text = AUDIO_OUT_OK
+
+    def settle(self, pred=None, timeout=0):
+        if self.page == "AUDIO OUTPUT":
+            return fm1_remote.Screen(self.route_text)
+        if self.volume is None:
+            t = screen_text([("CONNECT", "AB12")], "HEADPHONES", "DISCONNECTED")
+        else:
+            t = screen_text([("K1 VOLUME", f"{self.volume}/127")], "BUDS", "AUDIO SENDING", stream=1)
+        return fm1_remote.Screen(t)
+
+    def diag(self):
+        return {"now": 5000}
+
+
+class Guard(unittest.TestCase):
+    def setUp(self):
+        silence.VOL_WAIT_S = 0.02
+
+    def tearDown(self):
+        silence.VOL_WAIT_S = 4.0
+
+    def test_passes_on_digital_only_without_a_headset(self):
+        u = StubUnit()
+        rec = silence.ensure_silent(u)
+        self.assertTrue(u.silent_ok)
+        self.assertEqual(rec["route"]["route"], "DIGITAL ONLY")
+        self.assertFalse(rec["phones"]["live"])
+        self.assertEqual(u.last_now, 5000)
+
+    def test_aborts_on_another_route_and_changes_nothing(self):
+        u = StubUnit(AUDIO_OUT_BAD)
+        with self.assertRaises(silence.Unsilent):
+            silence.ensure_silent(u)
+        self.assertFalse(u.silent_ok)
+        self.assertFalse([c for c in u.calls if c[0] == "turn"] if any(isinstance(c, tuple) for c in u.calls) else False)
+
+    def test_fix_route_sets_it(self):
+        u = StubUnit(AUDIO_OUT_BAD, fixable=True)
+        rec = silence.ensure_silent(u, fix=True)
+        self.assertTrue(u.silent_ok and rec["route_fixed"])
+
+    def test_headset_volume_is_lowered_to_zero(self):
+        u = StubUnit(volume=100)
+        silence.ensure_silent(u)
+        self.assertEqual(u.volume, 0)
+        self.assertTrue(u.silent_ok)
+
+    def test_headset_that_will_not_go_down_aborts(self):
+        u = StubUnit(volume=100)
+        u.turn = lambda knob, n: None
+        with self.assertRaises(silence.Unsilent):
+            silence.ensure_silent(u)
+        self.assertFalse(u.silent_ok)
+
+    def test_headset_without_volume_control_aborts(self):
+        u = StubUnit(volume=5)
+        u.settle = lambda pred=None, timeout=0: fm1_remote.Screen(screen_text([("K1 VOLUME", "N/A")], "BUDS", "x", stream=1)) \
+            if u.page == "HEADPHONES" else fm1_remote.Screen(AUDIO_OUT_OK)
+        with self.assertRaises(silence.Unsilent):
+            silence.ensure_silent(u)
+
+    def test_playing_unit_that_will_not_stop_aborts(self):
+        u = StubUnit()
+        u.seq = 1
+        with self.assertRaises(silence.Unsilent):
+            silence.ensure_silent(u)
+
+    def test_one_failure_revokes_all(self):
+        a, b = StubUnit(), StubUnit(AUDIO_OUT_BAD)
+        with self.assertRaises(silence.Unsilent):
+            silence.guard([a, b])
+        self.assertFalse(a.silent_ok or b.silent_ok)
+
+
+class AudibleGate(unittest.TestCase):
+    def unit(self):
+        midi, x, y = two_unit_midi()
+        pp = DISC(midi)[0]
+        midi.log.clear()
+        return U.Unit(midi, pp, role="A"), midi, x
+
+    def test_nothing_audible_is_sent_to_an_unverified_unit(self):
+        u, midi, dev = self.unit()
+        for fn in (lambda: u.audible_tap("PLAY"), lambda: u.audible_down("C4")):
+            with self.assertRaises(U.SilenceError):
+                fn()
+        self.assertEqual([m for _, m in midi.log if fm1_remote.reply_body(m, fm1_remote.CMD) is not None], [])
+
+    def test_a_restart_revokes_the_silence_mark(self):
+        u, midi, dev = self.unit()
+        u.silent_ok, u.last_now = True, 90000
+        dev.now = 100                                              # the unit rebooted: its uptime is small again
+        with self.assertRaises(U.SilenceError):
+            u.audible_tap("PLAY", expect_change=False)
+        self.assertFalse(u.silent_ok)
+
+    def test_verified_and_running_unit_is_tapped(self):
+        u, midi, dev = self.unit()
+        u.silent_ok, u.last_now = True, 1
+        u.audible_tap("PLAY", expect_change=False)
+        ops = [fm1_remote.reply_body(m, fm1_remote.CMD)[0] for _, m in midi.log if fm1_remote.reply_body(m, fm1_remote.CMD) is not None]
+        self.assertIn(3, ops)                                       # a TAP went out
+        u.allup()
+
+
+class EditorClient(unittest.TestCase):
+    def setUp(self):
+        self.midi, self.x, self.y = two_unit_midi()
+        self.u = U.Unit(self.midi, DISC(self.midi)[0], role="A")
+
+    def test_info(self):
+        i = self.u.info()
+        self.assertEqual((i["firmware"], i["pcount"], i["state"]["slot"]), ("1.4.0", 89, 2))
+
+    def test_refusal_becomes_edcerror(self):
+        self.x.ed_override[edproto.CUE] = lambda seq: ed_error(edproto.CUE, seq, 2, 4, "SLOT C EMPTY")
+        with self.assertRaises(U.EdError) as c:
+            self.u.ed(*edproto.req_cue(0, 2))
+        self.assertEqual((c.exception.rc, c.exception.detail, c.exception.msg), (2, 4, "SLOT C EMPTY"))
+
+    def test_timeout_when_silent(self):
+        self.x.ed_override[edproto.GET] = lambda seq: b""
+        t0 = time.time()
+        with self.assertRaises(TimeoutError):
+            self.u.ed(edproto.GET, b"\0\0\0\0\1", timeout=0.05, tries=2)
+        self.assertLess(time.time() - t0, 2)
+
+    def test_pushes_are_kept_apart_from_replies(self):
+        self.u.sink(bytes([0xF0, 0x7D, 0x48, 0x54, 0x41, 0x7F]) + state_block() + b"\xF7")
+        self.assertEqual(len(self.u.pushes), 1)
+        self.assertEqual(self.u.info()["firmware"], "1.4.0")
+
+
+class Codec(unittest.TestCase):
+    def test_pack7_roundtrip(self):
+        data = bytes(range(256))
+        packed = edproto.pack7(data)
+        self.assertEqual(len(packed), 293)                          # "256 bytes pack to 293"
+        self.assertTrue(all(b < 128 for b in packed))
+        self.assertEqual(edproto.unpack7(bytes(packed)), data)
+
+    def test_info_state_and_cue(self):
+        i = edproto.parse_info(info_reply(5, state=state_block(playing=1, slot=1, dirty=0b101))[7:-1])
+        self.assertEqual((i["state"]["playing"], i["state"]["slot"], i["state"]["dirty"], i["state"]["vmask"]), (1, 1, 5, [1] * 4))
+        self.assertEqual(i["caps"], 0xFF)
+        c = edproto.parse_cue(bytes([0, 2]) + state_block(slot=2))
+        self.assertEqual((c["kind"], c["n"], c["state"]["slot"]), (0, 2, 2))
+
+    def test_dump_steps_locks_backup(self):
+        v14 = lambda v: u14(v + 8192)                                       # noqa: E731
+        d = edproto.parse_dump(bytes([3, 7]) + u14(100) + bytes([0, 3]) + v14(-5) + v14(0) + v14(9) + bytes([2]) + v14(1) + v14(2))
+        self.assertEqual((d["track"], d["knobs"], d["globals"]), (3, [-5, 0, 9], [1, 2]))
+        steps = b"".join(bytes([1 if i in (0, 4) else 0, 0, 60]) for i in range(64))
+        s = edproto.parse_steps(bytes([0x7F, 0, 2, 1, 1, 16, 4, 0, 0]) + steps + bytes([64] * 64))
+        self.assertEqual((s["on"], s["timing"], s["nudge"][0]), ([0, 4], [16, 4, 0, 0], 0))
+        lk = edproto.parse_locks(bytes([0x7F, 2]) + u14(1) + u14(0) + bytes([1, 4, 9, 2]) + v14(-3))
+        self.assertEqual(lk["events"], [(4, 9, 2, -3)])
+        ent = bytes([13]) + b"".join(bytes([o, 1 if o in (3, 7) else 0]) + u14(3840) + bytes(edproto.u35(0xDEADBEEF)) +
+                                     bytes(edproto.u35(7)) + bytes([1 if o == 3 else 0]) for o in range(13))
+        lst = edproto.parse_backup_list(ent)
+        self.assertEqual((lst[3].present, lst[3].size, lst[3].crc, lst[3].seq, edproto.backup_flags(lst[3].flags)),
+                         (1, 3840, 0xDEADBEEF, 7, ["UNSAVED"]))
+        piece = bytes([3]) + u14(256) + u14(5) + bytes(edproto.pack7(b"hello"))
+        self.assertEqual(edproto.parse_backup_piece(piece)["data"], b"hello")
+
+    def test_restore_requests(self):
+        rec = b"FDRG" + bytes(3836)
+        reqs = edproto.restore_requests(2, [rec, b"", b""])
+        self.assertEqual(reqs[0][1][:3], bytes([0, 1, 2]))                  # BEGIN, project, slot C
+        self.assertEqual(len(reqs), 1 + 15 + 1)                             # BEGIN, 15 pieces of 256 B, COMMIT
+        self.assertEqual(reqs[-1][1], bytes([2]))
+        self.assertTrue(all(len(a) <= 640 and all(b < 128 for b in a) for _, a in reqs))
+        self.assertEqual(edproto.frame(19, 1, reqs[-1][1])[-1], 0xF7)
+
+    def test_a_frame_refuses_data_bytes_over_7_bits(self):
+        with self.assertRaises(AssertionError):
+            edproto.frame(1, 1, bytes([0x80]))
+
+
+class FakeEditorUnit:
+    """slot C as the editor protocol shows it"""
+    role, name = "A", "A:fake"
+
+    def __init__(self, c_present=True, c_dirty=False, other_dirty=0, loaded=0):
+        self.parts = [b"FDRG" + bytes(40), b"LKB1" + bytes(10), b"VAR1" + bytes(5)]
+        self.c_present, self.dirty, self.loaded, self.restored = c_present, other_dirty | (4 if c_dirty else 0), loaded, []
+        self.ident, self.cue_refused = {"mac": A_MAC}, False
+        self.stopped = 0
+
+    def stop_if_playing(self):
+        self.stopped += 1
+
+    def state(self):
+        return dict(playing=0, slot=self.loaded, dirty=self.dirty, noflash=False, restoring=False)
+
+    def backup_list(self):
+        import zlib
+        out = {}
+        for o in range(13):
+            k = (o - 1) % 4 if 1 <= o <= 12 else None
+            pres = self.c_present and o in (3, 7, 11)
+            data = self.parts[(o - 1) // 4] if pres else b""
+            out[o] = edproto.BackupEntry(o, int(pres), len(data), zlib.crc32(data) if pres else 0, 5, 1 if self.dirty & 4 else 0)
+        return out
+
+    def backup_read(self, e):
+        return self.parts[(e.obj - 1) // 4]
+
+    def ed(self, cmd, args=b"", **kw):
+        if self.cue_refused:
+            raise U.EdError(cmd, 2, 4, "SLOT C EMPTY")
+        self.loaded = args[1]
+        return type("R", (), {"body": bytes([0, 2]) + state_block(slot=self.loaded)})
+
+    def restore_project(self, slot, parts):
+        self.restored.append((slot, list(parts)))
+        self.parts = list(parts)
+        self.dirty &= ~4
+
+
+class SlotCGuard(unittest.TestCase):
+    def test_backup_load_and_unchanged_finish(self):
+        u = FakeEditorUnit()
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.SlotC(u, d, lambda m: None)
+            r = sc.prepare()
+            self.assertEqual((u.loaded, r["empty"], r["sizes"]), (2, False, [44, 14, 9]))
+            self.assertEqual((Path(r["backup"]) / "record.bin").read_bytes(), u.parts[0])
+            self.assertEqual(sc.finish()["action"], "unchanged")
+            self.assertEqual(u.restored, [])
+
+    def test_edits_are_given_back(self):
+        u = FakeEditorUnit()
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.SlotC(u, d, lambda m: None)
+            sc.prepare()
+            saved = list(u.parts)
+            u.dirty |= 4                                            # a test edited the loaded slot
+            r = sc.finish()
+            self.assertEqual(r["action"], "restored")
+            self.assertEqual(u.restored, [(2, saved)])              # slot C only, the saved bytes
+            self.assertTrue(r["verified"])
+
+    def test_other_slots_with_unsaved_changes_abort(self):
+        for dirty in (1, 2, 8):
+            u = FakeEditorUnit(other_dirty=dirty)
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(slotc.ScratchError):
+                    slotc.SlotC(u, d, lambda m: None).prepare()
+            self.assertEqual(u.loaded, 0)                           # nothing was cued
+
+    def test_unsaved_c_aborts_unless_discard(self):
+        u = FakeEditorUnit(c_dirty=True)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(slotc.ScratchError):
+                slotc.SlotC(u, d, lambda m: None).prepare()
+            slotc.SlotC(u, d, lambda m: None, discard_edits=True).prepare()
+
+    def test_empty_c_cannot_be_cued_and_is_not_restored(self):
+        u = FakeEditorUnit(c_present=False)
+        u.cue_refused = True
+        with tempfile.TemporaryDirectory() as d:
+            sc = slotc.SlotC(u, d, lambda m: None)
+            with self.assertRaises(slotc.ScratchError) as e:
+                sc.prepare()
+            self.assertIn("seed-c", str(e.exception))
+            self.assertEqual(sc.finish()["action"], "none: C was empty")
+            self.assertEqual(u.restored, [])
+
+    def test_seed_never_overwrites(self):
+        u = FakeEditorUnit()
+        with self.assertRaises(slotc.ScratchError):
+            slotc.seed(u, 0, lambda m: None)
+        self.assertEqual(u.restored, [])
+
+    def test_only_slot_c_is_ever_the_restore_target(self):
+        import inspect
+        src = inspect.getsource(slotc) + inspect.getsource(hwtest) + inspect.getsource(__import__("hwtests")) \
+            + inspect.getsource(__import__("hwtests_session"))
+        self.assertNotIn("edproto.SAVE", src)
+        self.assertNotIn("req_save", src)
+
+
+class AudioAnalysis(unittest.TestCase):
+    SR = 48000
+
+    def clicks(self, times_ms, total_ms=3000, amp=12000, decay_ms=30, noise=0):
+        from array import array
+        n = int(self.SR * total_ms / 1000)
+        x = [0] * n
+        for t in times_ms:
+            s = int(self.SR * t / 1000)
+            for k in range(int(self.SR * decay_ms / 1000)):
+                if s + k < n:
+                    x[s + k] += int(amp * (1 - k / (self.SR * decay_ms / 1000)) * (1 if k % 2 else -1))
+        out = array("h")
+        for v in x:
+            out.append(v)
+            out.append(v)                                           # stereo
+        return out
+
+    def test_onsets_found_within_two_ms(self):
+        want = [200, 700, 1200, 1700, 2200]
+        env = audio.envelope(self.clicks(want), self.SR)
+        got = audio.onsets(env)
+        self.assertEqual(len(got), len(want))
+        for g, w in zip(got, want):
+            self.assertLess(abs(g - w), 2.5)
+
+    def test_silence_has_no_onsets(self):
+        from array import array
+        self.assertEqual(audio.onsets(audio.envelope(array("h", [3, -2] * 48000), self.SR)), [])
+        self.assertEqual(audio.onsets([]), [])
+
+    def test_offsets_drift_and_jitter(self):
+        a = [200 + 500 * k for k in range(40)]
+        b = [t + 7.0 + 0.00005 * t for t in a]                      # +7 ms and 50 ppm
+        st = audio.offset_stats(audio.pair_onsets(a, b))
+        self.assertAlmostEqual(st["median_ms"], 7.5, delta=1.5)
+        self.assertLess(st["jitter_p95_ms"], 1.5)
+        self.assertAlmostEqual(st["drift_ppm"], 50, delta=5)
+        self.assertEqual(st["n"], 40)
+
+    def test_jitter_is_seen(self):
+        a = [200 + 500 * k for k in range(40)]
+        b = [t + 5 + (12 if k % 5 == 0 else 0) for k, t in enumerate(a)]
+        self.assertGreater(audio.offset_stats(audio.pair_onsets(a, b))["jitter_p95_ms"], 8)
+
+    def test_a_whole_step_apart_is_not_paired(self):
+        a = [200 + 500 * k for k in range(10)]
+        self.assertEqual(audio.pair_onsets(a, [t + 250 for t in a], window_ms=50), [])
+        self.assertIn("error", audio.offset_stats([]))
+
+    def test_regularity(self):
+        r = audio.regularity([100 + 125 * k for k in range(20)])
+        self.assertEqual((r["n"], r["median_interval_ms"], r["cv"]), (20, 125.0, 0.0))
+        self.assertGreater(audio.regularity([0, 100, 300, 350, 900, 1000])["cv"], 0.2)
+
+    def test_identify_devices_by_energy(self):
+        from array import array
+
+        class Cap:
+            indices = [4, 9]
+
+            def __init__(s):
+                s.b = {4: array("h", [0] * 100), 9: array("h", [0] * 100)}
+
+            def mark(s):
+                return {i: len(b) for i, b in s.b.items()}
+
+            def segment(s, i, a, b):
+                return s.b[i][a:b]
+        cap = Cap()
+
+        def drive():
+            cap.b[9].extend([8000, -8000] * 500)                    # device 9 hears the driven unit
+            cap.b[4].extend([20, -20] * 500)
+        m = audio.identify_devices(cap, drive, quiet_s=0, drive_s=0.2)
+        self.assertEqual((m["A"], m["B"]), (9, 4))
+
+        def both_loud():
+            cap.b[9].extend([8000, -8000] * 500)
+            cap.b[4].extend([7000, -7000] * 500)
+        with self.assertRaises(ValueError):
+            audio.identify_devices(cap, both_loud, quiet_s=0, drive_s=0.2)
+
+
+class HarnessPieces(unittest.TestCase):
+    def test_log_and_checks(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = harness.Log(Path(d) / "t.jsonl", "demo", echo=False)
+            ctx = harness.Ctx("demo", None, None, log)
+            ctx.check("good", True, limit="<= 5", value=3)
+            ctx.check("bad", False, limit="<= 5", value=9)
+            res = harness.summarize(ctx, "fail")
+            log.write("result", **res)
+            log.close()
+            recs = [json.loads(l) for l in (Path(d) / "t.jsonl").read_text().splitlines()]
+            self.assertEqual([r["kind"] for r in recs], ["check", "check", "result"])
+            self.assertEqual(recs[1]["measured"], {"value": 9})
+            self.assertFalse(recs[1]["pass"])
+            self.assertEqual((res["failed"], res["checks"], res["pass"]), (["bad"], 2, False))
+            self.assertTrue(all(r["test"] == "demo" and "t" in r for r in recs))
+
+    def test_guarded_turns_an_exception_into_a_failed_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = harness.Ctx("demo", None, None, harness.Log(Path(d) / "t.jsonl", "demo", echo=False))
+            self.assertIsNone(ctx.guarded("step", lambda: 1 / 0))
+            self.assertEqual(ctx.failed, ["step"])
+            with self.assertRaises(KeyboardInterrupt):
+                ctx.guarded("step2", lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+    def test_cleanup_stops_a_running_unit_and_reports(self):
+        class Rig:
+            def __init__(s, units):
+                s.u = units
+
+            def all(s):
+                return s.u
+
+        class U1:
+            role = "A"
+            name = "A"
+
+            def __init__(s):
+                s.seq, s.up = 1, 0
+
+            def stop_if_playing(s):
+                s.seq = 0
+                return fm1_remote.Screen(screen_text(None, seq=0))
+
+            def allup(s):
+                s.up += 1
+
+            def screen(s):
+                return fm1_remote.Screen(screen_text(None, seq=s.seq))
+        with tempfile.TemporaryDirectory() as d:
+            u = U1()
+            ctx = harness.Ctx("demo", None, Rig([u]), harness.Log(Path(d) / "t.jsonl", "demo", echo=False))
+            rec = harness.cleanup(ctx)
+            self.assertEqual((u.seq, u.up, rec["units"]["A"]["final_seq"]), (0, 1, 0))
+
+    def test_sample_reads_recorded_diagnostics(self):
+        import hwtests
+
+        class U2:
+            role = "A"
+
+            def screen(s):
+                return fm1_remote.Screen(screen_text(None, linked=1, fml=1, seq=1))
+
+            def diag(s):
+                return linkdiag.decode(linkdiag.answer(bytes.fromhex(FIX["zero"])))
+        smp = hwtests.sample(U2())
+        self.assertEqual((smp["linked"], smp["seq"], smp["tx_err"]), (1, 1, 0))
+        self.assertIsNotNone(smp["boots"])
+
+
+class EndToEnd(unittest.TestCase):
+    """run_test() on a fake rig: discovery, roles, silence guard, the test body, cleanup, the log. Menu navigation is
+    patched out (the fake has no menus); everything else is the real code path."""
+
+    def run_transport(self, devs, mutate=None):
+        from unittest import mock
+        midi = FakeMidi(["WZ FM-1 0", "WZ FM-1 1"], ["Microsoft GS Wavetable Synth 0", "WZ FM-1 1", "WZ FM-1 2"], devs)
+        d = tempfile.mkdtemp()
+        patches = [mock.patch.object(linkdiag, "backend", lambda name: midi),
+                   mock.patch.object(U.Unit, "nav", lambda self, rows: self.settle()),
+                   mock.patch.object(U.Unit, "home", lambda self: self.screen()),
+                   mock.patch.object(fm1_remote, "leave_session", lambda u: None)]
+        for p in patches:
+            p.start()
+        try:
+            if mutate:
+                mutate(midi)
+            with redirect_stdout(io.StringIO()):
+                code = hwtest.main(["transport", "--log-dir", d, "--a-mac", A_MAC, "--b-mac", B_MAC])
+        finally:
+            for p in patches:
+                p.stop()
+        recs = [json.loads(l) for f in Path(d).glob("transport-*.jsonl") for l in f.read_text().splitlines()]
+        return code, recs, midi
+
+    def test_one_unit_transport_passes_and_leaves_it_stopped(self):
+        x = FakeDev("X", 0, 2)
+        code, recs, midi = self.run_transport([x])
+        self.assertEqual(code, 0, [r for r in recs if r["kind"] in ("check", "result") and not r.get("pass", True)])
+        kinds = [r["kind"] for r in recs]
+        self.assertLess(kinds.index("silence"), kinds.index("check"))   # the guard ran before anything was played
+        taps = [i for i, (j, m) in enumerate(midi.log) if (fm1_remote.reply_body(m, fm1_remote.CMD) or bytes([255]))[0] == 3]
+        self.assertTrue(taps)                                           # PLAY was pressed...
+        self.assertEqual(x.seq, 0)                                      # ...and the unit is stopped
+        checks = [r for r in recs if r["kind"] == "check"]
+        self.assertEqual(len(checks), 3)
+        self.assertTrue(all(c["pass"] and "start_s" in c["measured"] for c in checks))
+        self.assertEqual(recs[-1]["outcome"], "pass")
+        cleanup = next(r for r in recs if r["kind"] == "cleanup")
+        self.assertEqual(cleanup["units"]["A"]["final_seq"], 0)
+
+    def test_wrong_route_aborts_before_any_play(self):
+        x = FakeDev("X", 0, 2)
+        x.screen = AUDIO_OUT_BAD
+        code, recs, midi = self.run_transport([x])
+        self.assertEqual(code, 2)
+        self.assertEqual(recs[-1]["outcome"], "aborted")
+        self.assertIn("SILENCE GUARD", recs[-1]["detail"])
+        self.assertEqual(x.seq, 0)
+        self.assertFalse([1 for j, m in midi.log if (fm1_remote.reply_body(m, fm1_remote.CMD) or bytes([255]))[0] == 3])
+
+    def test_interrupt_still_stops_the_unit(self):
+        x = FakeDev("X", 0, 2)
+        real_sleep = time.sleep
+        n = {"k": 0}
+
+        def sleepy(s):
+            n["k"] += 1
+            if x.seq and n["k"] > 3:
+                raise KeyboardInterrupt("Ctrl+C")                       # while the unit is playing
+            real_sleep(min(s, 0.01))
+        from unittest import mock
+        with mock.patch("hwtests.time.sleep", sleepy):
+            code, recs, midi = self.run_transport([x])
+        self.assertEqual(code, 130)
+        self.assertEqual(x.seq, 0)
+        self.assertEqual(recs[-1]["outcome"], "interrupted")
+
+    def test_two_units_roles_and_one_firmware(self):
+        x, y = FakeDev("X", 0, 2, mac=A_MAC, diag="A_linked"), FakeDev("Y", 1, 1, mac=B_MAC, diag="B_linked")
+        y.pcount = 82
+        code, recs, midi = self.run_transport([x, y])
+        self.assertEqual(code, 2)                                       # different firmware: nothing played
+        self.assertIn("one firmware", recs[-1]["detail"])
+        self.assertEqual((x.seq, y.seq), (0, 0))
+
+
+class CommandLine(unittest.TestCase):
+    def test_dry_run_touches_no_midi(self):
+        orig = linkdiag.backend
+        linkdiag.backend = lambda name: (_ for _ in ()).throw(AssertionError("MIDI touched in a dry run"))
+        try:
+            for argv in (["overnight", "--dry-run"], ["soak", "--dry-run", "--minutes", "20"], ["fullctl", "--dry-run"],
+                         ["discover", "--dry-run"], ["stop", "--dry-run"], ["seed-c", "--from", "A", "--dry-run"]):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    self.assertEqual(hwtest.main(argv), 0)
+                self.assertIn("DRY RUN", buf.getvalue())
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                hwtest.main(["soak", "--dry-run", "--minutes", "20"])
+            self.assertIn("about 22 min", buf.getvalue())
+        finally:
+            linkdiag.backend = orig
+
+    def test_every_test_has_steps_a_duration_and_a_need(self):
+        class A:
+            runs, minutes, seconds, sync_seconds = 3, 15, 300, 60
+        for s in hwtest.SPECS:
+            self.assertTrue(s.steps and s.summary and s.proves, s.name)
+            self.assertGreater(s.minutes(A), 0)
+            self.assertIn(s.needs, ("1", "2"))
+        self.assertEqual({s.name for s in hwtest.SPECS}, set(hwtest.BY_NAME))
+        self.assertTrue(set(hwtest.OVERNIGHT) <= set(hwtest.BY_NAME))
+
+    def test_a_run_with_no_units_is_skipped_not_passed_and_plays_nothing(self):
+        midi = FakeMidi(["MIDI Through"], ["Microsoft GS Wavetable Synth 0"], [])
+        orig = linkdiag.backend
+        linkdiag.backend = lambda name: midi
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = hwtest.main(["transport", "--log-dir", d])
+                self.assertEqual(code, 2)
+                self.assertEqual(midi.log, [])                      # no port that is not an FM-1 was written to
+                res = [json.loads(l) for f in Path(d).glob("transport-*.jsonl") for l in f.read_text().splitlines()
+                       if '"result"' in l]
+                self.assertEqual(res[-1]["outcome"], "aborted")
+        finally:
+            linkdiag.backend = orig
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
