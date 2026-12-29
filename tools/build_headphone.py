@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 import ble_libs
 import build
@@ -159,6 +160,17 @@ def pinned_loader():
     return loader
 
 
+def vendor_date_flags():
+    """JieLi Clang 4 ignores SOURCE_DATE_EPOCH. Match LLVM for the About page."""
+    if "SOURCE_DATE_EPOCH" not in os.environ:
+        return []
+    stamp = time.gmtime(int(os.environ["SOURCE_DATE_EPOCH"]))
+    # C's __DATE__ always uses English and a space-padded day, regardless of locale.
+    month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[stamp.tm_mon - 1]
+    date = f"{month} {stamp.tm_mday:2} {stamp.tm_year:04}"
+    return ["-Wno-builtin-macro-redefined", f'-D__DATE__="{date}"']
+
+
 def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"):
     if build.use_docker():
         raise SystemExit("the headphone fit experiment needs the native Linux JieLi toolchain")
@@ -207,6 +219,7 @@ def measure(codec, sources, energy, package, audio_profile=False, codec_opt="Oz"
             unit_flags += ["-DFELUCCA_PACK_MODEL_EDITS=1", "-Werror=bitfield-constant-conversion",
                            "-fno-function-sections", "-mllvm", "-inline-threshold=0"]
         elif src == "felucca":
+            unit_flags += vendor_date_flags()
             unit_flags += ["-DFELUCCA_PACK_MODEL_EDITS=1", "-Werror=bitfield-constant-conversion", "-mllvm", "-enable-global-merge=true",
                            "-mllvm", "-inline-threshold=0", "-mllvm", "-pi32v2-enable-rep-memop=true",
                            "-mllvm", "-tail-merge-size=1"]

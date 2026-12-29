@@ -106,10 +106,13 @@ class UpdateModel(unittest.TestCase):
 .pool 0x1c20000 0x50f30
  0x1c20000 _classic_dma_start = .
  0x1c27ff4 acl_rx_pool_end = ."""
+        # The frozen 1.x build reserves 2 KiB of the 0x54000-byte pool.
         self.assertEqual(memory(layout)["remaining_after_reserves"],
-                         {"ram_code": 132, "static": 4524, "pool": 4304})
+                         {"ram_code": 132, "static": 4524, "pool": 10448})
+        at_limit = layout.replace("0x50f30", "0x53800")
+        self.assertEqual(memory(at_limit)["remaining_after_reserves"]["pool"], 0)
         for old, new in [("0x1c27ff4", "0x1c28000"), ("0x154b4", "0x16661"),
-                         ("0x50f30", "0x52001"), ("0x1c01aa0", "0x1c01a90")]:
+                         ("0x50f30", "0x53801"), ("0x1c01aa0", "0x1c01a90")]:
             with self.assertRaises(ValueError):
                 memory(layout.replace(old, new))
 

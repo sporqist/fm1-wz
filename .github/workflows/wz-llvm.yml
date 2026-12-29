@@ -12,6 +12,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # About embeds __DATE__. Reproduce the 1.4.0 package pair in tools/wz_emu.py
+  # with the reference commit's UTC timestamp (8fc8802, 2026-12-08) on both hosts.
+  SOURCE_DATE_EPOCH: '1796759166'
 jobs:
   linux:
     runs-on: ubuntu-24.04
